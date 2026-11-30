@@ -29,6 +29,25 @@ FRS: Frontier Research | web research SIEMPRE antes de resolver
 VER: Verificacion autonoma | SIEMPRE ejecuta el check y muestra evidencia
 ```
 
+## Principios de simplicidad (SMP, siempre activos)
+
+> Destilados de `RuscaDB/docs/research/frontier-2026-11-30-write-path-2.md`
+> (research de SPEC-0211/0212: prepared, HNSW por lotes, Arrow, spill JSONL).
+> Aplican a cualquier feature del harness, no solo al motor.
+
+```
+SMP1 : opcion mas simple que cumple el AC | H1 antes que H2/H3 | complejidad extra exige medicion
+SMP2 : una unidad por lote | 1 reserva + 1 build de indice + 1 transaccion + 1 commit | nunca fsync por fila
+SMP3 : no cambiar la asintota sin medir | O(n log n) con menos constantes antes que paralelismo | benchmark o nada
+SMP4 : validar antes de mutar | dimensiones/esquema/tipos primero | cero filas parciales
+SMP5 : atomicidad por defecto | lote = transaccion con rollback completo | prohibido "insertar y reparar"
+SMP6 : memoria acotada por diseno | streaming O(chunk) | nunca cargar el archivo entero
+SMP7 : equivalencia con el camino simple | lote == inserciones individuales | test de equivalencia obligatorio
+SMP8 : estado con un solo dueno | handle/sesion explicita | un modulo stateless no inventa sesion
+SMP9 : una convencion por borde | reutilizar formato/API existente | no crear un segundo protocolo
+SMP10: lo no viable se documenta | WASM prepared, AST completo, Arrow Flight | "no aplicado" con motivo
+```
+
 ## Verificación autónoma obligatoria (VER)
 
 Doctrina frontier 2026 (Anthropic, "Building Effective Agents"): **un agente
