@@ -173,8 +173,7 @@ class TestIngestProjectDirectory:
 
     @pytest.fixture(autouse=True)
     def patch_lance(self, monkeypatch):
-        """Evita LanceDB real: _ensure_lancedb no-op y store mock."""
-        monkeypatch.setattr("harness.memory_rag.doc_ingester._ensure_lancedb", lambda: None)
+        """Aisla el ingest de motores reales con un store mock."""
         monkeypatch.setattr(
             "harness.memory_rag.lance_vector_store.LanceVectorStore",
             lambda: MagicMock(),

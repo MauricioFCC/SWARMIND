@@ -1,3 +1,61 @@
+## [11.102] - 2026-11-30
+
+### Added
+- **RuscaDB como único backend de memoria**: `vector_store_factory` retira
+  LanceDB (`RETIRED_BACKENDS` → `ValueError` con instrucción de migración),
+  `MemoryBackend` ya no expone `LANCEDB` (un config viejo se mapea a RuscaDB con
+  warning) y `bootstrap_memory` crea `<root>/data` con `ruscadb_path` en el
+  config.
+- **Write gate opt-in (OWASP ASI06)**: `MemoryGuard(schemas, allow_unknown=True)`,
+  `load_schemas()` y `guard_from_env()` (`SWARMIND_MEMORY_GUARD`,
+  `SWARMIND_MEMORY_SCHEMAS`). El store inyecta el guard y las entradas inválidas
+  quedan en cuarentena (`trust_tier=quarantined`), que el retrieval no sirve.
+- **Cifrado aplicable**: `RuscaDBStore.open_encrypted_store` es `classmethod`,
+  reutiliza la inicialización completa (`_init_paths/_init_governance/
+  _init_tuning/_init_pool/_init_telemetry`) y acepta `blob_path`/`pool_capacity`.
+- **Health-check de versión**: `check_version_parity` compara `pyproject.toml`
+  con `.swarmind/install.json` de la instalación global (opencode carga esa
+  copia) y `--dry-run` se acepta sin escribir nada.
+- Specs `docs/specs/memory-runtime-hardening.md` y
+  `docs/specs/runtimedb-ruscadb-only.md`; research
+  `docs/research/frontier-2026-11-30-memory-runtime.md`; 20 tests nuevos en
+  `test_memory_runtime_hardening.py`.
+- Upstream (repo RuscaDB): `SPEC-0211` (prepared statements en el C-ABI) y
+  `SPEC-0212` (camino de escritura por lotes O(n²)→O(n)), con tests rojos
+  `#[ignore]` trazados.
+
+### Changed
+- `TaskManager` usa SQLite (`tasks_board.sqlite`) siempre: LanceDB salió del
+  tablero de tareas.
+- `verify_swarmind_setup` exige colecciones RuscaDB: un directorio `.lance`
+  legacy ya no cuenta como memoria central.
+- `doc_ingester` ya no exige el paquete `lancedb` para ingerir documentos.
+- `pyproject`: extra `lancedb` renombrada a `legacy-lance` (solo tests de
+  importación); el runtime no la instala.
+
+### Fixed
+- **KNN devolvía `[]` con embeddings reales**: `search` serializaba el vector
+  con `json.dumps` (`1e-05`) y el parser RQL rechazaba el literal; ahora
+  `_vector_literal` usa notación posicional (`np.format_float_positional`).
+- **Memoria dividida en silencio**: sin `RUSCADB_PATH` el store abría
+  `<repo>/harness/db/ruscadb.db` aunque el config declarara la memoria central;
+  ahora `ruscadb_path` se resuelve desde `.swarmind_config.json`.
+- **`open_encrypted_store` roto**: `AttributeError: _index_governance` al crear
+  colecciones sobre el handle cifrado.
+
+### Security
+- Cifrado nativo verificado end-to-end (insert/search con passphrase correcta;
+  passphrase errónea rechazada por el AEAD).
+- Cuarentena de memoria envenenada: campos fuera de schema o contenido con
+  forma de instrucción no se sirven por defecto (ASI06).
+
+### Performance
+- Búsqueda KNN medida en la memoria local: 1.0 ms p50 (RuscaDB) frente a
+  11.5 ms p50 (LanceDB persistente) con 1 000×384.
+- Inserción masiva medida: RuscaDB 216 s vs LanceDB 0.11 s para 1 000 filas
+  (crece de forma superlineal). Documentado como `SPEC-0212` en RuscaDB con AC
+  de linealidad `t(2N)/t(N) ≤ 2.5`.
+
 ## [11.101] - 2026-11-19
 
 ### Added

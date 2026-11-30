@@ -152,6 +152,28 @@ _INJECTION_MARKERS = (
 )
 
 
+def _vector_literal(values: Any) -> str:
+    """Serializa un vector como literal RQL sin notacion cientifica.
+
+    El parser de vectores del motor no acepta exponentes (``1e-05``): con
+    embeddings reales (float32 normalizados) la query KNN fallaba con
+    "se esperaba ']'" y ``search`` devolvia ``[]`` en silencio. Se formatea en
+    posicional con la precision suficiente para float32 (6 decimales) y
+    ``unique`` para no perder valores diminutos.
+
+    Args:
+        values: Secuencia de numeros (lista, tupla, ``np.ndarray`` 1-D).
+
+    Returns:
+        Literal ``[v1,v2,...]`` sin exponentes.
+    """
+    parts = (
+        np.format_float_positional(float(value), precision=6, unique=True, trim="-")
+        for value in np.asarray(values, dtype=np.float32).ravel()
+    )
+    return "[" + ",".join(parts) + "]"
+
+
 def _looks_like_injection(text: str) -> bool:
     """Heuristica ligera de memory poisoning (OWASP ASI06).
 
@@ -207,68 +229,119 @@ class RuscaDBStore:
             config: MemoryConfig opcional con ``ruscadb_path``.
             blob_path: Directorio del blob store; por defecto ``<db>.blobs``.
             readonly: Abre en modo solo lectura (lectores concurrentes).
-            memory_guard: Guard de escritura opcional (``MemoryGuard``); si se
-                inyecta, cada insert valida su metadata (SSGM write gate).
-            strict_guard: Si True un fallo del guard lanza ``ValueError``; si
-                es None se toma de ``SWARMIND_MEMORY_GUARD_STRICT``.
-            heat_policy: ``HeatPolicy`` opcional; si se inyecta, el retrieval
-                aplica su vida media por coleccion y excluye ``evicted``.
-            reconcile_every: Cada cuantas escrituras se reconcilia la memoria
-                (SSGM); 0/None lo desactiva (env ``SWARMIND_RECONCILE_EVERY``).
-            index_governance: Crea indices secundarios en ``trust_tier`` y
-                ``session_id`` (opt-in: env ``SWARMIND_INDEX_GOVERNANCE=1``).
+            memory_guard: Guard de escritura opcional (``MemoryGuard``); si no
+                se inyecta, se toma el opt-in de ``SWARMIND_MEMORY_GUARD``.
+            strict_guard: Si True un fallo del guard lanza ``ValueError``.
+            heat_policy: ``HeatPolicy`` opcional de decaimiento por coleccion.
+            reconcile_every: Cada cuantas escrituras se reconcilia (SSGM).
+            index_governance: Crea indices en ``trust_tier``/``session_id``.
             oversample_tuner: ``OversampleTuner`` opcional para el KNN binario.
-            calibrate_bq: Muestrea recalls y ajusta el oversample
-                (env ``SWARMIND_BQ_CALIBRATE=1``).
-            pool_capacity: Marcos del buffer pool (>= 1). Si es None se toma de
-                ``config.ruscadb_pool_capacity``, luego de
-                ``RUSCADB_POOL_CAPACITY`` y por defecto 64. Un pool pequeño
-                provoca ``buffer pool lleno`` y pérdida de filas.
+            calibrate_bq: Muestrea recalls y ajusta el oversample.
+            pool_capacity: Marcos del buffer pool (>= 1); default 64.
+        """
+        resolved = self._resolve_db_path(db_path, config)
+        self._init_paths(resolved, allow_fallback, blob_path, readonly)
+        self._init_governance(memory_guard, strict_guard, heat_policy, reconcile_every, index_governance)
+        self._init_tuning(oversample_tuner, calibrate_bq)
+        self._init_pool(pool_capacity, config)
+        self._init_telemetry()
+        self._open_handle()
+
+    @staticmethod
+    def _resolve_db_path(db_path: str | None, config: Any) -> str:
+        """Resuelve la ruta efectiva de la base (explicita, config o legado).
+
+        Args:
+            db_path: Ruta explicita; None delega en la configuracion.
+            config: ``MemoryConfig`` opcional con ``ruscadb_path``.
+
+        Returns:
+            Ruta del archivo de la base.
         """
         if db_path is None and config is None:
             try:
                 from .memory_config import get_memory_config
 
                 config = get_memory_config()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - sin config se usa el legado
                 config = None
-        resolved = db_path or (config.ruscadb_path if config else None)
-        if not resolved:
-            # Default repo-local (mirrors LANCEDB_ROOT) para evitar colisiones
-            # en CWD y no tocar la DB personal durante tests/CI.
-            base_dir = Path(__file__).resolve().parent.parent / "db"
-            base_dir.mkdir(parents=True, exist_ok=True)
-            resolved = str(base_dir / "ruscadb.db")
-        # Guardia: bajo pytest nunca tocar la DB personal, aunque el entorno
-        # (setx) la apunte. Usa un DB compartido por proceso (no por instancia)
-        # para evitar proliferacion de archivos; la contencion se serializa con
-        # _OPEN_LOCK (RLock) en open/close.
+        resolved = db_path or (getattr(config, "ruscadb_path", "") if config else "")
+        if resolved:
+            return str(resolved)
+        return RuscaDBStore._legacy_db_path(db_path)
+
+    @staticmethod
+    def _legacy_db_path(db_path: str | None) -> str:
+        """Ruta repo-local de respaldo (tests/CI no tocan la DB personal).
+
+        Args:
+            db_path: Ruta explicita pedida (None en tests).
+
+        Returns:
+            Ruta del ``ruscadb.db`` repo-local (o ``db/test`` bajo pytest).
+        """
+        base_dir = Path(__file__).resolve().parent.parent / "db"
         if os.environ.get("PYTEST_CURRENT_TEST") and not db_path:
-            base_dir = Path(__file__).resolve().parent.parent / "db" / "test"
-            base_dir.mkdir(parents=True, exist_ok=True)
-            resolved = str(base_dir / "ruscadb.db")
-        self.db_path = resolved
+            base_dir = base_dir / "test"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return str(base_dir / "ruscadb.db")
+
+    def _init_paths(
+        self,
+        db_path: str,
+        allow_fallback: bool,
+        blob_path: str | None,
+        readonly: bool,
+    ) -> None:
+        """Inicializa rutas, capacidades y banderas base.
+
+        Args:
+            db_path: Ruta resuelta de la base.
+            allow_fallback: Permite degradar de backend.
+            blob_path: Directorio de blobs (None = hermano de la base).
+            readonly: Modo solo lectura.
+        """
+        self.db_path = db_path
         self._allow_fallback = allow_fallback
         self._caps = capabilities()
         self._collections: set[str] = set()
         self._text_columns: dict[str, str] = {}
         self._embedding_dim: int = 384
-        self._blob_path = blob_path or self._default_blob_path(self.db_path)
+        self._blob_path = blob_path or self._default_blob_path(db_path)
         self._readonly = readonly
+
+    def _init_governance(
+        self,
+        memory_guard: Any,
+        strict_guard: bool | None,
+        heat_policy: Any,
+        reconcile_every: int | None,
+        index_governance: bool | None,
+    ) -> None:
+        """Inicializa el write gate, el decaimiento y la reconciliacion (SSGM).
+
+        Si no se inyecta un guard, se toma el opt-in de entorno
+        (``SWARMIND_MEMORY_GUARD`` + ``SWARMIND_MEMORY_SCHEMAS``).
+        """
+        if memory_guard is None:
+            from .memory_guard import guard_from_env
+
+            memory_guard = guard_from_env()
         self._memory_guard = memory_guard
         if strict_guard is None:
             strict_guard = os.environ.get("SWARMIND_MEMORY_GUARD_STRICT", "") == "1"
         self._strict_guard = bool(strict_guard)
         self._heat_policy = heat_policy
         if reconcile_every is None:
-            reconcile_every = int(
-                os.environ.get("SWARMIND_RECONCILE_EVERY", "0") or 0
-            )
+            reconcile_every = int(os.environ.get("SWARMIND_RECONCILE_EVERY", "0") or 0)
         self._reconcile_every = max(int(reconcile_every), 0)
         self._reconcile_counter = 0
         if index_governance is None:
             index_governance = os.environ.get("SWARMIND_INDEX_GOVERNANCE", "") == "1"
         self._index_governance = bool(index_governance)
+
+    def _init_tuning(self, oversample_tuner: Any, calibrate_bq: bool | None) -> None:
+        """Inicializa el KNN binario y su calibracion por muestreo."""
         if oversample_tuner is None:
             from .binary_tuning import OversampleTuner
 
@@ -278,15 +351,20 @@ class RuscaDBStore:
         if calibrate_bq is None:
             calibrate_bq = os.environ.get("SWARMIND_BQ_CALIBRATE", "") == "1"
         self._calibrate_bq = bool(calibrate_bq)
-        self._calibration_rate = float(
-            os.environ.get("SWARMIND_BQ_SAMPLE_RATE", "0.05") or 0.05
-        )
+        self._calibration_rate = float(os.environ.get("SWARMIND_BQ_SAMPLE_RATE", "0.05") or 0.05)
         self._binary_queries = 0
         self._binary_calibrations = 0
         #: Tablas creadas con el esquema legacy (sin columnas de gobernanza).
         self._legacy_tables: set[str] = set()
         #: Tablas ya migradas/verificadas con columnas de gobernanza.
         self._governance_ready: set[str] = set()
+
+    def _init_pool(self, pool_capacity: int | None, config: Any) -> None:
+        """Resuelve el tamano del buffer pool (>= 1 marco).
+
+        Raises:
+            ValueError: Si el tamano resuelto es menor que 1.
+        """
         if pool_capacity is None:
             pool_capacity = getattr(config, "ruscadb_pool_capacity", None)
         if pool_capacity is None:
@@ -299,30 +377,30 @@ class RuscaDBStore:
                 f"WHERE: RuscaDBStore.__init__()"
             )
         self._pool_capacity = pool_capacity
-        with _OPEN_LOCK:
-            self._handle = rdb_open_opts(
-                self.db_path,
-                pool_capacity=pool_capacity,
-                blob_path=None if readonly else self._blob_path,
-                readonly=readonly,
-            )
-        if not readonly:
-            self._ensure_collections()
-        # Cache de resultados de RQL (Spec ruscadb-query-cache) — in-memory, TTL 300s.
+
+    def _init_telemetry(self) -> None:
+        """Inicializa cache de consultas, latencias y metricas del cache semantico."""
         from .query_cache import QueryResultCache
 
         self._query_cache = QueryResultCache(ttl_sec=300.0)
         self._query_cache_enabled = True
-        # Latencias por operacion (Spec performance-optimization): ventanas
-        # acotadas para p50/p95/p99 sin crecimiento sin limite.
-        self._latency_windows: dict[str, LatencyWindow] = {
-            op: LatencyWindow() for op in _LATENCY_OPS
-        }
-        # Metricas del cache semantico persistente (Spec ruscadb-semantic-cache).
+        self._latency_windows: dict[str, LatencyWindow] = {op: LatencyWindow() for op in _LATENCY_OPS}
         self._cache_hits = 0
         self._cache_misses = 0
         self._cache_expired = 0
         self._cache_sets = 0
+
+    def _open_handle(self) -> None:
+        """Abre el handle nativo y garantiza las colecciones base."""
+        with _OPEN_LOCK:
+            self._handle = rdb_open_opts(
+                self.db_path,
+                pool_capacity=self._pool_capacity,
+                blob_path=None if self._readonly else self._blob_path,
+                readonly=self._readonly,
+            )
+        if not self._readonly:
+            self._ensure_collections()
 
     @staticmethod
     def _default_blob_path(db_path: str) -> str:
@@ -513,6 +591,7 @@ class RuscaDBStore:
             # Provenance / trust tagging (OWASP ASI06, frontier 2026): aditivo,
             # nunca pisa valores explicitos del caller.
             import hashlib as _hl
+
             if "source" not in meta:
                 meta["source"] = "agent"
             if "trust_tier" not in meta:
@@ -624,8 +703,7 @@ class RuscaDBStore:
     def _add_missing_columns(self, collection: str) -> list[str]:
         """Intenta ALTER ADD COLUMN para cada columna de gobernanza."""
         added: list[str] = []
-        for column in ("source", "trust_tier", "session_id", "derived_from",
-                       "write_gate_verdict"):
+        for column in ("source", "trust_tier", "session_id", "derived_from", "write_gate_verdict"):
             try:
                 alter_table_add_column(self._handle, collection, column, 2)
                 added.append(column)
@@ -663,9 +741,7 @@ class RuscaDBStore:
             insert_record(self._handle, collection, self._legacy_record(record))
             return last_inserted_id()
 
-    def _insert_with_governance(
-        self, collection: str, record: dict[str, Any]
-    ) -> str | None:
+    def _insert_with_governance(self, collection: str, record: dict[str, Any]) -> str | None:
         """Intenta el insert completo; si falta esquema, migra y reintenta."""
         try:
             insert_record(self._handle, collection, record)
@@ -682,14 +758,9 @@ class RuscaDBStore:
     @staticmethod
     def _legacy_record(record: dict[str, Any]) -> dict[str, Any]:
         """Copia el registro sin las columnas de gobernanza (tablas legacy)."""
-        governance = ("source", "trust_tier", "session_id", "derived_from",
-                      "write_gate_verdict")
+        governance = ("source", "trust_tier", "session_id", "derived_from", "write_gate_verdict")
         legacy = dict(record)
-        legacy["scalars"] = {
-            key: value
-            for key, value in record["scalars"].items()
-            if key not in governance
-        }
+        legacy["scalars"] = {key: value for key, value in record["scalars"].items() if key not in governance}
         return legacy
 
     def _map_rid(self, collection: str, logical_id: str, rid_rusca: str) -> None:
@@ -741,9 +812,7 @@ class RuscaDBStore:
         self._commit()
         self.invalidate_cache(collection)
 
-    def record_access(
-        self, collection: str, ids: list[str], now: str | None = None
-    ) -> int:
+    def record_access(self, collection: str, ids: list[str], now: str | None = None) -> int:
         """Marca uso de registros para refuerzo por recencia (MemoryBank/MemoryOS).
 
         Actualiza ``last_accessed`` y ``access_count`` en la metadata. El
@@ -787,9 +856,7 @@ class RuscaDBStore:
             self.update_records(collection, records)
         return len(records)
 
-    def _apply_write_gate(
-        self, collection: str, meta: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _apply_write_gate(self, collection: str, meta: dict[str, Any]) -> dict[str, Any]:
         """Valida la metadata con ``MemoryGuard`` antes de escribir (SSGM).
 
         Sin guard inyectado no hay cambio de comportamiento (backward
@@ -829,9 +896,7 @@ class RuscaDBStore:
         gated["guard_errors"] = errors
         return gated
 
-    def _update_by_logical_id(
-        self, collection: str, logical_id: str, scalars: dict[str, Any]
-    ) -> None:
+    def _update_by_logical_id(self, collection: str, logical_id: str, scalars: dict[str, Any]) -> None:
         """Actualiza por columna ``id`` usando RQL parametrizado por escape.
 
         Args:
@@ -839,10 +904,7 @@ class RuscaDBStore:
             logical_id: Valor de la columna ``id``.
             scalars: Columnas nuevas.
         """
-        assignments = ", ".join(
-            f"{_safe_ident(col)} = '{_escape_literal(val)}'"
-            for col, val in scalars.items()
-        )
+        assignments = ", ".join(f"{_safe_ident(col)} = '{_escape_literal(val)}'" for col, val in scalars.items())
         execute(
             self._handle,
             f"UPDATE {collection} SET {assignments} "  # nosec B608
@@ -997,8 +1059,7 @@ class RuscaDBStore:
                 meta = {"value": meta}
             # Columnas de gobernanza indexables: si la metadata no las trae,
             # se exponen desde la fila (tablas nuevas).
-            for column in ("source", "trust_tier", "session_id", "derived_from",
-                           "write_gate_verdict"):
+            for column in ("source", "trust_tier", "session_id", "derived_from", "write_gate_verdict"):
                 value = self._unwrap_scalar(row.get(column))
                 if isinstance(value, str) and value and column not in meta:
                     meta[column] = value
@@ -1055,9 +1116,7 @@ class RuscaDBStore:
             "include_evicted": bool(kwargs.get("include_evicted")),
         }
 
-    def _retrieval_options(
-        self, kwargs: dict[str, Any], collection: str
-    ) -> dict[str, Any]:
+    def _retrieval_options(self, kwargs: dict[str, Any], collection: str) -> dict[str, Any]:
         """Opciones de retrieval con la vida media de la politica de calor.
 
         Args:
@@ -1171,9 +1230,7 @@ class RuscaDBStore:
         kept.sort(key=lambda entry: entry.get("score", 0.0), reverse=True)
         return kept[:top_k]
 
-    def search(
-        self, collection: str, query_vector: Any, top_k: int = 5, **kwargs: Any
-    ) -> list[dict[str, Any]]:
+    def search(self, collection: str, query_vector: Any, top_k: int = 5, **kwargs: Any) -> list[dict[str, Any]]:
         """Busqueda densa KNN (HNSW) con gobernanza de confianza/recencia.
 
         Args:
@@ -1185,10 +1242,9 @@ class RuscaDBStore:
         Returns:
             Lista de ``{id, metadata, score, trust_tier}`` ordenada por cercania.
         """
-        qv = np.asarray(query_vector, dtype=np.float32).tolist()
         sql = (
             f"SELECT * FROM {_safe_ident(collection)} "  # nosec B608
-            f"KNN embedding <|{int(top_k)}|> {json.dumps(qv)}"
+            f"KNN embedding <|{int(top_k)}|> {_vector_literal(query_vector)}"
         )
         started = time.perf_counter()
         try:
@@ -1201,9 +1257,7 @@ class RuscaDBStore:
         out = [item for item in out if self._matches_filters(item, kwargs.get("filters"))]
         for rank, item in enumerate(out):
             item["score"] = 1.0 / (rank + 1)
-        result = self._apply_trust_and_recency(
-            out, top_k, **self._retrieval_options(kwargs, collection)
-        )
+        result = self._apply_trust_and_recency(out, top_k, **self._retrieval_options(kwargs, collection))
         self._record_latency("search", started)
         return result
 
@@ -1257,9 +1311,7 @@ class RuscaDBStore:
             items.append(item)
         return items
 
-    def _resolve_hit_record(
-        self, collection: str, rid: str
-    ) -> dict[str, Any] | None:
+    def _resolve_hit_record(self, collection: str, rid: str) -> dict[str, Any] | None:
         """Resuelve un RecordId (ULID) a su registro completo."""
         if not rid:
             return None
@@ -1274,8 +1326,7 @@ class RuscaDBStore:
         import random
 
         enabled = self._calibrate_bq if calibrate is None else calibrate
-        return bool(enabled and self._calibration_rate > 0
-                    and random.random() < self._calibration_rate)
+        return bool(enabled and self._calibration_rate > 0 and random.random() < self._calibration_rate)
 
     def search_binary(
         self,
@@ -1310,9 +1361,7 @@ class RuscaDBStore:
         """
         options = self._retrieval_options(kwargs, collection)
         if not self._caps.get("ruscadb_search_bq"):
-            logger.warning(
-                "search_binary: la DLL no exporta ruscadb_search_bq; KNN exacto"
-            )
+            logger.warning("search_binary: la DLL no exporta ruscadb_search_bq; KNN exacto")
             return self.search(collection, query_vector, top_k=top_k, **kwargs)
         factor = self._binary_factor(collection, oversample)
         query, hits = self._binary_query(collection, query_vector, top_k, factor)
@@ -1324,9 +1373,7 @@ class RuscaDBStore:
             self._calibrate_oversample(collection, query, top_k, items)
         return self._apply_trust_and_recency(items, top_k, **options)
 
-    def search_quantized(
-        self, collection: str, query_vector: Any, top_k: int = 10
-    ) -> list[dict[str, Any]]:
+    def search_quantized(self, collection: str, query_vector: Any, top_k: int = 10) -> list[dict[str, Any]]:
         """KNN cuantizado (RaBitQ en dos etapas) con fallback binario/exacto.
 
         Aprovecha ``ruscadb_search_quantized`` (SPEC-0181) cuando la DLL lo
@@ -1363,9 +1410,7 @@ class RuscaDBStore:
         query = np.asarray(query_vector, dtype=np.float32).reshape(-1)
         rids = [self._find_rid(collection, logical) or logical for logical in allowed]
         try:
-            hits = search_filtered(
-                self._handle, collection, query, rids, top_k=int(top_k)
-            )
+            hits = search_filtered(self._handle, collection, query, rids, top_k=int(top_k))
         except RuscadbError as exc:
             logger.warning("search_filtered fallo: %s; fallback exacto", exc)
             exact = self.search(collection, query_vector, top_k=max(top_k, len(allowed)))
@@ -1392,9 +1437,7 @@ class RuscaDBStore:
         if selected == "filtered":
             return self.search_filtered(collection, query_vector, allowed_ids or [], top_k)
         if selected == "binary":
-            return self.search_binary(
-                collection, query_vector, top_k=top_k, oversample=oversample
-            )
+            return self.search_binary(collection, query_vector, top_k=top_k, oversample=oversample)
         if selected == "quantized":
             return self.search_quantized(collection, query_vector, top_k=top_k)
         return self.search(collection, query_vector, top_k=top_k)
@@ -1446,9 +1489,7 @@ class RuscaDBStore:
             "tuner": self._oversample_tuner.stats(),
         }
 
-    def full_text_search(
-        self, collection: str, query: str, top_k: int = 10, **kwargs: Any
-    ) -> list[dict[str, Any]]:
+    def full_text_search(self, collection: str, query: str, top_k: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
         """Busqueda FTS BM25 (``MATCH``) con gobernanza de confianza.
 
         Args:
@@ -1479,9 +1520,7 @@ class RuscaDBStore:
         out = [item for item in out if self._matches_filters(item, kwargs.get("filters"))]
         for rank, item in enumerate(out):
             item["score"] = 1.0 / (rank + 1)
-        result = self._apply_trust_and_recency(
-            out, top_k, **self._retrieval_options(kwargs, collection)
-        )
+        result = self._apply_trust_and_recency(out, top_k, **self._retrieval_options(kwargs, collection))
         self._record_latency("full_text_search", started)
         return result
 
@@ -1513,13 +1552,9 @@ class RuscaDBStore:
         """
         options = self._retrieval_options(kwargs, collection)
         filters = kwargs.get("filters")
-        dense = self.search(
-            collection, query_vector, top_k=top_k * 2, **options, filters=filters
-        )
+        dense = self.search(collection, query_vector, top_k=top_k * 2, **options, filters=filters)
         sparse = (
-            self.full_text_search(
-                collection, query_text, top_k=top_k * 2, **options, filters=filters
-            )
+            self.full_text_search(collection, query_text, top_k=top_k * 2, **options, filters=filters)
             if query_text
             else []
         )
@@ -1577,9 +1612,7 @@ class RuscaDBStore:
             item.setdefault("score", 1.0 / (rank + 1))
         return self._apply_trust_and_recency(nodes, top_k=len(nodes), **options)
 
-    def _traverse_from(
-        self, collection: str, start: str, depth: int
-    ) -> list[dict[str, Any]]:
+    def _traverse_from(self, collection: str, start: str, depth: int) -> list[dict[str, Any]]:
         """BFS sobre las aristas de un nodo usando ``get_record``.
 
         Args:
@@ -1666,9 +1699,7 @@ class RuscaDBStore:
         if collection:
             targets = [collection]
         else:
-            targets = [
-                name for name in self.list_collections() if name not in excluded
-            ]
+            targets = [name for name in self.list_collections() if name not in excluded]
         reports: dict[str, Any] = {}
         for target in targets:
             report = reconcile_collection(self, target)
@@ -2003,7 +2034,9 @@ class RuscaDBStore:
         if not self._readonly:
             self._ensure_collections()
 
-    def rerank(self, collection: str, query: str, candidates: list[dict[str, Any]], top_k: int = 5) -> list[dict[str, Any]]:
+    def rerank(
+        self, collection: str, query: str, candidates: list[dict[str, Any]], top_k: int = 5
+    ) -> list[dict[str, Any]]:
         """Rerankea candidatos con ColBERT-style MaxSim (Spec ruscadb-colbert-rerank).
 
         Args:
@@ -2090,9 +2123,7 @@ class RuscaDBStore:
                 adj[logical].append(rid_to_logical.get(target, target))
         return adj
 
-    def graph_stats(
-        self, collection: str, limit: int = _GRAPH_STATS_LIMIT
-    ) -> dict[str, float]:
+    def graph_stats(self, collection: str, limit: int = _GRAPH_STATS_LIMIT) -> dict[str, float]:
         """Calcula PageRank sobre las aristas reales del grafo (Spec ruscadb-graph-algorithms).
 
         Args:
@@ -2114,9 +2145,7 @@ class RuscaDBStore:
         if not any(adj.values()):
             return {}
         if len(adj) >= tope:
-            logger.warning(
-                "graph_stats '%s': analisis parcial (tope de %d nodos)", collection, tope
-            )
+            logger.warning("graph_stats '%s': analisis parcial (tope de %d nodos)", collection, tope)
         return pagerank(adj)
 
     def prepare(self, sql: str) -> str:
@@ -2145,6 +2174,7 @@ class RuscaDBStore:
     def _first_collection(self) -> str:
         cols = self.list_collections()
         return cols[0] if cols else "memory"
+
     def execute_at(self, sql: str, snapshot_tx_id: int = 0) -> list[Any]:
         """Ejecuta RQL en un snapshot historico (time travel, SPEC-0129).
 
@@ -2163,32 +2193,50 @@ class RuscaDBStore:
             logger.warning("execute_at fallo: %s", exc)
             return []
 
-    def open_encrypted_store(db_path: str, passphrase: str) -> RuscaDBStore:
-        """Factory para abrir un store cifrado.
+    @classmethod
+    def open_encrypted_store(
+        cls,
+        db_path: str,
+        passphrase: str,
+        *,
+        blob_path: str | None = None,
+        pool_capacity: int | None = None,
+    ) -> RuscaDBStore:
+        """Abre (o crea) un store cifrado con passphrase (Argon2id + AEAD).
+
+        Reutiliza la inicializacion completa del store (governance, tuning,
+        telemetria) sobre ``ruscadb_open_encrypted``; antes se construia con
+        ``__new__`` y un subconjunto de atributos, lo que rompia cualquier
+        operacion (``AttributeError: _index_governance``).
 
         Args:
-            db_path: Ruta de la base.
-            passphrase: Secreto del usuario.
+            db_path: Ruta de la base cifrada.
+            passphrase: Secreto del usuario (nunca se persiste).
+            blob_path: Directorio de blobs (None = hermano de la base).
+            pool_capacity: Marcos del buffer pool (None = default del entorno).
 
         Returns:
-            Instancia de RuscaDBStore sobre handle cifrado.
+            Instancia de RuscaDBStore sobre el handle cifrado.
+
+        Raises:
+            RuscadbError: Si la passphrase es incorrecta o el archivo no es una
+                base cifrada valida.
         """
         from .ruscadb import open_encrypted as _open_encrypted
 
-        store = RuscaDBStore.__new__(RuscaDBStore)
-        store.db_path = db_path
-        store._allow_fallback = False
-        store._caps = capabilities()
-        store._collections = set()
-        store._text_columns = {}
-        store._embedding_dim = 384
-        store._blob_path = store._default_blob_path(db_path)
-        store._readonly = False
-        store._handle = _open_encrypted(db_path, passphrase)
+        store = cls.__new__(cls)
+        store._init_paths(str(db_path), False, blob_path, False)
+        store._init_governance(None, None, None, 0, None)
+        store._init_tuning(None, False)
+        store._init_pool(pool_capacity, None)
+        store._init_telemetry()
+        store._handle = _open_encrypted(str(db_path), passphrase, pool_capacity=store._pool_capacity)
         store._ensure_collections()
         return store
 
-    def fts_search_mode(self, collection: str, query: str, mode: str = "exact", top_k: int = 10) -> list[dict[str, Any]]:
+    def fts_search_mode(
+        self, collection: str, query: str, mode: str = "exact", top_k: int = 10
+    ) -> list[dict[str, Any]]:
         """FTS con modo (exact/phrase/fuzzy) — Spec ruscadb-fts-advanced.
 
         Fuzzy se resuelve client-side (Levenshtein) porque RQL no expone
@@ -2206,7 +2254,10 @@ class RuscaDBStore:
         if mode == "phrase":
             q = '"' + query + '"'
             try:
-                rows = execute(self._handle, f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')")  # nosec B608: identificador validado y literal escapado
+                rows = execute(
+                    self._handle,
+                    f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')",
+                )  # nosec B608: identificador validado y literal escapado
             except RuscadbError as exc:
                 logger.warning("fts_search_mode fallo: %s", exc)
                 return []
@@ -2270,9 +2321,7 @@ class RuscaDBStore:
         stored = self.semantic_cache_get_meta(key)
         return None if stored is None else stored[0]
 
-    def semantic_cache_get_meta(
-        self, key: str
-    ) -> tuple[Any, dict[str, Any]] | None:
+    def semantic_cache_get_meta(self, key: str) -> tuple[Any, dict[str, Any]] | None:
         """Como :meth:`semantic_cache_get` pero devuelve tambien la metadata.
 
         Args:
@@ -2463,15 +2512,12 @@ class RuscaDBStore:
         vector_ids = [
             str(item["id"])
             for item in entries
-            if item.get("id")
-            and (item.get("metadata") or {}).get("prompt_hash") in wanted
+            if item.get("id") and (item.get("metadata") or {}).get("prompt_hash") in wanted
         ]
         ok = self._semantic_cache_delete_rows(unique, vector_ids)
         return len(unique) if ok else 0
 
-    def _semantic_cache_delete_rows(
-        self, keys: list[str], vector_ids: list[str]
-    ) -> bool:
+    def _semantic_cache_delete_rows(self, keys: list[str], vector_ids: list[str]) -> bool:
         """Borra filas del cache (persistentes y vectoriales) y confirma.
 
         Args:
@@ -2519,9 +2565,7 @@ class RuscaDBStore:
             return []
         return self._parse_rows(rows)
 
-    def semantic_cache_purge_expired(
-        self, default_ttl: float | None = None
-    ) -> int:
+    def semantic_cache_purge_expired(self, default_ttl: float | None = None) -> int:
         """Purga entradas expiradas del cache semantico persistente.
 
         Un solo escaneo; despues borra en lote (sin re-escanear la tabla por
@@ -2541,9 +2585,7 @@ class RuscaDBStore:
             ttl = meta.get("ttl_sec", default_ttl)
             if not isinstance(ttl, (int, float)) or ttl <= 0:
                 continue
-            age = self._age_days(
-                meta.get("cached_at") or item.get("created_at"), now
-            )
+            age = self._age_days(meta.get("cached_at") or item.get("created_at"), now)
             key = str(item.get("id") or "")
             if key and (age is None or age * 86400.0 > float(ttl)):
                 expired_keys.append(key)

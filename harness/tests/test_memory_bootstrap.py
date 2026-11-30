@@ -30,7 +30,12 @@ except ImportError:
 
 import pytest
 
-pytestmark = pytest.mark.skipif(not _LANCEDB_AVAILABLE, reason="lancedb not installed")
+#: Solo los tests de fork/migración legacy necesitan lancedb; bootstrap y
+#: prune corren con RuscaDB. La migración se retirará junto con el paquete
+#: legacy (ADR-0111).
+_needs_lance = pytest.mark.skipif(
+    not _LANCEDB_AVAILABLE, reason="lancedb extra no instalado (legacy)"
+)
 
 from harness.memory_rag.memory_bootstrap import (
     VOLATILE_COLLECTIONS,
@@ -98,6 +103,7 @@ class TestBootstrapMemory:
         assert second.created is False, "segunda ejecución no recrea config"
 
 
+@_needs_lance
 class TestDetectLocalFork:
     """Detección de memoria local del proyecto (cualquier SO)."""
 
@@ -122,6 +128,7 @@ class TestDetectLocalFork:
         assert detect_project_local_memory(project) is None
 
 
+@_needs_lance
 class TestMigrateLocalToCentral:
     """Fusión por tablas: append de valor, skip de volátiles/stale."""
 

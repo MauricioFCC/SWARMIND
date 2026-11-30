@@ -13,7 +13,7 @@ name = "Swarmind-harness"
 # Version alineada con el ciclo del CHANGELOG (antes 0.1.0 placeholder): el gate
 # anti-downgrade de self_update compara semver remoto vs local; con 0.1.0 fijo
 # nunca podia bloquear una reversion real.
-version = "11.101.0"
+version = "11.102.0"
 description = "Multi-Agent Evolutionary Harness"
 # Bump a >=3.12: Python 3.10 EOL 2026-10-31 (3 meses), 3.11 EOL 2027-10-31.
 # numpy 2.5.1 (latest stable) requiere >=3.12, pandas 3.x requiere 3.11+, networkx 3.6+ requiere 3.11+.
@@ -52,7 +52,9 @@ dependencies = [
 gpu = ["torch>=2.14.0"]
 # Conversion de documentos (firecrawl-anydoc se importa de forma perezosa).
 docs = ["firecrawl-anydoc>=0.1.9"]
-lancedb = ["lancedb>=0.38.0"]
+# LanceDB se retiro como backend (ADR-0111). Solo queda como extra temporal
+# para ejecutar los tests legacy de importacion/migracion; el runtime no lo usa.
+legacy-lance = ["lancedb>=0.38.0"]
 dev = [
     "hypothesis>=6.167.1",
     "pytest>=8",
@@ -110,11 +112,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 # Parallel ejecucion: pytest -n auto (requiere pytest-xdist)
-# Por defecto secuencial: la mayoria de tests comparten LanceDB local
+# Por defecto secuencial: los tests comparten la DB de test de RuscaDB
 addopts = ""
 markers = [
     "slow: tests lentos (>1s) que requieren integracion real",
-    "integration: tests que dependen de LanceDB real u otros servicios externos",
+    "integration: tests que dependen de motores reales (RuscaDB) u otros servicios externos",
     "unit: tests unitarios puros sin dependencias externas (default)",
     "local_only: tests que requieren Ollama local (skip si no responde)",
 ]

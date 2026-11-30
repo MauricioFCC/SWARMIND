@@ -19,10 +19,13 @@ Semantica MVP:
     (deny-by-default); coleccion desconocida o query vacia -> False + warning.
   - Schema default minimal por coleccion: id, agent, content, timestamp.
 """
+
 from __future__ import annotations
 
 import json
 import logging
+import os
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,91 @@ DEFAULT_SCHEMA: dict[str, type] = {
     "timestamp": str,
 }
 
+#: Tipos declarables en el JSON de esquemas (``load_schemas``).
+_TYPE_MAP: dict[str, type] = {
+    "str": str,
+    "int": int,
+    "float": float,
+    "bool": bool,
+    "list": list,
+    "dict": dict,
+    "any": object,
+}
+
+
+def load_schemas(path: str | Path) -> dict[str, dict[str, type]]:
+    """Carga esquemas declarativos desde un JSON.
+
+    Formato: ``{"coleccion": {"campo": "str|int|float|bool|list|dict|any"}}``.
+
+    Args:
+        path: Ruta del archivo JSON.
+
+    Returns:
+        Mapeo coleccion -> schema tipado.
+
+    Raises:
+        ValueError: Si el archivo no es legible/JSON, el formato no es un dict
+            de dicts o un tipo declarado es desconocido (WHAT/WHY/WHERE).
+    """
+    source = Path(path)
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"WHAT: no se pudo leer {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
+    except ValueError as exc:
+        raise ValueError(f"WHAT: JSON invalido en {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
+    if not isinstance(data, dict):
+        raise TypeError(
+            f"WHAT: formato invalido en {source}\n"
+            "WHY: se esperaba {coleccion: {campo: tipo}}\n"
+            "WHERE: memory_guard.load_schemas()"
+        )
+    schemas: dict[str, dict[str, type]] = {}
+    for collection, fields in data.items():
+        if not isinstance(fields, dict) or not fields:
+            raise ValueError(
+                f"WHAT: schema invalido para {collection!r}\n"
+                "WHY: cada coleccion necesita un dict de campos no vacio\n"
+                "WHERE: memory_guard.load_schemas()"
+            )
+        resolved: dict[str, type] = {}
+        for field, type_name in fields.items():
+            key = str(type_name).strip().lower()
+            if key not in _TYPE_MAP:
+                raise ValueError(
+                    f"WHAT: tipo desconocido {type_name!r} en {collection!r}.{field}\n"
+                    f"WHY: soportados={sorted(_TYPE_MAP)}\n"
+                    "WHERE: memory_guard.load_schemas()"
+                )
+            resolved[str(field)] = _TYPE_MAP[key]
+        schemas[str(collection)] = resolved
+    return schemas
+
+
+def guard_from_env(env: dict[str, str] | None = None) -> MemoryGuard | None:
+    """Construye el write gate opt-in desde el entorno.
+
+    Variables:
+        SWARMIND_MEMORY_GUARD: ``1``/``true``/``on``/``opt-in``/``strict``
+            activan el guard; cualquier otro valor lo deja apagado.
+        SWARMIND_MEMORY_SCHEMAS: ruta al JSON de esquemas (opcional).
+
+    Args:
+        env: Entorno a consultar (DI/tests); ``None`` usa ``os.environ``.
+
+    Returns:
+        Guard con pass-through para colecciones sin esquema, o ``None`` si la
+        variable no lo activa.
+    """
+    source = os.environ if env is None else env
+    flag = str(source.get("SWARMIND_MEMORY_GUARD", "")).strip().lower()
+    if flag not in {"1", "true", "on", "opt-in", "strict"}:
+        return None
+    path = str(source.get("SWARMIND_MEMORY_SCHEMAS", "")).strip()
+    schemas = load_schemas(path) if path else {}
+    return MemoryGuard(schemas, allow_unknown=True)
+
 
 class MemoryGuard:
     """Guarda de escritura/lectura sobre memoria compartida por agentes.
@@ -43,15 +131,26 @@ class MemoryGuard:
         schemas: Mapeo opcional coleccion -> schema (SSOT para el proceso).
             Cada schema es ``dict[campo, tipo]`` donde tipo puede ser un type
             o una tupla de types (isinstance acepta cualquiera).
+        allow_unknown: Si True, las colecciones sin schema registrado pasan
+            sin validacion (modo opt-in de produccion, no rompe memoria
+            existente). Si False (default), aplica ``DEFAULT_SCHEMA``.
 
     Raises:
         TypeError: Si ``schemas`` no es dict.
     """
 
-    def __init__(self, schemas: dict[str, dict[str, type]] | None = None) -> None:
+    def __init__(
+        self,
+        schemas: dict[str, dict[str, type]] | None = None,
+        *,
+        allow_unknown: bool = False,
+    ) -> None:
         if schemas is not None and not isinstance(schemas, dict):
-            raise TypeError(f"MemoryGuard.__init__ | WHAT=argumento_invalido | WHY=schemas_no_dict | WHERE=__init__ | tipo={type(schemas).__name__}")
+            raise TypeError(
+                f"MemoryGuard.__init__ | WHAT=argumento_invalido | WHY=schemas_no_dict | WHERE=__init__ | tipo={type(schemas).__name__}"
+            )
         self._schemas: dict[str, dict[str, type]] = dict(schemas or {})
+        self._allow_unknown = bool(allow_unknown)
 
     def register_schema(self, collection: str, schema: dict[str, type]) -> None:
         """Registra (o reemplaza) el schema de gobierno para una coleccion.
@@ -122,6 +221,8 @@ class MemoryGuard:
                 "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=record_no_dict | "
                 f"WHERE=guard_write | collection={collection!r} | tipo={type(record).__name__}"
             )
+        if self._allow_unknown and schema is None and collection not in self._schemas:
+            return dict(record)
         cleaned = self._strip_unknown_fields(collection, record, active_schema)
         errors = self._validate_clean(cleaned, active_schema)
         if errors:
@@ -174,7 +275,7 @@ class MemoryGuard:
                 "WHY=coleccion_no_gobernada | WHERE=guard_retrieval | "
                 f"collection={collection!r} | agent={self._origin_from_query(query)!r}"
             )
-            return False
+            return self._allow_unknown
         return True
 
     def validate(
@@ -198,6 +299,8 @@ class MemoryGuard:
             list[str] con errores legibles; vacia si el record es valido.
         """
         active_schema = self._resolve_schema(collection, schema)
+        if self._allow_unknown and schema is None and collection not in self._schemas:
+            return []
         if not isinstance(record, dict):
             return [
                 (
@@ -214,18 +317,14 @@ class MemoryGuard:
     # Helpers internos
     # ------------------------------------------------------------------
 
-    def _resolve_schema(
-        self, collection: str, schema: dict[str, type] | None
-    ) -> dict[str, type]:
+    def _resolve_schema(self, collection: str, schema: dict[str, type] | None) -> dict[str, type]:
         """Schema efectivo: override explicito > registrado > default minimal."""
         if schema is not None:
             return schema
         return self._schemas.get(collection, DEFAULT_SCHEMA)
 
     @staticmethod
-    def _strip_unknown_fields(
-        collection: str, record: dict, schema: dict[str, type]
-    ) -> dict:
+    def _strip_unknown_fields(collection: str, record: dict, schema: dict[str, type]) -> dict:
         """Copia el record descartando campos no permitidos por el schema.
 
         Los campos extra se loguean como warning (sospecha de poisoning).
@@ -241,9 +340,7 @@ class MemoryGuard:
         return cleaned
 
     @staticmethod
-    def _validate_clean(
-        record: dict, schema: dict[str, type]
-    ) -> list[str]:
+    def _validate_clean(record: dict, schema: dict[str, type]) -> list[str]:
         """Errores estructurales del record: requeridos ausentes o tipos invalidos."""
         errors: list[str] = []
         for field, expected in schema.items():

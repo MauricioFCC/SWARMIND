@@ -5,7 +5,27 @@
 > **Regla RSV (base_principles v4.0.0)**: se relee este roadmap cada N refactors (>=5)
 > y se actualiza con las tecnicas frontera del momento — features SIEMPRE de estado del arte.
 
-## Estado Actual (2026-11-19)
+## Estado Actual (2026-11-30)
+
+### Estado 2026-11-30 (Ciclo 11.102 — RuscaDB único backend, cifrado y write gate)
+
+- **Memoria central resuelta sin env**: `MemoryConfig` lee `ruscadb_path` de
+  `.swarmind_config.json`; sin `RUSCADB_PATH` ya no se abre el `ruscadb.db`
+  repo-local en silencio.
+- **LanceDB fuera del runtime**: factory con `RETIRED_BACKENDS`, `MemoryBackend`
+  sin `LANCEDB`, bootstrap/health/task board/ingest solo RuscaDB; el extra pasó
+  a `legacy-lance` (tests de importación).
+- **Cifrado nativo usable**: `open_encrypted_store` reutiliza la inicialización
+  del store (antes `AttributeError`) y tiene round-trip + passphrase errónea
+  cubiertos.
+- **OWASP ASI06 aplicado**: write gate opt-in (`SWARMIND_MEMORY_GUARD`) con
+  esquemas JSON, cuarentena y exclusión del retrieval.
+- **Bug KNN corregido**: los embeddings `float32` reales (`1e-05`) rompían el
+  literal RQL y `search` devolvía `[]`; ahora se serializa en posicional.
+- **Medido**: búsqueda 1.0 ms vs 11.5 ms (LanceDB); inserción 1 000 filas
+  216 s vs 0.11 s → gap documentado upstream como `SPEC-0212` (O(n²)→O(n)).
+- **Versión**: `version_parity` repo↔global en el health-check; `--dry-run`
+  implementado.
 
 ### Estado 2026-11-19 (Ciclo 11.101 — revisión ciega y gates antes del juez)
 

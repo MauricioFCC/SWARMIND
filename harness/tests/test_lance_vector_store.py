@@ -105,15 +105,15 @@ class TestErrorHandling:
         assert store._allow_fallback is True
 
     def test_from_config_with_config(self):
-        """from_config con MemoryConfig explícito."""
+        """from_config con MemoryConfig explícito (legacy usa ruscadb_path)."""
         cfg = MemoryConfig(
-            backend=MemoryBackend.LANCEDB,
-            lancedb_path="/custom/lancedb",
+            backend=MemoryBackend.RUSCADB,
+            ruscadb_path="/custom/rusca.db",
             allow_fallback=True,
         )
         with patch.object(LanceVectorStore, "_try_import_lancedb", return_value=None):
             store = LanceVectorStore.from_config(config=cfg)
-        assert store.db_path == "/custom/lancedb"
+        assert store.db_path == "/custom/rusca.db"
         assert store._allow_fallback is True
 
     @pytest.mark.parametrize(

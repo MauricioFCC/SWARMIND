@@ -4,7 +4,7 @@ Tests para harness/run.py — entry point CLI del Harness.
 Cubre: _parse_args, _show_usage, _handle_gateway_mode, _handle_daemon_mode,
 _handle_command, _display_plan, _dispatch_task, _resolve_hitl_mode,
 _ensure_rag_context, _create_task_and_lesson, _display_final_output,
-_start_sandbox_if_needed, _check_lancedb_or_exit, main.
+_start_sandbox_if_needed, _check_memory_backend_or_exit, main.
 """
 from __future__ import annotations
 
@@ -29,8 +29,11 @@ def patch_harness_imports():
         # Evita que sys.path.insert falle o modifique el path real
         patch("harness.run.get_project_root", return_value=Path("/fake/project")),
         patch("harness.run.get_harness_root", return_value=Path("/fake/harness")),
-        # HAS_LANCEDB = True para que main() no haga sys.exit(1)
-        patch("harness.run.HAS_LANCEDB", True),
+        # RuscaDB disponible: main() no debe salir por falta de backend
+        patch(
+            "harness.memory_rag.ruscadb.capabilities",
+            return_value={"ruscadb_open": True},
+        ),
         # run_full_pipeline disponible por defecto
         patch("harness.run.run_full_pipeline", MagicMock()),
         # Parchea loggers para evitar ruido
@@ -498,39 +501,29 @@ class TestResolveHitlMode:
 
 
 # ===================================================================
-# _check_lancedb_or_exit
+# _check_memory_backend_or_exit
 # ===================================================================
 
-class TestCheckLancedbOrExit:
-    """Tests para _check_lancedb_or_exit — verifica disponibilidad de LanceDB."""
+class TestCheckMemoryBackendOrExit:
+    """Tests para _check_memory_backend_or_exit (RuscaDB es el unico backend)."""
 
-    def test_has_lancedb_ok(self):
-        """No debe hacer sys.exit si HAS_LANCEDB es True."""
-        with patch("harness.run.HAS_LANCEDB", True), \
-             patch("harness.run.sys.exit") as mock_exit:
-            from harness.run import _check_lancedb_or_exit
-            _check_lancedb_or_exit()
-        mock_exit.assert_not_called()
-
-    def test_no_lancedb_exit(self):
-        """Debe hacer sys.exit(1) si no hay LanceDB ni RuscaDB."""
-        with patch("harness.run.HAS_LANCEDB", False), \
-             patch("harness.memory_rag.ruscadb.capabilities",
-                   return_value={"ruscadb_open": False}), \
-             patch("harness.run.sys.exit") as mock_exit:
-            from harness.run import _check_lancedb_or_exit
-            _check_lancedb_or_exit()
-        mock_exit.assert_called_once_with(1)
-
-    def test_ruscadb_available_without_lancedb(self):
-        """RuscaDB disponible basta: no debe exigir LanceDB."""
-        with patch("harness.run.HAS_LANCEDB", False), \
-             patch("harness.memory_rag.ruscadb.capabilities",
+    def test_ruscadb_disponible_no_sale(self):
+        """Con simbolos RuscaDB disponibles no debe llamar a sys.exit."""
+        with patch("harness.memory_rag.ruscadb.capabilities",
                    return_value={"ruscadb_open": True}), \
              patch("harness.run.sys.exit") as mock_exit:
-            from harness.run import _check_lancedb_or_exit
-            _check_lancedb_or_exit()
+            from harness.run import _check_memory_backend_or_exit
+            _check_memory_backend_or_exit()
         mock_exit.assert_not_called()
+
+    def test_sin_ruscadb_sale_con_error(self):
+        """Sin DLL de RuscaDB debe salir con codigo 1 y diagnostico."""
+        with patch("harness.memory_rag.ruscadb.capabilities",
+                   return_value={"ruscadb_open": False}), \
+             patch("harness.run.sys.exit") as mock_exit:
+            from harness.run import _check_memory_backend_or_exit
+            _check_memory_backend_or_exit()
+        mock_exit.assert_called_once_with(1)
 
 
 # ===================================================================

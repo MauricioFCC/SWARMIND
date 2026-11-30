@@ -1833,7 +1833,7 @@ wheels = [
 
 [[package]]
 name = "swarmind-harness"
-version = "11.101.0"
+version = "11.102.0"
 source = { editable = "." }
 dependencies = [
     { name = "networkx" },
@@ -1865,7 +1865,7 @@ docs = [
 gpu = [
     { name = "torch" },
 ]
-lancedb = [
+legacy-lance = [
     { name = "lancedb" },
 ]
 test = [
@@ -1899,7 +1899,7 @@ requires-dist = [
     { name = "firecrawl-anydoc", marker = "extra == 'docs'", specifier = ">=0.1.9" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.167.1" },
     { name = "hypothesis", marker = "extra == 'test'", specifier = ">=6.167.1" },
-    { name = "lancedb", marker = "extra == 'lancedb'", specifier = ">=0.38.0" },
+    { name = "lancedb", marker = "extra == 'legacy-lance'", specifier = ">=0.38.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.3.1" },
     { name = "networkx", specifier = ">=3.6" },
     { name = "numpy", specifier = ">=2.5.3" },
@@ -1924,7 +1924,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'gpu'", specifier = ">=2.14.0" },
     { name = "vulture", marker = "extra == 'dev'", specifier = ">=2.16" },
 ]
-provides-extras = ["gpu", "docs", "lancedb", "dev", "test"]
+provides-extras = ["gpu", "docs", "legacy-lance", "dev", "test"]
 
 [package.metadata.requires-dev]
 dev = [

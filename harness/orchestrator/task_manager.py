@@ -29,13 +29,6 @@ try:
 except ImportError:
     HAS_PYDANTIC = False
 
-try:
-    import lancedb
-    HAS_LANCEDB = True
-except ImportError:
-    HAS_LANCEDB = False
-
-
 TaskStatus = Literal["pending", "in_progress", "done", "blocked"]
 
 
@@ -161,10 +154,10 @@ def _validate_status(status: str) -> str:
 
 
 class TaskManager:
-    """Manages tasks using LanceDB with automatic fallback to SQLite.
+    """Gestiona tareas en SQLite (LanceDB se retiro, ADR-0111).
 
-    All tasks are stored in a 'tasks_board' collection/table.
-    The connection path defaults to harness/db/lancedb/.
+    Todas las tareas viven en la tabla 'tasks_board' del archivo
+    ``tasks_board.sqlite`` bajo ``<db_path>/``.
     """
 
     def __init__(self, db_path: str = "", vector_store: Any = None) -> None:
@@ -185,25 +178,6 @@ class TaskManager:
         db_dir = Path(self._db_path).parent
         if not db_dir.exists():
             db_dir.mkdir(parents=True, exist_ok=True)
-        if HAS_LANCEDB:
-            try:
-                self._conn_lancedb = lancedb.connect(self._db_path)
-                tables = self._conn_lancedb.list_tables().tables
-                if self._table_name not in tables:
-                    self._conn_lancedb.create_table(
-                        self._table_name,
-                        data=[{"id": "init", "title": "init", "description": "init",
-                               "agent_assigned": "", "status": "pending", "priority": 0,
-                               "created_at": _now_iso(), "updated_at": _now_iso(),
-                               "transition_history": json.dumps([])}],
-                        mode="overwrite",
-                    )
-                    self._conn_lancedb.open_table(self._table_name).delete("id = 'init'")
-                self._table = self._conn_lancedb.open_table(self._table_name)
-                return
-            except Exception as _exc:  # noqa: BLE001
-                logger.warning("task_manager: %s", _exc)
-
         self._use_sqlite = True
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         sqlite_path = str(Path(self._db_path) / "tasks_board.sqlite")

@@ -341,23 +341,6 @@ def attach_source_blob(
         return None
 
 
-def _ensure_lancedb() -> None:
-    """Verify LanceDB is available before ingesting documents."""
-    try:
-        import lancedb  # noqa: F401
-    except ImportError:
-        logger.info("=" * 60)
-        logger.info("  LanceDB REQUERIDO para ingestion de documentos.")
-        logger.info("=" * 60)
-        logger.info()
-        logger.info("  Ejecuta:  pip install lancedb")
-        logger.info("  O bien:   python harness/scripts/init.py")
-        logger.info("=" * 60)
-        raise ImportError(
-            "LanceDB no instalado. Es requerido para ingest_directory()."
-        )
-
-
 def ingest_directory(
     store,
     root_dirs: list[str],
@@ -367,14 +350,13 @@ def ingest_directory(
     Ingest all .md and .py files from directories into rag_chunks.
 
     Args:
-        store: LanceVectorStore instance.
+        store: RuscaDBStore (o adaptador VectorStorePort).
         root_dirs: List of directory paths relative to project root.
         chunker: DocumentChunker instance (default creates one).
 
     Returns:
         Dict with keys: files_processed, chunks_inserted, errors.
     """
-    _ensure_lancedb()
     if chunker is None:
         chunker = DocumentChunker()
 
@@ -468,7 +450,6 @@ def ingest_project_directory(
     Returns:
         Dict with keys: files_processed, chunks_inserted, errors, elapsed_s.
     """
-    _ensure_lancedb()
 
     exts = set(extensions or RAG_EXTENSIONS)
     if include_docs:

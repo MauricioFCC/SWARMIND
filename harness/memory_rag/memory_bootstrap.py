@@ -148,7 +148,7 @@ def bootstrap_memory(root: Path | None = None) -> BootstrapReport:
         BootstrapReport con rutas y flag ``created``.
     """
     memory_root = root if root is not None else default_memory_root()
-    data_dir = memory_root / "data" / "lancedb"
+    data_dir = memory_root / "data"
     backups_dir = memory_root / "backups"
     config_file = memory_root / ".swarmind_config.json"
 
@@ -159,6 +159,8 @@ def bootstrap_memory(root: Path | None = None) -> BootstrapReport:
     if created:
         config = {
             "memory_root": str(memory_root),
+            "ruscadb_path": str(data_dir / "ruscadb.db").replace("\\", "/"),
+            "vector_backend": "ruscadb",
             "backup_enabled": True,
             "backup_interval_hours": 24,
             "backup_cadence": "daily",

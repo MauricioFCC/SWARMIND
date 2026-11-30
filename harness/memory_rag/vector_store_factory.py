@@ -1,11 +1,12 @@
 """Factory de vector stores: punto unico de construccion (ports & adapters).
 
 La capa de aplicacion pide un ``VectorStorePort`` sin conocer la
-infraestructura. Este modulo resuelve el adaptador concreto (RuscaDB por
-defecto, LanceDB o in-memory) y valida el contrato antes de devolverlo.
+infraestructura. **RuscaDB es el unico backend persistente** (ciclo 11.102:
+LanceDB sale de la ecuacion); ``memory`` queda solo como doble efimero para
+tests hermeticos (sin motor ni DLL).
 
 Referencia: Clean Architecture (Martin 2017), Hexagonal (Cockburn),
-ADR-0098 (puertos de dominio).
+ADR-0098 (puertos de dominio), ADR-0111 (RuscaDB unico backend).
 """
 
 from __future__ import annotations
@@ -21,11 +22,20 @@ from .ruscadb_store import RuscaDBStore
 
 logger = logging.getLogger("harness.memory_rag.vector_store_factory")
 
-#: Backends soportados por la factory.
-SUPPORTED_BACKENDS = ("ruscadb", "lancedb", "memory")
+#: Backends soportados: RuscaDB (persistente) e in-memory (solo tests).
+SUPPORTED_BACKENDS = ("ruscadb", "memory")
 
 #: Backend por defecto: RuscaDB es la persistencia unica (ciclo 11.42).
 DEFAULT_BACKEND = "ruscadb"
+
+#: Backends retirados: se falla cerrado con instruccion de migracion.
+RETIRED_BACKENDS = {
+    "lancedb": (
+        "LanceDB se retiro como backend de memoria (ADR-0111); "
+        "migra con `python scripts/migrate_lance_to_rusca.py`"
+    ),
+    "lance": "nombre antiguo de LanceDB; usa RuscaDB (ADR-0111)",
+}
 
 
 def _resolve_backend(backend: str | None, config: Any) -> str:
@@ -76,6 +86,12 @@ def get_vector_store(
         TypeError: Si el adaptador construido no cumple el puerto.
     """
     resolved = _resolve_backend(backend, config)
+    if resolved in RETIRED_BACKENDS:
+        raise ValueError(
+            "get_vector_store | WHAT=backend_retirado | "
+            f"WHY={RETIRED_BACKENDS[resolved]} | WHERE=vector_store_factory | "
+            f"backend={resolved!r}"
+        )
     if resolved not in SUPPORTED_BACKENDS:
         raise ValueError(
             "get_vector_store | WHAT=backend_invalido | "
@@ -86,14 +102,9 @@ def get_vector_store(
         store: Any = RuscaDBStore(
             db_path=db_path, allow_fallback=allow_fallback, config=config
         )
-    elif resolved == "memory":
-        store = LanceVectorStore(
-            db_path=db_path, allow_fallback=True, config=config, backend="memory"
-        )
     else:
         store = LanceVectorStore(
-            db_path=db_path, allow_fallback=allow_fallback, config=config,
-            backend="lancedb",
+            db_path=db_path, allow_fallback=True, config=config, backend="memory"
         )
     if not isinstance(store, VectorStorePort):
         raise TypeError(

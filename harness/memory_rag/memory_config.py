@@ -9,17 +9,17 @@ Permite:
 
 Uso:
     from harness.memory_rag.memory_config import MemoryConfig
-    
+
     # Default: usa LanceDB en harness/db/lancedb/
     config = MemoryConfig()
-    
+
     # Custom: apunta a la memoria central (rutas portables via MEMORY_ROOT/
     # LANCEDB_PATH o el .swarmind_config.json de la memoria central)
     config = MemoryConfig(
         backend="lancedb",
         lancedb_path="<ruta-a-lancedb>",
     )
-    
+
     # Modo memoria (sin persistencia)
     config = MemoryConfig(backend="memory")
 """
@@ -78,12 +78,52 @@ def _discover_swarmind_config() -> Path | None:
         candidates.append(Path(env_root) / ".swarmind_config.json")
     home = _safe_home()
     if home is not None:
-        candidates.append(
-            home / _DOCUMENTS_DIR / _DEFAULT_MEMORY_ROOT / ".swarmind_config.json"
-        )
+        candidates.append(home / _DOCUMENTS_DIR / _DEFAULT_MEMORY_ROOT / ".swarmind_config.json")
     for candidate in candidates:
         if candidate.is_file():
             return candidate
+    return None
+
+
+def _config_payload() -> dict[str, object] | None:
+    """Lee el `.swarmind_config.json` de la memoria central (si existe).
+
+    Returns:
+        Dict con la configuración, o ``None`` si no hay archivo legible.
+    """
+    config_path = _discover_swarmind_config()
+    if config_path is None:
+        return None
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "No se pudo leer %s: %s. WHY: config corrupta o inaccesible. WHERE: memory_config._config_payload",
+            config_path,
+            exc,
+        )
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _ruscadb_path_from_config() -> str | None:
+    """Resuelve la ruta de RuscaDB desde la configuración de la memoria central.
+
+    Prioridad: ``ruscadb_path`` explícito del config, luego
+    ``<memory_root>/data/ruscadb.db`` cuando el directorio de datos existe.
+
+    Returns:
+        Ruta configurada, o ``None`` si no hay config o no declara memoria.
+    """
+    data = _config_payload()
+    if data is None:
+        return None
+    configured = data.get("ruscadb_path")
+    if configured:
+        return str(configured)
+    root = data.get("memory_root")
+    if root and (Path(str(root)) / "data").is_dir():
+        return str(Path(str(root)) / "data" / "ruscadb.db")
     return None
 
 
@@ -93,21 +133,12 @@ def _memory_root_from_config() -> str | None:
     Returns:
         Ruta del memory_root, o None si no hay config valida.
     """
-    config_path = _discover_swarmind_config()
-    if config_path is None:
+    data = _config_payload()
+    if data is None:
         return None
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-        root = data.get("memory_root")
-        if root and Path(root).is_dir():
-            return str(Path(root))
-    except (OSError, ValueError) as exc:
-        logger.warning(
-            "No se pudo leer %s: %s. "
-            "WHY: config corrupta o inaccesible. "
-            "WHERE: memory_config._memory_root_from_config",
-            config_path, exc,
-        )
+    root = data.get("memory_root")
+    if root and Path(str(root)).is_dir():
+        return str(Path(str(root)))
     return None
 
 
@@ -115,21 +146,44 @@ def _memory_root_from_config() -> str | None:
 # Enums
 # ---------------------------------------------------------------------------
 
+
 class MemoryBackend(str, Enum):
-    LANCEDB = "lancedb"          # LanceDB (default, recomendado)
-    RUSCADB = "ruscadb"          # RuscaDB (multi-modelo + vector, Rust)
-    MEMORY = "memory"            # In-memory (sin persistencia, tests)
+    RUSCADB = "ruscadb"  # RuscaDB (multi-modelo + vector, Rust) — UNICO
+    MEMORY = "memory"  # In-memory (sin persistencia, solo tests)
+
+    @classmethod
+    def _missing_(cls, value: object) -> MemoryBackend | None:
+        """Mapea backends retirados (``lancedb``) a RuscaDB con aviso.
+
+        LanceDB salio de la ecuacion (ADR-0111): un config viejo que lo
+        declare sigue arrancando, pero sobre RuscaDB.
+
+        Args:
+            value: Valor crudo recibido por el enum.
+
+        Returns:
+            ``MemoryBackend.RUSCADB`` para valores retirados; ``None`` si el
+            valor no es conocido (el enum lanza ``ValueError``).
+        """
+        if str(value).lower() in {"lancedb", "lance"}:
+            logger.warning(
+                "WHAT: backend 'lancedb' retirado; usando RuscaDB "
+                "(WHY: ADR-0111 unico backend; WHERE: MemoryBackend._missing_)"
+            )
+            return cls.RUSCADB
+        return None
 
 
 class TelemetryLevel(str, Enum):
-    OFF = "off"                  # No guardar telemetría
-    BASIC = "basic"              # Solo eventos principales
-    FULL = "full"                # Todos los eventos + vectores
+    OFF = "off"  # No guardar telemetría
+    BASIC = "basic"  # Solo eventos principales
+    FULL = "full"  # Todos los eventos + vectores
 
 
 # ---------------------------------------------------------------------------
 # Config dataclass
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class MemoryConfig:
@@ -147,6 +201,7 @@ class MemoryConfig:
         ruscadb_pool_capacity: Marcos del buffer pool de RuscaDB (>= 1). Un
             valor bajo provoca ``buffer pool lleno`` y pérdida de inserts.
     """
+
     backend: MemoryBackend = MemoryBackend.RUSCADB
 
     # Rutas
@@ -163,12 +218,14 @@ class MemoryConfig:
     auto_create_collections: bool = True
 
     # Colecciones KPI activas (por defecto todas activas)
-    kpi_collections: set[str] = field(default_factory=lambda: {
-        "agent_performance",
-        "skill_effectiveness",
-        "telemetry_events",
-        "session_kpis",
-    })
+    kpi_collections: set[str] = field(
+        default_factory=lambda: {
+            "agent_performance",
+            "skill_effectiveness",
+            "telemetry_events",
+            "session_kpis",
+        }
+    )
 
     def __post_init__(self) -> None:
         """Resuelve rutas por defecto si no se especificaron."""
@@ -196,6 +253,13 @@ class MemoryConfig:
                     "`bootstrap_memory()` para crear la memoria colectiva."
                 )
 
+        # Resolver ruscadb_path por defecto con la MISMA prioridad que LanceDB:
+        # una memoria central sin env vars no debe partir la base en silencio.
+        if not self.ruscadb_path:
+            configured = _ruscadb_path_from_config()
+            if configured:
+                self.ruscadb_path = configured
+
     def to_dict(self) -> dict:
         d = asdict(self)
         d["kpi_collections"] = list(d["kpi_collections"])
@@ -220,14 +284,10 @@ class MemoryConfig:
             backend=MemoryBackend(os.environ.get("MEMORY_BACKEND", "ruscadb")),
             lancedb_path=os.environ.get(_LANCEDB_PATH_ENV, ""),
             ruscadb_path=os.environ.get("RUSCADB_PATH", ""),
-            ruscadb_pool_capacity=int(
-                os.environ.get("RUSCADB_POOL_CAPACITY", "64") or 64
-            ),
+            ruscadb_pool_capacity=int(os.environ.get("RUSCADB_POOL_CAPACITY", "64") or 64),
             embedding_dim=int(os.environ.get("EMBEDDING_DIM", "384")),
             allow_fallback=os.environ.get("MEMORY_FALLBACK", "false").lower() == "true",
-            telemetry_level=TelemetryLevel(
-                os.environ.get("TELEMETRY_LEVEL", "basic")
-            ),
+            telemetry_level=TelemetryLevel(os.environ.get("TELEMETRY_LEVEL", "basic")),
         )
 
 

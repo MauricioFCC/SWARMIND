@@ -51,18 +51,6 @@ logger = setup_logging()
 sys.path.insert(1, str(get_project_root()))
 
 HARNESS_ROOT = get_harness_root()
-HAS_LANCEDB: bool = False
-
-# ---------------------------------------------------------------------------
-# Verificar LanceDB — solo warning en import, error en main()
-# ---------------------------------------------------------------------------
-try:
-    import lancedb  # noqa: F401
-    HAS_LANCEDB = True
-except ImportError:
-    logger.warning(
-        "LanceDB no encontrado. Ejecuta: pip install lancedb && python harness/scripts/init.py"
-    )
 
 # Script standalone: sys.path debe configurarse (get_project_root + insert) antes
 # de importar los modulos harness.* para soportar ejecucion desde cualquier CWD.
@@ -468,15 +456,12 @@ def _try_local_execution(
 # ---------------------------------------------------------------------------
 
 
-def _check_lancedb_or_exit() -> None:
-    """Verifica que exista al menos un backend de memoria antes de ejecutar.
+def _check_memory_backend_or_exit() -> None:
+    """Verifica que la DLL de RuscaDB este disponible antes de ejecutar.
 
-    LanceDB dejo de ser obligatorio cuando RuscaDB paso a ser el default: si la
-    DLL de RuscaDB esta disponible, el harness puede operar sin LanceDB.
+    RuscaDB es el unico backend persistente (ADR-0111). Sin DLL el harness no
+    puede persistir memoria: se falla cerrado con instrucciones de build.
     """
-    global HAS_LANCEDB  # noqa: PLW0602
-    if HAS_LANCEDB:
-        return
     try:
         from harness.memory_rag.ruscadb import capabilities
 
@@ -486,17 +471,17 @@ def _check_lancedb_or_exit() -> None:
     if any(caps.values()):
         return
     import logging as _log
+
     _log.basicConfig(level=_log.INFO, format="%(message)s")
     _logger = _log.getLogger(__name__)
     _logger.info("=" * 60)
-    _logger.info("  No hay backend de memoria disponible (LanceDB ni RuscaDB).")
+    _logger.info("  RuscaDB no disponible (DLL ausente o ilegible).")
     _logger.info("=" * 60)
     _logger.info("")
-    _logger.info('    pip install "Swarmind-harness[lancedb]"')
-    _logger.info("    python harness/scripts/init.py")
+    _logger.info("  Compila la DLL nativa:")
+    _logger.info("    cargo build -p ruscadb-ffi")
+    _logger.info("  y dejarla en harness/memory_rag/ (o ejecuta scripts/setup_swarmind.py).")
     _logger.info("")
-    _logger.info("  Alternativa sin Python extra: compilar la DLL de RuscaDB")
-    _logger.info("  (cargo build -p ruscadb-ffi) y dejarla en harness/memory_rag/.")
     _logger.info("  Diagnostico: python scripts/new_user_smoke.py")
     _logger.info("=" * 60)
     sys.exit(1)
@@ -510,7 +495,7 @@ def main() -> None:
         _show_usage()
         return
 
-    _check_lancedb_or_exit()
+    _check_memory_backend_or_exit()
 
     check_first_run(HARNESS_ROOT)
 

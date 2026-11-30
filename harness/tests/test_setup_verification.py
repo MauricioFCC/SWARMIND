@@ -279,8 +279,8 @@ def test_verify_harness_ok_cuando_global_es_paquete(tmp_path: Path) -> None:
     assert results["harness_global"]["ok"] is True
 
 
-def test_verify_memoria_ok_con_colecciones(tmp_path: Path) -> None:
-    """Health-check pasa cuando la memoria central tiene colecciones LanceDB."""
+def test_verify_lance_legado_no_basta(tmp_path: Path) -> None:
+    """Un directorio LanceDB legacy ya no cuenta como memoria central."""
     lancedb = tmp_path / "data" / "lancedb"
     (lancedb / "rag_chunks.lance").mkdir(parents=True)
     (lancedb / "rag_chunks.lance" / "data").mkdir(parents=True)
@@ -288,7 +288,8 @@ def test_verify_memoria_ok_con_colecciones(tmp_path: Path) -> None:
     results = verify_swarmind_setup.run_checks(
         global_dir=tmp_path, memory_root=tmp_path
     )
-    assert results["memory_central"]["ok"] is True
+    assert results["memory_central"]["ok"] is False
+    assert "RuscaDB" in results["memory_central"]["why"]
 
 
 def test_verify_memoria_ok_con_ruscadb_sin_lancedb(tmp_path: Path) -> None:
@@ -317,16 +318,16 @@ def test_verify_prefiere_ruscadb_sobre_lancedb(tmp_path: Path) -> None:
     assert "RuscaDB" in check["why"]
 
 
-def test_verify_ruscadb_ilegible_cae_a_lancedb(tmp_path: Path) -> None:
-    """Un ruscadb.db corrupto no rompe el health-check: degrada a LanceDB legado."""
+def test_verify_ruscadb_ilegible_falla_cerrado(tmp_path: Path) -> None:
+    """Un ruscadb.db corrupto falla con accion concreta (no degrada a LanceDB)."""
     (tmp_path / "data").mkdir(parents=True)
     (tmp_path / "data" / "ruscadb.db").write_bytes(b"corrupto")
     (tmp_path / "data" / "lancedb" / "rag_chunks.lance" / "data").mkdir(parents=True)
 
     check = verify_swarmind_setup.check_memory_central(tmp_path)
 
-    assert check["ok"] is True
-    assert "LEGADO" in check["why"]
+    assert check["ok"] is False
+    assert "setup_memory_central" in check["why"]
 
 
 @pytest.mark.parametrize(

@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -39,20 +40,18 @@ logger = logging.getLogger(__name__)
 _SETX_TIMEOUT_SECONDS = 30
 
 # Rutas portables (ADR-0035): env var con fallback a Path.home()
-_GLOBAL_DIR = Path(os.environ.get(
-    "OPENCODE_GLOBAL_DIR",
-    str(Path.home() / ".config" / "opencode"),
-))
-_MEMORY_ROOT = Path(os.environ.get(
-    "MEMORY_ROOT",
-    str(Path.home() / "Documents" / "Memory_Proyects"),
-))
-
-# Colecciones LanceDB minimas esperadas (legado, ADR-0038)
-_EXPECTED_LANCE = [
-    "rag_chunks.lance", "tasks_board.lance", "session_kpis.lance",
-    "agent_interactions.lance",
-]
+_GLOBAL_DIR = Path(
+    os.environ.get(
+        "OPENCODE_GLOBAL_DIR",
+        str(Path.home() / ".config" / "opencode"),
+    )
+)
+_MEMORY_ROOT = Path(
+    os.environ.get(
+        "MEMORY_ROOT",
+        str(Path.home() / "Documents" / "Memory_Proyects"),
+    )
+)
 
 #: Colecciones volatiles (cache/logs regenerables) que no cuentan como "valor".
 _VOLATILE = frozenset({"semantic_cache", "agent_workspace_logs"})
@@ -103,20 +102,6 @@ def _count_ruscadb_collections(db_path: Path) -> int:
         return 0
 
 
-def _count_lance_collections(db_dir: Path) -> int:
-    """Cuenta colecciones .lance validas en un directorio.
-
-    Args:
-        db_dir: Directorio de la db LanceDB.
-
-    Returns:
-        Numero de subdirectorios .lance.
-    """
-    if not db_dir.is_dir():
-        return 0
-    return sum(1 for d in db_dir.iterdir() if d.is_dir() and d.name.endswith(".lance"))
-
-
 def check_harness_global(global_dir: Path | None = None) -> dict:
     """Verifica que el harness global sea un paquete importable.
 
@@ -139,18 +124,17 @@ def check_harness_global(global_dir: Path | None = None) -> dict:
     return {
         "ok": False,
         "why": f"Harness global incompleto: faltan {', '.join(missing)}. "
-               "import harness / python -m harness fallan y TDD importa el local.",
+        "import harness / python -m harness fallan y TDD importa el local.",
         "where": str(gdir / "harness"),
     }
 
 
 def check_memory_central(memory_root: Path | None = None) -> dict:
-    """Verifica la memoria central: RuscaDB primario, LanceDB solo legado.
+    """Verifica la memoria central: RuscaDB es el unico backend.
 
-    WHAT: a partir de 2026-11 el backend nativo (RuscaDB) es la unica memoria
-    general; ``data/lancedb`` queda como formato legado de una instalacion
-    antigua. WHY: dos SSOT en paralelo desbalancean caches-vs-valor y confunden
-    la verificacion. WHERE: setup + health-check.
+    WHAT: desde el ciclo 11.102 LanceDB sale de la ecuacion; la memoria general
+    vive en ``data/ruscadb.db``. WHY: un unico SSOT evita dividir la memoria y
+    elimina dependencias de motores legacy. WHERE: setup + health-check.
 
     Args:
         memory_root: Raiz de memoria (default: env/Path.home()).
@@ -159,35 +143,21 @@ def check_memory_central(memory_root: Path | None = None) -> dict:
         Dict con ok, why, where.
     """
     root = memory_root or _MEMORY_ROOT
-    db_dir = root / "data" / "lancedb"
     rusca_db = _ruscadb_path(root)
     rusca_cols = _count_ruscadb_collections(rusca_db)
     if rusca_cols > 0:
         return {
             "ok": True,
-            "why": f"Memoria central OK con {rusca_cols} colecciones RuscaDB "
-                   "(backend nativo, memoria general unica).",
+            "why": f"Memoria central OK con {rusca_cols} colecciones RuscaDB (backend nativo, memoria general unica).",
             "where": str(rusca_db),
         }
 
-    cols = _count_lance_collections(db_dir)
-    if cols > 0:
-        return {
-            "ok": True,
-            "why": f"Memoria central OK con {cols} colecciones LanceDB (LEGADO). "
-                   "Migrar a RuscaDB: python scripts/migrate_lance_to_rusca.py "
-                   "--skip-volatile --archive-lance",
-            "where": str(db_dir),
-        }
-
-    present = [d.name for d in _EXPECTED_LANCE if (db_dir / d).is_dir()]
     return {
         "ok": False,
-        "why": f"Memoria central incompleta: 0 colecciones RuscaDB ni LanceDB "
-               f"({len(present)}/{len(_EXPECTED_LANCE)} LanceDB esperadas). "
-               "TDD falla al persistir/recuperar memoria (ADR-0038). "
-               "Ejecutar: python scripts/setup_memory_central.py",
-        "where": f"{rusca_db} | {db_dir}",
+        "why": "Memoria central incompleta: 0 colecciones RuscaDB. "
+        "TDD falla al persistir/recuperar memoria. "
+        "Ejecutar: python scripts/setup_memory_central.py",
+        "where": str(rusca_db),
     }
 
 
@@ -230,15 +200,12 @@ def check_env_vars() -> dict:
         "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
     }
     persisted = _persisted_user_vars()
-    merged = {
-        k: current[k] or persisted.get(k, "") for k in current
-    }
+    merged = {k: current[k] or persisted.get(k, "") for k in current}
     set_vars = [k for k, v in merged.items() if v]
     origin = "sesion actual" if any(current.values()) else "persistidas (nuevas sesiones)"
     return {
         "ok": bool(set_vars),
-        "why": f"{len(set_vars)}/3 env vars ({origin}). "
-               "Opcional: el sistema usa fallback portable a Path.home().",
+        "why": f"{len(set_vars)}/3 env vars ({origin}). Opcional: el sistema usa fallback portable a Path.home().",
         "where": "entorno de usuario",
         "env": merged,
     }
@@ -296,7 +263,7 @@ def persist_env_vars() -> dict:
     return {
         "ok": not set_vars or True,
         "why": f"{len(set_vars)} env vars persistidas para nuevas sesiones."
-               " Abre una terminal nueva para que tomen efecto.",
+        " Abre una terminal nueva para que tomen efecto.",
         "where": "entorno de usuario (setx / shell rc)",
         "set_vars": set_vars,
     }
@@ -361,8 +328,8 @@ def check_memory_parity(memory_root: Path | None = None) -> dict:
         return {
             "ok": True,
             "why": f"RuscaDB: {len(con_datos)} colecciones de valor con datos, "
-                   f"{len(vacias)} vacias (normal en instalacion nueva). "
-                   "Caches volatiles excluidas del balance.",
+            f"{len(vacias)} vacias (normal en instalacion nueva). "
+            "Caches volatiles excluidas del balance.",
             "where": str(rusca_db),
             "fatal": False,
         }
@@ -397,8 +364,65 @@ def check_memory_parity(memory_root: Path | None = None) -> dict:
     }
 
 
-def run_checks(global_dir: Path | None = None,
-               memory_root: Path | None = None) -> dict:
+def check_version_parity(repo_root: Path | None = None, global_dir: Path | None = None) -> dict:
+    """Compara la version del repo con el sello de la instalacion global.
+
+    opencode carga la copia global (``~/.config/opencode``): si su sello
+    ``.swarmind/install.json`` declara otra version que ``pyproject.toml``, el
+    runtime y el repo divergen (features nuevas ausentes o downgrade).
+
+    Args:
+        repo_root: Raiz del repo (testable); default: ``parents[1]`` del script.
+        global_dir: Directorio global opencode (testable).
+
+    Returns:
+        Dict con ``ok``, ``why``, ``where`` y ``fatal`` (falso si no aplica).
+    """
+    repo = repo_root or Path(__file__).resolve().parents[1]
+    global_path = global_dir or _GLOBAL_DIR
+    pyproject = repo / "pyproject.toml"
+    stamp = global_path / ".swarmind" / "install.json"
+    if not pyproject.is_file():
+        return {
+            "ok": True,
+            "why": "sin repo local: paridad repo<->global no aplica",
+            "where": str(repo),
+            "fatal": False,
+        }
+    if not stamp.is_file():
+        return {
+            "ok": False,
+            "why": "instalacion global sin sello .swarmind/install.json",
+            "where": str(stamp),
+            "fatal": False,
+        }
+    try:
+        local = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        local_version = str(local.get("project", {}).get("version", ""))
+        remote_version = str(json.loads(stamp.read_text(encoding="utf-8")).get("version", ""))
+    except (OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "why": f"no se pudo leer version: {type(exc).__name__}: {exc}",
+            "where": f"{pyproject} | {stamp}",
+            "fatal": True,
+        }
+    if local_version == remote_version and local_version:
+        return {
+            "ok": True,
+            "why": f"repo y global en la misma version ({local_version})",
+            "where": str(stamp),
+            "fatal": True,
+        }
+    return {
+        "ok": False,
+        "why": (f"drift de version: repo={local_version or '?'} global={remote_version or '?'}"),
+        "where": str(stamp),
+        "fatal": True,
+    }
+
+
+def run_checks(global_dir: Path | None = None, memory_root: Path | None = None) -> dict:
     """Ejecuta todos los health-checks del setup.
 
     Args:
@@ -412,6 +436,7 @@ def run_checks(global_dir: Path | None = None,
         "harness_global": check_harness_global(global_dir),
         "memory_central": check_memory_central(memory_root),
         "memory_parity": check_memory_parity(memory_root),
+        "version_parity": check_version_parity(None, global_dir),
         "env_vars": check_env_vars(),
     }
 
@@ -452,8 +477,7 @@ def _report(results: dict) -> int:
     if exit_code == 0:
         logger.info("🎉 SETUP OK: harness global + memoria central listos para TDD.")
     else:
-        logger.error("  ❌ Setup incompleto: corrige los checks marcados con ❌ "
-                     "(ver ADR-0042 para mitigaciones).")
+        logger.error("  ❌ Setup incompleto: corrige los checks marcados con ❌ (ver ADR-0042 para mitigaciones).")
     return exit_code
 
 
@@ -477,10 +501,20 @@ def main() -> None:
     """CLI principal del health-check."""
     parser = argparse.ArgumentParser(description="Verifica setup Swarmind en este PC")
     parser.add_argument("--quiet", action="store_true", help="Solo exit code")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simular: aceptado por compatibilidad, nunca escribe (ignora --fix/--persist-env)",
+    )
     parser.add_argument("--fix", action="store_true", help="Crear memoria central si falta")
-    parser.add_argument("--persist-env", action="store_true",
-                        help="Persistir MEMORY_ROOT/DEV_SPACE_ROOT/PYTHONPATH (Causa 3 ADR-0042)")
+    parser.add_argument(
+        "--persist-env", action="store_true", help="Persistir MEMORY_ROOT/DEV_SPACE_ROOT/PYTHONPATH (Causa 3 ADR-0042)"
+    )
     args = parser.parse_args()
+
+    if args.dry_run:
+        args.fix = False
+        args.persist_env = False
 
     if args.fix and not check_memory_central()["ok"]:
         logger.info("🔧 Creando memoria central (fix ADR-0042)...")
