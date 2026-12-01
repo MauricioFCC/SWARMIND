@@ -1,11 +1,11 @@
 ﻿---
-description: Principios universales v4.0.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
+description: Principios universales v4.1.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
 inherit:
   - core/base_principles.md
   - core/fde_principles.md
 name: base-principles
 project_agnostic: true
-version: 4.0.0
+version: 4.1.0
 ---
 
 # PRINCIPIOS UNIVERSALES | Multi-nivel
@@ -61,29 +61,33 @@ SBX: Sandboxing | aislamiento por tarea | rollback plan | timeout/contenedor com
 CPD: Fundamentos Competicion | edges+invariants+BigO ANTES de codear | diagnose->repair->regenerate | doble verificacion
 ADV: Verificacion adversarial | atacante->steelman->juez | T siempre ultimo | fortalecer antes de confiar
 CLA: Clean Architecture | Presentation->Application->Domain<-Infrastructure | dominio puro | ports/adapters + DIP
+CLR: claridad > astucia | optimiza para el lector | se lee mas de lo que se escribe
+ORT: ortogonalidad | una pieza = una responsabilidad | interfaces pequenas
+STD: stdlib y tecnologia aburrida primero | cada dependencia se justifica | copiar > depender
 VAL: Input Validation | todo input externo validado contra schema ANTES del dominio | Pydantic/Zod
 FST: Fail-Fast tipado | error tipado con cause + contexto | nunca swallow
 AAA: Test AAA | Arrange-Act-Assert | 1 test = 1 criterio | mocks en unit
 ATM: Atomic Changes | 1 commit/PR = 1 preocupacion logica
+AUT: automatiza lo mecanico | formato/lint/migraciones deterministas | no se debate
 ```
 
 ---
 
-## TAXONOMIA DE ADHERENCIA (v4.0.0)
+## TAXONOMIA DE ADHERENCIA (v4.1.0)
 
 Cada codigo N1 pertenece a UNA categoria y un modo de cumplimiento. Los
 CHECK son instrucciones verificables binarias (IFEval/DRFR: 1 regla = 1
 criterio atomico); los GUIDE son orientativos (se citan por ID, nunca se
 parafrasean â€” Ribeiro: el compliance es pattern matching fragil).
 
-La tabla es **biyectiva con el N1** (47 codigos): ningun codigo N1 queda sin
+La tabla es **biyectiva con el N1** (51 codigos): ningun codigo N1 queda sin
 categoria y ningun codigo de la tabla falta del N1. `tests/test_principles_fdd.py`
 lo verifica; `DOR`, `OPS` y `QLT` son N2 y no entran aqui.
 
 | Cat | Nombre | Codigos | Modo |
 |-----|--------|---------|------|
-| PRC | Proceso e investigacion | RSF, IDP, FRS, EDV, RSV, FND, SPE, UPG, POC, ATM | CHECK |
-| ARC | Arquitectura y codigo | ARQ, SOL, CMP, DEM, NAM, TYP, IMM, MAG, FSZ, AGR, CLA | CHECK |
+| PRC | Proceso e investigacion | RSF, IDP, FRS, EDV, RSV, FND, SPE, UPG, POC, ATM, AUT | CHECK |
+| ARC | Arquitectura y codigo | ARQ, SOL, CMP, DEM, NAM, TYP, IMM, MAG, FSZ, AGR, CLA, CLR, ORT, STD | CHECK |
 | QLT | Calidad y testing | TST, PBT, GATE, CPD, ADV, AAA | CHECK |
 | SEC | Seguridad y aislamiento | SEG, SBX, VAL | CHECK |
 | DOC | Documentacion y commits | DOC, CMT, SVE | CHECK |

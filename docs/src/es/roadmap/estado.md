@@ -7,6 +7,19 @@
 
 ## Estado Actual (2026-11-30)
 
+### Estado 2026-11-30 (Ciclo 11.103 — filosofía Go → principios universales v4.1.0)
+
+- **4 códigos delta en el N1** (51 códigos, 4 475 chars, +8,1 %): `CLR`
+  (claridad > astucia), `ORT` (ortogonalidad/interfaces pequeñas), `STD`
+  (stdlib y dependencia justificada) y `AUT` (tooling determinista).
+- **Sin duplicar doctrina**: 6 de los 10 principios GO ya existían (`SPE`,
+  `DEC`, `CMP`, `ERR`, `SVE`, `GATE`); la spec documenta el mapeo completo y los
+  no-objetivos (features de Go no importadas).
+- **Contrato actualizado**: taxonomía biyectiva 51↔51, versión 4.1.0 en
+  base/min/full y presupuesto N1 (≤60 líneas, ≤4 500 chars) verificado.
+- **Mutantes**: borrar `CLR` (7 fallos), duplicarlo de categoría (1), desincronizar
+  la versión (1).
+
 ### Estado 2026-11-30 (Ciclo 11.102 — RuscaDB único backend, cifrado y write gate)
 
 - **Memoria central resuelta sin env**: `MemoryConfig` lee `ruscadb_path` de

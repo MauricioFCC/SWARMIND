@@ -1,5 +1,9 @@
 # Spec: principios universales v4.0.0 — merge selectivo FDD/DDD/SDD
 
+> **Histórica.** El N1 ya no tiene 47 códigos: desde v4.1.0 (2026-11-30) tiene
+> 51 (`CLR`, `ORT`, `STD`, `AUT`). La spec vigente es
+> [`principles-go-adaptation.md`](principles-go-adaptation.md).
+
 | Campo | Valor |
 |---|---|
 | Estado | Implementado (2026-11-12) |

@@ -1,3 +1,31 @@
+## [11.103] - 2026-11-30
+
+### Added
+- **Cuatro principios universales nuevos (N1, v4.1.0)**, adaptados de la
+  filosofía de ingeniería de Go y atados a gates existentes:
+  - `CLR` — claridad > astucia; optimiza para el lector.
+  - `ORT` — ortogonalidad: una pieza, una responsabilidad, interfaces pequeñas.
+  - `STD` — stdlib y tecnología aburrida primero; cada dependencia se justifica
+    (contrapeso a `UPG`).
+  - `AUT` — automatiza lo mecánico: formato/lint/migraciones deterministas, no
+    se debaten en review.
+- Spec `docs/specs/principles-go-adaptation.md` (mapeo GO1..GO10 → códigos,
+  ACs y no-objetivos) y research
+  `docs/research/frontier-2026-11-30-go-principles.md` (5 fuentes verificadas,
+  5 hipótesis).
+- `harness/tests/test_principles_go.py`: códigos + palabras clave + biyección
+  de taxonomía + presupuesto N1 + mutantes.
+
+### Changed
+- N1 pasa de 47 a **51 códigos** (4 138 → 4 475 caracteres, +8,1 %) y la
+  versión de los tres archivos de principios a **4.1.0**.
+- Taxonomía de adherencia: `CLR`/`ORT`/`STD` en `ARC`, `AUT` en `PRC`; la
+  biyección N1↔taxonomía se mantiene exacta.
+
+### Docs
+- `docs/specs/principles-v4-fdd-merge.md` anotada como histórica (el N1 ya no
+  tiene 47 códigos).
+
 ## [11.102] - 2026-11-30
 
 ### Added

@@ -1,7 +1,7 @@
 ﻿---
 name: base-principles-full
 description: Principios universales - SOLO N3 (detalle bajo demanda) con checklists extendidos, mapa de roles y abreviaciones. N1/N2 viven UNA vez en core/base_principles.md (SSOT).
-version: 4.0.0
+version: 4.1.0
 project_agnostic: true
 inherit:
   - core/base_principles.md

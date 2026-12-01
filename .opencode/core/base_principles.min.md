@@ -3,7 +3,7 @@ name: base-principles-min
 domain: core
 description: "N1 esencial para sesiones con modelos locales 9B (ctx 16K): principios sin N2/N3. | UPGÂ·NAMÂ·FRS (reglas en base_principles.md)"
 license: MIT
-version: 4.0.0
+version: 4.1.0
 project_agnostic: true
 ---
 
@@ -58,8 +58,12 @@ SBX: Sandboxing | aislamiento por tarea | rollback plan | timeout/contenedor com
 CPD: Fundamentos Competicion | edges+invariants+BigO ANTES de codear | diagnose->repair->regenerate | doble verificacion
 ADV: Verificacion adversarial | atacante->steelman->juez | T siempre ultimo | fortalecer antes de confiar
 CLA: Clean Architecture | Presentation->Application->Domain<-Infrastructure | dominio puro | ports/adapters + DIP
+CLR: claridad > astucia | optimiza para el lector | se lee mas de lo que se escribe
+ORT: ortogonalidad | una pieza = una responsabilidad | interfaces pequenas
+STD: stdlib y tecnologia aburrida primero | cada dependencia se justifica | copiar > depender
 VAL: Input Validation | todo input externo validado contra schema ANTES del dominio | Pydantic/Zod
 FST: Fail-Fast tipado | error tipado con cause + contexto | nunca swallow
 AAA: Test AAA | Arrange-Act-Assert | 1 test = 1 criterio | mocks en unit
 ATM: Atomic Changes | 1 commit/PR = 1 preocupacion logica
+AUT: automatiza lo mecanico | formato/lint/migraciones deterministas | no se debate
 ```

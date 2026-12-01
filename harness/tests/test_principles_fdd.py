@@ -3,7 +3,7 @@
 Valida los criterios de aceptación de ``docs/specs/principles-v4-fdd-merge.md``:
 
 1. El N1 incorpora los seis códigos FDD/DDD con sus invariantes.
-2. El N1 respeta el presupuesto (47 códigos, <=60 líneas, sin duplicados).
+2. El N1 respeta el presupuesto (51 códigos, <=60 líneas, sin duplicados).
 3. La taxonomía es una biyección exacta sobre el N1 (sin ausentes ni fantasmas).
 4. La categoría ``FDD`` y ``GOV`` contienen los códigos esperados.
 5. El N2 incluye la matriz de selección «-DD».
@@ -41,8 +41,8 @@ FULL = ROOT / ".opencode" / "core" / "base_principles_full.md"
 FDD_DIR = ROOT / "docs" / "fdd"
 
 N1_MAX_LINES = 60
-EXPECTED_N1_CODES = 47
-EXPECTED_VERSION = (4, 0, 0)
+EXPECTED_N1_CODES = 51
+EXPECTED_VERSION = (4, 1, 0)
 
 FDD_CODES: dict[str, tuple[str, ...]] = {
     "DOM": ("mapa de dominio", "lenguaje ubicuo"),
@@ -192,7 +192,7 @@ def test_n1_has_fdd_codes(code: str, keywords: tuple[str, ...]) -> None:
 
 
 def test_n1_budget_and_count() -> None:
-    """AC-02: 47 códigos exactos, sin duplicados y <=60 líneas."""
+    """AC-02: 51 códigos exactos, sin duplicados y <=60 líneas."""
     for path in (BASE, MIN):
         text = _text(path)
         codes = n1_codes(text)
