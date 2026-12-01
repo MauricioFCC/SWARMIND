@@ -48,6 +48,22 @@ SMP9 : una convencion por borde | reutilizar formato/API existente | no crear un
 SMP10: lo no viable se documenta | WASM prepared, AST completo, Arrow Flight | "no aplicado" con motivo
 ```
 
+## Alcance de esta sesión: SWARMIND-only
+
+Esta sesión trabaja **solo** sobre SWARMIND. Los demás proyectos del DEV-SPACE
+(RuscaDB, core-quant-engine, Misellium, Historia Clínica...) son **solo
+lectura**: se pueden leer, citar y consultar, pero no se modifican desde aquí.
+
+- Código, tests, docs, commits y `python scripts/publish.py` → solo en SWARMIND.
+- Si otro proyecto necesita una mejora, el entregable es una **spec** (y el
+  research si aplica) escrita en la carpeta de ese proyecto (`specs/`,
+  `docs/research/`). Ahí termina esta sesión: no se implementa en ese repo.
+- Prohibido desde aquí: editar código ajeno, commitear o pushear en otro repo,
+  ni revertir cambios de otra sesión. Los commits de otros repos los decide su
+  dueño.
+- Los gates (`scripts/xtask.py`, pytest, ruff...) y la propagación global
+  (`publish.py`) aplican solo a SWARMIND.
+
 ## Verificación autónoma obligatoria (VER)
 
 Doctrina frontier 2026 (Anthropic, "Building Effective Agents"): **un agente
