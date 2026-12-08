@@ -35,13 +35,15 @@ No se crea skill nuevo (IDP + la cuenta 50/26 está verificada por tests).
   `scripts/feature_check.py`, `scripts/review_rules.py` y la palabra
   `playbook`, sin perder los marcadores de fase (`Load`, `Research`, `Design`,
   `Spec`, `TDD`, `Docs`).
-- **AC-PW2** — Los 5 agentes críticos contienen una sección `## Flujo pstack`
-  con `plan.py` y `feature_check.py`.
+- **AC-PW2** — **Todos** los agentes base (`*.md`, 26) contienen el bloque
+  `## Flujo SWARMIND` entre marcadores (`<!-- flujo-swarmind:start/end -->`) con
+  `scripts/plan.py` y `scripts/feature_check.py`; `scripts/wire_agents.py
+  --check` no detecta drift.
 - **AC-PW3** — `agent-rigor/SKILL.md` referencia los tres comandos.
 - **AC-PW4** — `validate_skills.py --strict` pasa; `project_config.yaml`
   mantiene 50 skills y la lista completa; los índice de docs no derivan.
 - **AC-PW5** — Los `.agent.min.md` regenerados conservan la sección `## Flujo
-  pstack` (el compilador no la elimina).
+  SWARMIND` para los 26 agentes.
 - **AC-PW6** — Un mutante que borra `scripts/plan.py` de un agente rompe
   `test_pstack_wiring`; el bloque mide ≤6 líneas por agente (sin duplicar los
   24 principios).

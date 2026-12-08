@@ -152,6 +152,6 @@ plan-mode first -> adversarial diff review -> verificacion con suite completa
 
 - | **ADR-0098** | Clean Architecture (CLA: dependencias Presentation->Application->Domain<-Infrastructure, domain puro) \| validacion de input (VAL) \| fail-fast tipado con cause (FST) \| tests AAA (AAA) \| cambios atomicos (ATM). Ver core/base_principles.md. |
 
-## Flujo pstack
-
-1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).

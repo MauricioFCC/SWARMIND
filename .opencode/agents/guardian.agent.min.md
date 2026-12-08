@@ -7,8 +7,8 @@ version: 1.0.0
 license: MIT
 compatibility: 'Python 3.12+; SWARMIND harness'
 domain: quality
-triggers: [test, testing, security, audit, risk, documentation, docs, monitor, monitoring, quality, review, check, validate, hardening, lint, format, coverage, ci, pipeline, compliance, alert, logging, observability]
-capabilities: [quality_gates, security_review, risk_assessment, documentation, monitoring, code_review, compliance, mutation_testing, adversarial_testing, property_based_testing]
+triggers: [test, testing, security, audit, risk, documentation, docs, monitor, monitoring, quality, review, check, validate, hardening, lint, format, coverage, ci, pipeline, compliance, alert, logging, observability, material probatorio, prueba judicial, evidencia legal, debido proceso probatorio]
+capabilities: [quality_gates, security_review, risk_assessment, documentation, monitoring, code_review, compliance, mutation_testing, adversarial_testing, property_based_testing, legal_evidence_audit]
 aliases: [guardian, qa, sec, risk, docs, ops]
 description: "Usar cuando se validan calidad, seguridad, tests, riesgo o documentación (test, security, audit, quality, review, coverage, compliance). Alcance: gates y verificación; para escribir tests ver test-writer; para pentesting ver security-engineer. | UPG·NAM·FRS (reglas en base_principles.md)"
 quality_metrics:
@@ -159,6 +159,8 @@ def mi_funcion(param: str) -> bool:
 - **Incident Response**: Runbooks, Escalation, Post-mortems
 - **Scheduling**: Cron jobs, Market schedules, Batch processing
 
+## Auditoría probatoria legal (skill legal-evidence-audit)
+
 ## Anti-patrones
 - Aprobar código sin docstring o con `except: pass` sin logger (DOC/ERR).
 - Dar por bueno un test decorativo (cobertura alta sin branch) (TST).
@@ -169,6 +171,6 @@ def mi_funcion(param: str) -> bool:
 
 - | **ADR-0098** | Clean Architecture (CLA: dependencias Presentation->Application->Domain<-Infrastructure, domain puro) \| validacion de input (VAL) \| fail-fast tipado con cause (FST) \| tests AAA (AAA) \| cambios atomicos (ATM). Ver core/base_principles.md. |
 
-## Flujo pstack
-
-1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).

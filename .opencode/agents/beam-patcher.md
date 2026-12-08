@@ -62,3 +62,9 @@ Implementa **patches micro-frugales** con el modelo gratuito
 ## Ejemplo
 Pedid: "arregla el typo de la variable x en file.py (x -> x_ok)"
 Respuesta: aplica 1 edit, reporta el diff en un bloque para el caller.
+
+<!-- flujo-swarmind:start -->
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).
+<!-- flujo-swarmind:end -->

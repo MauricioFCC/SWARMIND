@@ -7,8 +7,8 @@ version: 1.0.0
 license: MIT
 compatibility: 'Python 3.12+; SWARMIND harness'
 domain: security
-triggers: [security, vulnerability, penetration, threat model, hardening, owasp, seguridad, cve, exploit, auth, authorization, encryption, ssl, tls, xss, csrf, sql injection, sast, dast, sbom, compliance, soc2, iso27001, gdpr]
-capabilities: [security_audit, penetration_test, threat_modeling, compliance_assessment, vulnerability_management, secure_code_review, security_architecture]
+triggers: [security, vulnerability, penetration, threat model, hardening, owasp, seguridad, cve, exploit, auth, authorization, encryption, ssl, tls, xss, csrf, sql injection, sast, dast, sbom, compliance, soc2, iso27001, gdpr, reverse engineering, decompile, binario, artifact, clean room, evidencia, forense, cadena de custodia]
+capabilities: [security_audit, penetration_test, threat_modeling, compliance_assessment, vulnerability_management, secure_code_review, security_architecture, reverse_engineering, evidence_ledger, artifact_triage, legal_forensics]
 aliases: [security-engineer, sec-engineer, security-auditor, appsec-engineer, security-architect]
 description: "Usar cuando se auditan vulnerabilidades, threat modeling o hardening (security, owasp, cve, threat model, pentest, sast, dast, sbom, compliance). Alcance: seguridad ofensiva/defensiva; para gates de calidad ver guardian; para infra ver devops. | UPG·NAM·FRS (reglas en base_principles.md)"
 ---
@@ -134,6 +134,23 @@ def auditar_seguridad(directorio: str, nivel: str = "high") -> Dict:
 - Ignorar dependencias/SBOM y CVEs transitivas (SEG).
 - Confundir severidad con explotabilidad real (CPD).
 
+## Ingeniería inversa con evidencia (harness.reverse_engineering)
+
+1. **Triaje** `python -m harness.reverse_engineering triage <ruta> --record <proj>`
+2. **Brief** con pregunta, targets, restricciones y `done_when`; **plan** con
+3. **Hipótesis** con predicción y evidencia a favor/en contra; **unknowns** para
+4. **Hallazgo** solo con evidencia existente (`--evidence ev_...`); toda
+5. **Handoff** al cerrar el turno: dónde estamos, siguiente paso, trampas.
+6. **Política**: clean-room por defecto; decompilar/leer memoria/tráfico exige
+   `--deep` (target propio y autorizado). Rechazo = remediación explícita.
+7. **Puente opcional**: `python -m harness.reverse_engineering bridge <tool>
+
+## Forense documental legal (skill legal-forensics)
+
 ## ADR-0098
 
 - | **ADR-0098** | Clean Architecture (CLA: dependencias Presentation->Application->Domain<-Infrastructure, domain puro) \| validacion de input (VAL) \| fail-fast tipado con cause (FST) \| tests AAA (AAA) \| cambios atomicos (ATM). Ver core/base_principles.md. |
+
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).

@@ -1,3 +1,24 @@
+## [11.108] - 2026-12-08
+
+### Added
+- **Cableado universal de agentes al flujo SWARMIND**: `scripts/wire_agents.py`
+  inyecta un bloque único (`.opencode/agents/_shared/flujo-swarmind.md`) en los
+  **26 agentes base**, entre marcadores, de forma idempotente y verificable con
+  `--check`. Los `.agent.min.md` se regeneran con el bloque.
+- `harness/tests/test_pstack_wiring.py` ampliado: valida todos los agentes,
+  marcadores, tamaño ≤6 líneas, `wire_agents --check` y ausencia de rutas.
+
+### Changed
+- `coordinator.md` compactado (≤70 líneas) para alojar el bloque sin romper su
+  presupuesto; la política sigue en `coordinator_policy.yaml`.
+- Regeneración de `.agent.min.md` (26): converge el drift previo de
+  `alpha-miner`, `guardian`, `scientist` y `security-engineer` (los base son la
+  SSOT).
+
+### Docs
+- Spec `pstack-agent-skills-flow.md` AC-PW2/AC-PW5 actualizadas a cobertura
+  total (26/26) y gate `--check`.
+
 ## [11.107] - 2026-12-08
 
 ### Added

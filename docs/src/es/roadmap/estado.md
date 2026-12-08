@@ -7,6 +7,16 @@
 
 ## Estado Actual (2026-12-08)
 
+### Estado 2026-12-08 (Ciclo 11.108 — cableado universal de agentes)
+
+- **Un solo origen + codegen**: `.opencode/agents/_shared/flujo-swarmind.md` se
+  inyecta en los **26 agentes** con `scripts/wire_agents.py --check|--write`
+  (marcadores, idempotente); los `.agent.min.md` se regeneran con el bloque.
+- **Drift convergido**: `alpha-miner`, `guardian`, `scientist` y
+  `security-engineer` recuperan la coherencia base↔min (la base es la SSOT).
+- **Coordinator ≤70 líneas** tras compactar el párrafo de blueprint; política
+  intacta en `coordinator_policy.yaml`.
+
 ### Estado 2026-12-08 (Ciclo 11.107 — taxonomía de causa en fallos)
 
 - **`CauseClass`** (`hardware`/`software`/`people`/`ai-code`) en

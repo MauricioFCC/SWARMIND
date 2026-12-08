@@ -49,3 +49,9 @@ description: "Usar cuando se diseña una plataforma interna, golden paths o self
 - [ ] Templates/scaffolding versionados y reutilizables.
 - [ ] Salida del golden path documentada (no jaula).
 - [ ] Feedback de usuarios (devs) incorporado al roadmap.
+
+<!-- flujo-swarmind:start -->
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).
+<!-- flujo-swarmind:end -->

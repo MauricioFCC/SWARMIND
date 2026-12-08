@@ -60,10 +60,10 @@ Reglas UI/UX y umbral de delegacion: coordinator_policy.yaml -> delegation.
 - Paralelo maximo (Swiss Watch); Token Budget max 50 iteraciones, 4 tool calls en paralelo.
 - Circuit Breaker: 3 fallos identicos -> causa-aware steering.
 
-Blueprint completo (Harness Mechanisms, PaCoRe/LTS/Helium/AdaptOrch, Dynamic
-Scaling, Failure Governance, TDD authority, ORACLE CLOUD, ADR-0098) en
-`.opencode/agents/coordinator_policy.yaml` y docs/src/es/architecture/swiss-watch.md.
+Blueprint completo (Harness Mechanisms, PaCoRe/LTS/Helium/AdaptOrch, Dynamic Scaling, Failure Governance, TDD authority, ORACLE CLOUD, ADR-0098) en `.opencode/agents/coordinator_policy.yaml` y docs/src/es/architecture/swiss-watch.md.
 
-## Flujo pstack
-
-1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.
+<!-- flujo-swarmind:start -->
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).
+<!-- flujo-swarmind:end -->

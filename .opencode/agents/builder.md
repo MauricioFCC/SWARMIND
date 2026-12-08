@@ -211,6 +211,8 @@ Aplicar estas tecnicas automaticamente para optimizar rendimiento:
 | **Structured Compaction** | Comprimir historial de conversacion: resumir ramas completadas, podar arboles de decision muertos, priorizar contexto relevante con scoring semantico | Compresion jerarquica por sesion, poda de ramas con low relevance score, ventana de contexto deslizante |
 | **Harness Effect** | El prompt es el harness de test: cada invocacion es un experimento. Fallo controlado = dato de entrenamiento, no desperdicio. Cultura "fail fast, learn faster" | Todo fallo se registra como caso de test. Iteracion rapida prompt → test → fix → prompt. Ciclo de mejora continua |
 
-## Flujo pstack
-
-1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.
+<!-- flujo-swarmind:start -->
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).
+<!-- flujo-swarmind:end -->
