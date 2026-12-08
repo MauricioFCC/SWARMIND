@@ -1,3 +1,20 @@
+## [11.109] - 2026-12-08
+
+### Added
+- **Canary de prompts y skills con decisión estadística**:
+  `harness/quality/canary.py` con asignación determinista por SHA-256
+  (`bucket`/`assign`), cota de Wilson (`wilson_bounds`), evaluación por etapa
+  (`HOLD` con muestra insuficiente, `ROLLBACK` con fallo crítico o cota inferior
+  por encima del umbral, `PROMOTE` con cota superior por debajo) y plan de
+  etapas (`5→20→50→100`) que se detiene en la primera que no promueve.
+- CLI `scripts/canary.py` (`--samples`, `--failures`, `--max-fail-rate`,
+  `--bucket`, `--json`; exit 0/1/3/2).
+- Spec `docs/specs/canary-rollout.md` y research
+  `docs/research/frontier-2026-12-08-canary.md` (Google SRE canarying, Wilson,
+  Evan Miller).
+- `harness/tests/test_canary.py`: 18 tests con PBT y 3 mutantes (cota, fallo
+  crítico, bucket constante).
+
 ## [11.108] - 2026-12-08
 
 ### Added

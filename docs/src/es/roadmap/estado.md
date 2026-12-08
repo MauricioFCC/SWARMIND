@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-08)
 
+### Estado 2026-12-08 (Ciclo 11.109 — canary de prompts/skills)
+
+- **Decisión estadística, no intuición**: cota de Wilson sobre la tasa de fallo
+  con `HOLD` si falta muestra, `ROLLBACK` ante fallo crítico o cota inferior
+  sobre el umbral y `PROMOTE` si la cota superior queda por debajo.
+- **Cohortes reproducibles**: asignación determinista por SHA-256
+  (`bucket`/`assign`), independiente de `hash()` y del proceso.
+- **Plan gradual** `5→20→50→100` que se detiene en la primera etapa que no
+  promueve; CLI `scripts/canary.py` con exit 0/1/3/2.
+- 18 tests (PBT incluido) y 3 mutantes: cota, fallo crítico y bucket constante.
+
 ### Estado 2026-12-08 (Ciclo 11.108 — cableado universal de agentes)
 
 - **Un solo origen + codegen**: `.opencode/agents/_shared/flujo-swarmind.md` se
