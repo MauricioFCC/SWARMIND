@@ -51,3 +51,7 @@ Reglas UI/UX y umbral de delegacion: coordinator_policy.yaml -> delegation.
 - Circuit Breaker: 3 fallos identicos -> causa-aware steering.
 
 `.opencode/agents/coordinator_policy.yaml` y docs/src/es/architecture/swiss-watch.md.
+
+## Flujo pstack
+
+1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.

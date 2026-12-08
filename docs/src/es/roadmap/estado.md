@@ -7,6 +7,27 @@
 
 ## Estado Actual (2026-12-08)
 
+### Estado 2026-12-08 (Ciclo 11.107 — taxonomía de causa en fallos)
+
+- **`CauseClass`** (`hardware`/`software`/`people`/`ai-code`) en
+  `FailureRecord` y `FailureRegistry.record`, retrocompatible y validado
+  (WHAT/WHY/WHERE). El triage ya distingue el síntoma (`FailureType`) de la
+  causa de sistema.
+- **Auditoría system design** (9 lecciones): 7/9 ya cubiertas (backpressure,
+  rollback, transacciones, índices, observabilidad); gaps documentados: canary
+  de prompts/skills y advisor de índice faltante.
+- 6 tests nuevos con 2 mutantes (default y deserialización).
+
+### Estado 2026-12-08 (Ciclo 11.106 — agentes y skills cableados a pstack)
+
+- **Paso 0 en el ciclo**: `frontier-engineering` enruta con `plan.py`, exige
+  evidencia con `feature_check.py` y revisa el diff con `review_rules.py`.
+- **`agent-rigor`** incorpora los tres comandos como gate pre-merge.
+- **5 agentes críticos** (coordinator, builder, reviewer, guardian, qa-engineer)
+  declaran `## Flujo pstack` (3 pasos) en base y `.agent.min.md`.
+- **Sin skills nuevos** (IDP): la cuenta 50/26 se mantiene; `validate_skills
+  --strict` verde y registry re-hasheado.
+
 ### Estado 2026-12-08 (Ciclo 11.105 — pstack: principios con nombre y router de playbooks)
 
 - **24 principios pstack mapeados** a códigos N1 (`GATE`, `EDV`, `AUT`, `CLR`,

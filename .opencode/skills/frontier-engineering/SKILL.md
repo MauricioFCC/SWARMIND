@@ -41,8 +41,21 @@ Atajo en OpenCode: `/frontera <tarea explícita>`.
 - **ANTI-HEDGING**: sin fuente leída no hay claim; una técnica no aplicable se
   documenta con su motivo, nunca se presenta como aplicada.
 
-## Fases (en orden, sin saltarse gates)
+## Paso 0 — Enrutar antes de ejecutar (pstack)
 
+Antes de la fase 1, elige el playbook de la intención y deja la evidencia lista:
+
+```bash
+python scripts/plan.py "<tarea>"                  # playbook, pasos y evidencia exigida
+python scripts/feature_check.py --out artifacts   # evidencia (exit, hash, ms)
+git diff | python scripts/review_rules.py --diff  # correcciones recurrentes en el diff
+```
+
+Sigue el playbook elegido; en la entrega, cita el principio que cambió una
+decisión (`prove-it-works`, `fix-root-causes`, `explain-the-number`…). No
+reformules los 24 principios: viven en `harness/quality/principles.py`.
+
+## Fases (en orden, sin saltarse gates)
 | # | Fase | Salida obligatoria | Verificación |
 |---|---|---|---|
 | 1 | **Load** | Manifest de activos cargados (skills, agentes, specs, memoria relevante) | listar archivos; no reimplementar (IDP) si ya existe |

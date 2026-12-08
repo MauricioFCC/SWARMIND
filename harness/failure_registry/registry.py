@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 class Severity(str, Enum):
     """Nivel de severidad del fallo (MAG: enum sobre int/str magicos)."""
+
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
@@ -26,6 +27,7 @@ class Severity(str, Enum):
 
 class FailureType(str, Enum):
     """Categoría del fallo para agrupación y métricas."""
+
     RUNTIME = "runtime"
     TEST = "test"
     LINT = "lint"
@@ -34,6 +36,45 @@ class FailureType(str, Enum):
     ARCHITECTURE = "architecture"
     DEPLOY = "deploy"
     CONFIG = "config"
+
+
+class CauseClass(str, Enum):
+    """Causa de sistema del fallo (system design, lección 3).
+
+    Separa el síntoma (`FailureType`) de la causa raíz: hardware, software,
+    personas o código generado por IA que parece correcto.
+    """
+
+    HARDWARE = "hardware"
+    SOFTWARE = "software"
+    PEOPLE = "people"
+    AI_CODE = "ai-code"
+
+
+def _parse_cause(value: object) -> CauseClass:
+    """Normaliza una causa a ``CauseClass`` (fail-fast tipado).
+
+    Args:
+        value: Enum, string o valor crudo.
+
+    Returns:
+        Causa normalizada; ``software`` si es ``None``.
+
+    Raises:
+        ValueError: Si el valor no es una causa conocida (WHAT/WHY/WHERE).
+    """
+    if value is None:
+        return CauseClass.SOFTWARE
+    if isinstance(value, CauseClass):
+        return value
+    try:
+        return CauseClass(str(value))
+    except ValueError as exc:
+        raise ValueError(
+            f"WHAT: causa desconocida {value!r} | "
+            f"WHY: soportadas={[item.value for item in CauseClass]} | "
+            "WHERE: FailureRecord.cause_class"
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -54,6 +95,7 @@ class FailureRecord:
         function_name: Función donde ocurrió (opcional).
         tags: Tags adicionales para búsqueda.
     """
+
     id: str
     timestamp: str
     task: str
@@ -63,15 +105,21 @@ class FailureRecord:
     resolution: str
     skill_derived: str
     severity: Severity
+    cause_class: CauseClass = CauseClass.SOFTWARE
     file_path: str = ""
     function_name: str = ""
     tags: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Normaliza la causa y falla cerrado ante valores desconocidos."""
+        object.__setattr__(self, "cause_class", _parse_cause(self.cause_class))
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa a dict para persistencia JSON."""
         d = asdict(self)
         d["failure_type"] = self.failure_type.value
         d["severity"] = self.severity.value
+        d["cause_class"] = self.cause_class.value
         d["tags"] = list(self.tags)
         return d
 
@@ -80,6 +128,7 @@ class FailureRecord:
         """Deserializa desde dict (MAN: constructor limpio)."""
         data["failure_type"] = FailureType(data["failure_type"])
         data["severity"] = Severity(data["severity"])
+        data["cause_class"] = _parse_cause(data.get("cause_class"))
         data["tags"] = tuple(data.get("tags", []))
         return cls(**data)
 
@@ -134,6 +183,7 @@ class FailureRegistry:
         resolution: str,
         skill_derived: str = "",
         severity: Severity | str = Severity.MEDIUM,
+        cause_class: CauseClass | str | None = None,
         file_path: str = "",
         function_name: str = "",
         tags: tuple[str, ...] | list[str] = (),
@@ -148,17 +198,22 @@ class FailureRegistry:
             resolution: Cómo se resolvió.
             skill_derived: Nombre del skill derivado.
             severity: Nivel de severidad.
+            cause_class: Causa de sistema (hardware/software/people/ai-code).
             file_path: Archivo donde ocurrió.
             function_name: Función donde ocurrió.
             tags: Tags adicionales.
 
         Returns:
             El FailureRecord creado.
+
+        Raises:
+            ValueError: Si la causa no es conocida (WHAT/WHY/WHERE).
         """
         if isinstance(failure_type, str):
             failure_type = FailureType(failure_type)
         if isinstance(severity, str):
             severity = Severity(severity)
+        cause = _parse_cause(cause_class)
         tags_tuple = tuple(tags) if isinstance(tags, list) else tags
 
         record = FailureRecord(
@@ -171,6 +226,7 @@ class FailureRegistry:
             resolution=resolution,
             skill_derived=skill_derived,
             severity=severity,
+            cause_class=cause,
             file_path=file_path,
             function_name=function_name,
             tags=tags_tuple,

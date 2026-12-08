@@ -244,7 +244,7 @@ skills:
     description: "Usar cuando el usuario exige disciplina de ingeniería pre-merge. gates deterministas, anti-atajos, tests decorativos, verificación con evidencia, mutation score. Alcance: proceso de verificación; para mejora continua ver evolve. | UPG·NAM·FRS (reglas en base_principles.md)"
     version: 1.0.0
     project_agnostic: true
-    sha256: 4903dbcc12c5287bc74bd3988c12faec7d39738f51c986aacbcfe6ceea7a24a0
+    sha256: e700aa9e05a95c5b28ab9ad40778406521c1c03618fea0abe04773d10095232c
 
   - name: skill-engineering
     domain: meta
@@ -307,7 +307,7 @@ skills:
     description: "Usar cuando el usuario pida ciclo frontera: cargar skills/agentes + tarea explícita, investigación web SOTA/papers, arquitecturas y algoritmos O(n²)→O(n), fórmulas, spec/SDD, TDD adversarial mutante y docs. Alcance: ciclo completo; para gates pre-merge ver agent-rigor. | UPG·NAM·FRS"
     version: 1.0.0
     project_agnostic: true
-    sha256: 6e511fd13c7bc5a30f3bd8de2f3112ccfb4767fdb9b49b5cf8f2c3d1e72eedf9
+    sha256: 67d8f5ed219a1bc39255568a869c29a028f38e35e2c5927511f6201ab11c1f4a
 
   - name: legal-forensics
     domain: legal

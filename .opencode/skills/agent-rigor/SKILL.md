@@ -27,6 +27,7 @@ Skill de disciplina de ingeniería: commit/test/lint como gate pre-merge, anti-a
 
 - **!rigor-premerge**: ejecuta la batería pre-merge (lint + tests del módulo + ruff + vulture) y reporta pass rate con evidencia.
 - **!rigor-decorativos**: detecta tests decorativos (100% line con <60% branch, asserts débiles, sin oráculo) y los marca para endurecer.
+- **Flujo pstack**: `python scripts/plan.py "<tarea>"` (playbook), `python scripts/feature_check.py` (evidencia) y `git diff | python scripts/review_rules.py --diff` (correcciones recurrentes) forman el gate determinista antes de cualquier juicio.
 
 ## Reglas
 

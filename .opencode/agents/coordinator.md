@@ -63,3 +63,7 @@ Reglas UI/UX y umbral de delegacion: coordinator_policy.yaml -> delegation.
 Blueprint completo (Harness Mechanisms, PaCoRe/LTS/Helium/AdaptOrch, Dynamic
 Scaling, Failure Governance, TDD authority, ORACLE CLOUD, ADR-0098) en
 `.opencode/agents/coordinator_policy.yaml` y docs/src/es/architecture/swiss-watch.md.
+
+## Flujo pstack
+
+1. `scripts/plan.py "<tarea>"` (playbook) + `scripts/feature_check.py` (evidencia); cita el principio aplicado.

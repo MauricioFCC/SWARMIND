@@ -1,3 +1,39 @@
+## [11.107] - 2026-12-08
+
+### Added
+- **Taxonomía de causa en el Failure Registry** (system design, lección 3):
+  `CauseClass` (`hardware`, `software`, `people`, `ai-code`) en
+  `FailureRecord`/`FailureRegistry.record`, retrocompatible (sin campo →
+  `software`) y validada con WHAT/WHY/WHERE.
+- Spec `docs/specs/failure-cause-taxonomy.md` y research
+  `docs/research/frontier-2026-12-08-system-design.md` (9 lecciones auditadas
+  contra el harness: 7/9 ya cubiertas, gap real = causa de sistema).
+- `harness/tests/test_failure_cause_class.py` (6 tests + mutantes).
+
+## [11.106] - 2026-12-08
+
+### Added
+- **Cableado de agentes y skills al flujo pstack**:
+  - `frontier-engineering/SKILL.md`: **Paso 0** — `scripts/plan.py` (playbook),
+    `scripts/feature_check.py` (evidencia) y `scripts/review_rules.py --diff`
+    (correcciones), con cita del principio que cambió una decisión.
+  - `agent-rigor/SKILL.md`: los tres comandos como gate determinista pre-merge.
+  - Agentes `coordinator`, `builder`, `reviewer`, `guardian` y `qa-engineer`:
+    sección `## Flujo pstack` (3 pasos, ≤6 líneas) en el prompt base y en su
+    `.agent.min.md`.
+- Spec `docs/specs/pstack-agent-skills-flow.md` (AC-PW1..PW6) y research
+  `docs/research/frontier-2026-12-08-pstack-wiring.md` (4 hipótesis, fuentes
+  verificadas).
+- `harness/tests/test_pstack_wiring.py`: 15 tests (marcadores, bloque corto,
+  ausencia de rutas personales, conteo de skills, mutación).
+
+### Changed
+- `SKILL.spec.json` de `agent-rigor` y `frontier-engineering` regenerado;
+  `skills_registry.yaml` re-hasheado (2 digests).
+
+### Docs
+- Sin skills nuevos: la cuenta 50/26 se mantiene (IDP).
+
 ## [11.105] - 2026-12-08
 
 ### Added
