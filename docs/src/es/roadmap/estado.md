@@ -5,7 +5,30 @@
 > **Regla RSV (base_principles v4.0.0)**: se relee este roadmap cada N refactors (>=5)
 > y se actualiza con las tecnicas frontera del momento — features SIEMPRE de estado del arte.
 
-## Estado Actual (2026-11-30)
+## Estado Actual (2026-12-08)
+
+### Estado 2026-12-08 (Ciclo 11.105 — pstack: principios con nombre y router de playbooks)
+
+- **24 principios pstack mapeados** a códigos N1 (`GATE`, `EDV`, `AUT`, `CLR`,
+  `VAL`, `IDP`…): 24/24 sin huérfanos, sin duplicar doctrina.
+- **Router por intención**: 7 playbooks (investigation, bug-fix, perf, feature,
+  refactor, prototype, shipping) con pasos, evidencia exigida y principios.
+- **CLI** `scripts/plan.py "<tarea>"` (`--json`, `--principles`): plan
+  verificable determinista, sin IA y sin fecha/rutas.
+- **Anexo de research**: pstack (60 skills, 22 playbooks), video de Eric Tech
+  (6 etapas del SDLC) y super-board (board autónomo, writing standard).
+
+### Estado 2026-12-08 (Ciclo 11.104 — pirámide de confianza: checks y evidencia)
+
+- **Correcciones recurrentes → checks**: `harness/quality/review_rules.py`
+  convierte 6 comentarios típicos de review en diagnóstico determinista
+  (`WHAT/WHY/WHERE/FIX`), con CLI `--diff` para el cambio en curso.
+- **Evidencia de features**: `harness/quality/feature_map.py` ejecuta un mapa
+  de features de solo lectura y produce evidencia (`exit`, hash de stdout,
+  duración) sin fecha, host ni rutas personales.
+- **Integración advisory** en pre-commit (diff staged) hasta reducir la deuda
+  legacy medida: 242 hallazgos en `harness/` + `scripts/`.
+- **Medido**: escaneo de 10 000 líneas < 2 s (O(L·R), R=6); 4/4 features PASS.
 
 ### Estado 2026-11-30 (Ciclo 11.103 — filosofía Go → principios universales v4.1.0)
 

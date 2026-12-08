@@ -1,3 +1,53 @@
+## [11.105] - 2026-12-08
+
+### Added
+- **Integración pstack completa** (Lauren Tan; plugin Cursor, port Claude Code,
+  super-board de Eric Tech):
+  - `harness/quality/principles.py`: los **24 principios con nombre**
+    (`prove-it-works`, `explain-the-number`, `laziness-protocol`…) mapeados a
+    códigos N1 existentes; 24/24 sin huérfanos.
+  - `harness/quality/playbooks.py`: **router por intención** con 7 playbooks
+    (investigation, bug-fix, perf, feature, refactor, prototype, shipping),
+    pasos, evidencia exigida y principios que los gobiernan.
+  - CLI `scripts/plan.py "<tarea>"` (`--json`, `--principles`) para emitir el
+    plan verificable sin invocar un modelo.
+- Anexo de research en `frontier-2026-12-08-slop-quality.md` (pstack, video de
+  Eric Tech, canal, mapa 24 principios, estándar de escritura de super-board).
+- `harness/tests/test_pstack_integration.py`: 18 tests (mapeo, router, render,
+  CLI, PBT).
+
+### Changed
+- `docs/specs/quality-pyramid.md` §9: AC-QP9..QP12 y propiedades P4/P5.
+- `load_feature_map` dividido en `_read_map` + `_parse_feature` (límite F5).
+
+## [11.104] - 2026-12-08
+
+### Added
+- **Pirámide de confianza aplicada** (charla *All Code Is Slop*, Lauren Tan):
+  - `harness/quality/review_rules.py`: 6 correcciones recurrentes de review
+    convertidas en checks deterministas con diagnóstico `WHAT/WHY/WHERE/FIX`
+    (except silencioso, print en harness, `sys.path` manual, TODO sin dueño,
+    mutable default, bloque de comentarios >3 líneas).
+  - `harness/quality/feature_map.py`: mapa de features ejecutable + evidencia
+    estructurada (exit, `sha256(stdout)`, duración) con runner inyectable.
+  - CLIs `scripts/review_rules.py` (`--paths`, `--diff`, `--json`) y
+    `scripts/feature_check.py` (`--feature`, `--map`, `--out`).
+- Spec `docs/specs/quality-pyramid.md` (AC-QP1..QP8 + PBT) y research
+  `docs/research/frontier-2026-12-08-slop-quality.md` (charla + 5 fuentes
+  verificadas, 5 hipótesis).
+- `harness/tests/test_quality_pyramid.py`: 24 tests con mutantes (id de regla,
+  año en el render, ids duplicados).
+
+### Changed
+- Hook local de pre-commit (`.githooks/pre-commit`, generado y gitignored):
+  paso **advisory** de `review_rules --diff` sobre el diff staged (no bloquea
+  mientras exista deuda legacy). El CLI es la superficie portable; en otras
+  instalaciones se invoca a mano o desde su propio hook.
+
+### Docs
+- Medición del escaneo global: 242 hallazgos (RR002 113, RR006 81, RR001 34,
+  RR003 9, RR004 4, RR005 1) → el gate global queda pendiente de reducir deuda.
+
 ## [11.103] - 2026-11-30
 
 ### Added
