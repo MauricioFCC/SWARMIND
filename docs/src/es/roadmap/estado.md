@@ -13,8 +13,8 @@
   `review`, `doctor`, `test`) que delega en lo existente (IDP) y evita recordar
   rutas/flags.
 - **`brief`**: paquete de contexto con presupuesto (default 4 000 chars):
-  criterios, diffstat, riesgos y extracto; medido **80,6 % de caracteres
-  ahorrados** en una spec real.
+  criterios, diffstat, riesgos y extracto; medido **80,6 %** sin diff y
+  **40,6 %** con un diff real de 3,5 KB.
 - **`doctor`**: verify + wire + canary en un comando; `test`: pytest compacto
   con exit code.
 - 17 tests + PBT; 3 mutantes (criterios, marca de truncado, strict).

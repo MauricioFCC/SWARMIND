@@ -315,6 +315,10 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     Returns:
         Exit code del subcomando.
     """
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
     args = _parser().parse_args(argv)
     return int(args.func(args, runner))
 

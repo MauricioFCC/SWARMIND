@@ -1,3 +1,10 @@
+## [11.112.1] - 2026-12-09
+
+### Fixed
+- Salida UTF-8 de la fachada `swarmind` (pipe/redirección en Windows).
+- Medición corregida del ahorro del brief: 80,6 % sin diff, 40,6 % con diff
+  real de 3,5 KB.
+
 ## [11.112] - 2026-12-09
 
 ### Added
@@ -17,8 +24,9 @@
   acotado.
 
 ### Measured
-- `swarmind brief` sobre una spec real: **80,6 % de caracteres ahorrados**
-  (spec completa → brief acotado).
+- `swarmind brief` sobre una spec real sin diff: **80,6 %** de caracteres
+  ahorrados; con un diff real de 3,5 KB (spec + diff = 6 694 chars → 3 976):
+  **40,6 %** (el ahorro crece con el tamaño del diff).
 - `swarmind doctor` compone verify + wire + canary en un comando.
 
 ## [11.111] - 2026-12-09
