@@ -7,6 +7,18 @@
 
 ## Estado Actual (2026-12-09)
 
+### Estado 2026-12-09 (Ciclo 11.112 — fachada CLI y contexto acotado)
+
+- **`swarmind`**: un punto de entrada (`plan`, `brief`, `evidence`, `audit`,
+  `review`, `doctor`, `test`) que delega en lo existente (IDP) y evita recordar
+  rutas/flags.
+- **`brief`**: paquete de contexto con presupuesto (default 4 000 chars):
+  criterios, diffstat, riesgos y extracto; medido **80,6 % de caracteres
+  ahorrados** en una spec real.
+- **`doctor`**: verify + wire + canary en un comando; `test`: pytest compacto
+  con exit code.
+- 17 tests + PBT; 3 mutantes (criterios, marca de truncado, strict).
+
 ### Estado 2026-12-09 (Ciclo 11.111 — contrato de CLI para agentes)
 
 - **Los CLIs se auditan**: `cli_contract.py` detecta prompts interactivos sin

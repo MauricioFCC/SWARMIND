@@ -71,13 +71,13 @@
       "publish",
       "oráculo",
       "research",
+      "scripts",
       "mutantes",
       "frontier",
-      "complejidad",
-      "changelog"
+      "complejidad"
     ]
   },
-  "source_sha256": "318e431e729d6e60f2e71415a4059173d2d4e6e41ec54ac02892e2b3151a9dce",
+  "source_sha256": "7dbc589ac599e74a5fca4e99bcc7852e4d29a406041e36052c89e320357afb84",
   "provenance": {
     "generator": "scripts/generate_skill_specs.py",
     "generator_version": "1.0.0",

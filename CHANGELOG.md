@@ -1,3 +1,26 @@
+## [11.112] - 2026-12-09
+
+### Added
+- **Fachada CLI `swarmind`** (`scripts/swarmind.py`) con subcomandos
+  ortogonales que delegan en lo existente: `plan`, `brief`, `evidence`,
+  `audit`, `review`, `doctor`, `test`; sin prompts interactivos, `--json` donde
+  aplica y exit 0/1/2.
+- **Paquete de contexto** `harness/quality/context_brief.py`: título,
+  criterios de aceptación, diffstat, riesgos y extracto con presupuesto de
+  caracteres; reporta `input_chars`, `output_chars` y `saved_pct`. Truncado
+  explícito y presupuesto mínimo de 200.
+- Spec `docs/specs/swarmind-cli.md` y research
+  `docs/research/frontier-2026-12-09-cli-tokens.md` (Go, cli-for-agent,
+  context engineering, Agentless; 5 hipótesis).
+- `harness/tests/test_swarmind_cli.py`: 17 tests con PBT y 3 mutantes.
+- Paso 0 del skill `frontier-engineering` cita `swarmind brief` para contexto
+  acotado.
+
+### Measured
+- `swarmind brief` sobre una spec real: **80,6 % de caracteres ahorrados**
+  (spec completa → brief acotado).
+- `swarmind doctor` compone verify + wire + canary en un comando.
+
 ## [11.111] - 2026-12-09
 
 ### Added

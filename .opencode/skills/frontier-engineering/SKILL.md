@@ -50,6 +50,7 @@ python scripts/plan.py "<tarea>"                  # playbook, pasos y evidencia 
 python scripts/feature_check.py --out artifacts   # evidencia (exit, hash, ms)
 git diff | python scripts/review_rules.py --diff  # correcciones recurrentes en el diff
 python scripts/canary.py --variant <skill> --stage <p> --record success|failure
+python scripts/swarmind.py brief --spec S --diff D   # contexto acotado (tokens)
 ```
 
 Sigue el playbook elegido; en la entrega, cita el principio que cambió una
