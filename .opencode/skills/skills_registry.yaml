@@ -307,7 +307,7 @@ skills:
     description: "Usar cuando el usuario pida ciclo frontera: cargar skills/agentes + tarea explícita, investigación web SOTA/papers, arquitecturas y algoritmos O(n²)→O(n), fórmulas, spec/SDD, TDD adversarial mutante y docs. Alcance: ciclo completo; para gates pre-merge ver agent-rigor. | UPG·NAM·FRS"
     version: 1.0.0
     project_agnostic: true
-    sha256: 67d8f5ed219a1bc39255568a869c29a028f38e35e2c5927511f6201ab11c1f4a
+    sha256: d2cd8c84b5637556aadc22195fc58b95ff2f1b1be8ec118c2d4f3bb45a8ab77a
 
   - name: legal-forensics
     domain: legal

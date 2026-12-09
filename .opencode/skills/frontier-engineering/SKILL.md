@@ -49,6 +49,7 @@ Antes de la fase 1, elige el playbook de la intención y deja la evidencia lista
 python scripts/plan.py "<tarea>"                  # playbook, pasos y evidencia exigida
 python scripts/feature_check.py --out artifacts   # evidencia (exit, hash, ms)
 git diff | python scripts/review_rules.py --diff  # correcciones recurrentes en el diff
+python scripts/canary.py --variant <skill> --stage <p> --record success|failure
 ```
 
 Sigue el playbook elegido; en la entrega, cita el principio que cambió una
