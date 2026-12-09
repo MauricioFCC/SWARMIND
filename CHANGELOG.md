@@ -1,3 +1,18 @@
+## [11.111] - 2026-12-09
+
+### Added
+- **Contrato de CLI para agentes** (`cli-for-agent` del ecosistema de Cursor):
+  `harness/quality/cli_contract.py` audita los scripts con reglas deterministas
+  — `input`/`getpass` sin `--non-interactive` (ERROR), destructivo sin
+  `--dry-run`, sin `--json`, sin `Uso:`/`Exit:` y sin errores accionables
+  (WARN) — y `scripts/cli_audit.py --paths scripts [--strict] [--json]`.
+- Spec `docs/specs/cli-contract.md` y research
+  `docs/research/frontier-2026-12-09-poteto-methods.md` (repos de Lauren Tan,
+  comparación con Reflexion, ExpeL, Voyager y Agentless; 5 hipótesis).
+- `harness/tests/test_cli_contract.py`: 11 tests con PBT y 2 mutantes.
+- Medición del repo: **110 WARN, 0 ERROR** en `scripts/` (40 sin `--json`, 37
+  sin error accionable, 22 sin `Exit:`, 9 sin `Uso:`, 2 sin `--dry-run`).
+
 ## [11.110] - 2026-12-09
 
 ### Added

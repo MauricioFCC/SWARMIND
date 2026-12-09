@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-09)
 
+### Estado 2026-12-09 (Ciclo 11.111 — contrato de CLI para agentes)
+
+- **Los CLIs se auditan**: `cli_contract.py` detecta prompts interactivos sin
+  escape (ERROR), destructivo sin `--dry-run`, y falta de `--json`/`Uso:`/
+  `Exit:`/errores accionables (WARN).
+- **CLI** `scripts/cli_audit.py --paths scripts [--strict] [--json]`.
+- **Medido**: 110 WARN y 0 ERROR en `scripts/`; deuda visible y priorizable.
+- **Research**: métodos de Lauren Tan (brainmaxxing, noodle, cli-for-agent,
+  orchestrate, thermos, continual-learning) comparados con Reflexion, ExpeL,
+  Voyager y Agentless; solo el contrato de CLI era gap real.
+
 ### Estado 2026-12-09 (Ciclo 11.110 — cableado del canary)
 
 - **Datos reales**: `harness/quality/canary_store.py` persiste outcomes
