@@ -59,5 +59,25 @@ O(1) por muestra; O(S) por plan (S ≤ 4). Sin red ni dependencias.
 ## 7. No aplicado
 
 - **Bandit adaptativo**: requiere tráfico continuo y recompensa estable.
-- **Integración automática en `publish.py`**: exige definir el almacén de
-  outcomes por sesión; el CLI queda listo para ese cableado.
+
+## 8. Cableado (2026-12-09)
+
+- `harness/quality/canary_store.py`: JSONL append-only
+  (`harness/db/canary.jsonl`) con `variant`, `stage`, `success`, `critical` y
+  resumen por etapa (`samples`/`failures`/`criticals`).
+- CLI: `--record success|failure|critical`, `--status` (evalúa el plan desde el
+  almacén) y `--report` (resumen advisory de variantes).
+- Flujo de agentes: el bloque compartido (`_shared/flujo-swarmind.md`) añade el
+  paso 3 (registrar el outcome), propagado a los 26 agentes.
+- `publish.py`: tras `verify`, ejecuta `canary.py --report` en modo advisory
+  (nunca bloquea la publicación).
+
+### Criterios de aceptación del cableado
+
+- **AC-CY8** — `CanaryStore` persiste y relee JSONL; `counts` distingue
+  `samples`, `failures` y `criticals`; variante vacía o etapa fuera de rango →
+  `ValueError` WHAT/WHY/WHERE.
+- **AC-CY9** — `--record` escribe, `--status` devuelve 0/1/3 según el plan y
+  `--report` devuelve 0 incluso sin datos.
+- **AC-CY10** — `publish.py` ejecuta el report y un fallo del canary no bloquea
+  (advisory verificado por test).

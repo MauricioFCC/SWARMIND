@@ -29,7 +29,7 @@ SKILLS = OPENCODE / "skills"
 AGENTS = OPENCODE / "agents"
 CLI_WIRE = ROOT / "scripts" / "wire_agents.py"
 
-FLOW_COMMANDS = ("scripts/plan.py", "scripts/feature_check.py")
+FLOW_COMMANDS = ("scripts/plan.py", "scripts/feature_check.py", "scripts/canary.py")
 RIGOR_COMMANDS = (
     "scripts/plan.py",
     "scripts/feature_check.py",

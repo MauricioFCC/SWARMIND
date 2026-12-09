@@ -5,7 +5,17 @@
 > **Regla RSV (base_principles v4.0.0)**: se relee este roadmap cada N refactors (>=5)
 > y se actualiza con las tecnicas frontera del momento — features SIEMPRE de estado del arte.
 
-## Estado Actual (2026-12-08)
+## Estado Actual (2026-12-09)
+
+### Estado 2026-12-09 (Ciclo 11.110 — cableado del canary)
+
+- **Datos reales**: `harness/quality/canary_store.py` persiste outcomes
+  (`variant`, `stage`, `success`, `critical`) en JSONL y los resume por etapa.
+- **CLI completa**: `--record` escribe, `--status` evalúa el plan desde el
+  almacén (exit 0/1/3) y `--report` resume variantes (siempre 0).
+- **Flujo de agentes**: paso 3 del bloque compartido — registrar el outcome;
+  propagado a 26 agentes y minificados.
+- **Publish**: `canary.py --report` advisory tras `verify`, nunca bloquea.
 
 ### Estado 2026-12-08 (Ciclo 11.109 — canary de prompts/skills)
 

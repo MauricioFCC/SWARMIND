@@ -107,9 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     branch = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    has_upstream = (
-        _git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode == 0
-    )
+    has_upstream = _git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode == 0
     push = push_args(branch, has_upstream)
     print(f"publish: rama={branch} push={' '.join(push)}")
 
@@ -120,15 +118,12 @@ def main(argv: list[str] | None = None) -> int:
     result = _git(*push)
     if result.returncode != 0:
         print(
-            f"publish | WHAT=push_fallo | WHY={result.stderr.strip()[:500]} | "
-            "WHERE=publish",
+            f"publish | WHAT=push_fallo | WHY={result.stderr.strip()[:500]} | WHERE=publish",
             file=sys.stderr,
         )
         return 1
 
-    sync_result = _run("sync_opencode_global.py", "--quiet") if args.quiet else _run(
-        "sync_opencode_global.py"
-    )
+    sync_result = _run("sync_opencode_global.py", "--quiet") if args.quiet else _run("sync_opencode_global.py")
     if sync_result.returncode != 0:
         print("publish | WHAT=sync_fallo | WHERE=sync_opencode_global", file=sys.stderr)
         return 1
@@ -137,11 +132,15 @@ def main(argv: list[str] | None = None) -> int:
         verify = _run("verify_global_sync.py", "--quiet")
         if verify.returncode != 0:
             print(
-                "publish | WHAT=drift_post_sync | WHY=global != repo | "
-                "WHERE=verify_global_sync",
+                "publish | WHAT=drift_post_sync | WHY=global != repo | WHERE=verify_global_sync",
                 file=sys.stderr,
             )
             return 1
+
+    # Canary: resumen advisory de variantes (nunca bloquea la publicación).
+    canary = _run("canary.py", "--report")
+    if canary.returncode != 0:
+        print("publish | aviso: canary report fallo (no bloquea)", file=sys.stderr)
 
     print("publish OK: push + sync + verify. Reinicia opencode para recargar config.")
     return 0

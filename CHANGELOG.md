@@ -1,3 +1,17 @@
+## [11.110] - 2026-12-09
+
+### Added
+- **Cableado del canary**: `harness/quality/canary_store.py` (JSONL
+  append-only con `variant`/`stage`/`success`/`critical` y resumen por etapa) y
+  CLI extendida: `--record success|failure|critical`, `--status` (evalúa el
+  plan desde el almacén) y `--report` (resumen advisory).
+- Paso 3 en el bloque compartido de agentes (`_shared/flujo-swarmind.md`):
+  registrar el outcome de la sesión; propagado a los 26 agentes y sus min.
+- `publish.py` ejecuta `canary.py --report` tras `verify` en modo advisory
+  (un fallo del canary no bloquea la publicación).
+- `harness/tests/test_canary_store.py` (10 tests + 2 mutantes) y contrato de
+  publish actualizado (3er script + advisory).
+
 ## [11.109] - 2026-12-08
 
 ### Added
