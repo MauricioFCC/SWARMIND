@@ -1,3 +1,27 @@
+## [11.113] - 2026-12-18
+
+### Added
+- **Harness Card (SP-01)**: `harness/observability/harness_card.py` +
+  `scripts/harness_card.py`. `HARNESS.json` por run con `schema_version`,
+  `card_id` (sha256 determinista), commit, versión, modelo, **8 componentes en
+  3 bandas** (Cognitive/Control/Assurance), `skills_digest`, límites de modelo,
+  servidores MCP y **journal de mutaciones** (antes/después) que no altera el
+  `card_id`. `verify_card` valida schema; CLI `--out`/`--verify`.
+- **Gate de consistencia docs ↔ repo (SP-09)**: `scripts/check_docs_consistency.py`
+  compara agentes/skills/Python reales con `README.md` y bloquea claims legacy
+  en `harness/README.md` (LanceDB, 21 agentes, 19 skills, Python 3.10).
+  Nuevo gate `docs-consistency` en `xtask` (15 gates + tests).
+- Specs `docs/specs/harness-card.md` y `docs/specs/docs-ssot-drift.md`; research
+  `docs/research/frontier-2026-12-18-harness-evidence.md` (8 arXiv y 2 URLs de
+  Anthropic verificadas, 5 hipótesis, estado de SP-01…SP-12).
+- Tests: `test_harness_card.py` (8) y `test_docs_consistency.py` (5) con
+  mutantes (sin conteo, sin componente, sin journal).
+
+### Fixed
+- **`harness/README.md`**: 690 líneas con 21 agentes / 19 skills / Python 3.10 /
+  «LanceDB obligatorio» → 70 líneas veraces (26/50, Python 3.12+, RuscaDB
+  único backend), apuntando al README raíz y `docs/` como SSOT.
+
 ## [11.112.1] - 2026-12-09
 
 ### Fixed

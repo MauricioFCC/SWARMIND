@@ -115,6 +115,12 @@ POLICY: tuple[Gate, ...] = (
         "índices de documentación generados y sin drift",
     ),
     Gate(
+        "docs-consistency", "gate",
+        (PY, "scripts/check_docs_consistency.py"),
+        True, 120,
+        "docs alineados con la SSOT (conteos, stack, sin claims legacy)",
+    ),
+    Gate(
         "workflows", "gate",
         (PY, "scripts/check_workflows.py"),
         True, 300,

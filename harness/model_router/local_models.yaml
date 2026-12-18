@@ -42,6 +42,9 @@ flags:
   #:   Habilitado por el guard: techo de ctx 131072 en vez de 36864.
   #: Mas lento (atencion en CPU): el objetivo aqui es capacidad y certeza.
   CAPACITY: "-ngl 99 --parallel 1 -ub 256 -b 1024 -fa on -ctk q4_0 -ctv q4_0 -nkvo --jinja"
+  #: MiMo 9B en RTX 4060 8GB WDDM: 18 capas en GPU y ctx 8192 (sin KV en RAM)
+  #: para dejar margen anti-TDR/VRAM; antes -ngl 24 -c 24576 desbordaba.
+  MIMO_8GB: "-ngl 18 --parallel 1 -ub 256 -b 1024 -fa on -ctk q8_0 -ctv q8_0 --jinja"
 default_ctx: 36864
 default_ttl: 180
 concurrency_limit: 1
@@ -64,9 +67,9 @@ models:
   #: FLOTA FINAL (2026-10-08): 3 modelos de razonamiento + embeddings.
   #: Se retiraron qwen2.5-coder-3b y phi-4-mini-instruct: daban ruido en tareas
   #: complejas y el instruct queda superado por su variante reasoning.
-  #: Razonamiento 9B (calidad). ctx ACOTADO a 12288: con 36864 el KV cache
+  #: Razonamiento 9B (calidad). ctx ACOTADO a 8192 con -ngl 18 (perfil MIMO_8GB): con 36864/24576 el KV cache
   #: empujaba el total sobre 8 GB y provocaba los desbordes/TDR.
-  - {id: mimo-v2-6-distill-qwen-9b-gguf-iq4-xs, file: "${SWARMIND_LLAMA_DIR}\\models\\MiMo-V2.6-Distill-Qwen-9B-IQ4_XS.gguf", ctx: 12288, flags: SAFE, role: reasoning, ram_mb: 5300, aliases: [MiMo-V2.6-Distill-Qwen-9B-IQ4_XS]}
+  - {id: mimo-v2-6-distill-qwen-9b-gguf-iq4-xs, file: "${SWARMIND_LLAMA_DIR}\\models\\MiMo-V2.6-Distill-Qwen-9B-IQ4_XS.gguf", ctx: 8192, flags: MIMO_8GB, role: reasoning, ram_mb: 5300, aliases: [MiMo-V2.6-Distill-Qwen-9B-IQ4_XS]}
   #: Razonamiento 3.8B (Microsoft): multi-paso, math, logica. Base del trading.
   #: PUNTO DULCE (bench 2026-10-08): CAPACITY@32768 -> 24.6 tok/s y 3861 MiB
   #: (-28% vel y -180MiB vs 65536). Ventana 32K sobra para small/trivial.

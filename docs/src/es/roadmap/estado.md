@@ -5,7 +5,20 @@
 > **Regla RSV (base_principles v4.0.0)**: se relee este roadmap cada N refactors (>=5)
 > y se actualiza con las tecnicas frontera del momento — features SIEMPRE de estado del arte.
 
-## Estado Actual (2026-12-09)
+## Estado Actual (2026-12-18)
+
+### Estado 2026-12-18 (Ciclo 11.113 — evidencia del harness: card y SSOT de docs)
+
+- **Harness Card (`HARNESS.json`)**: 8 componentes en 3 bandas, `card_id`
+  determinista, `skills_digest`, límites, MCP y journal de mutaciones; CLI
+  `scripts/harness_card.py --out|--verify`.
+- **Docs SSOT**: `harness/README.md` reescrito (690 → ~70 líneas; 26 agentes,
+  50 skills, Python 3.12+, RuscaDB único) y gate `docs-consistency` en `xtask`
+  que detecta conteos drift y claims legacy.
+- **Mesa adversarial auditada**: 8 arXiv + 2 Anthropic verificados; 11 de las
+  12 specs documentadas con motivo de aplazamiento (SP-02/04/05 requieren
+  presupuesto, contenedores o sandbox de SO).
+- 13 tests nuevos y 3 mutantes.
 
 ### Estado 2026-12-09 (Ciclo 11.112 — fachada CLI y contexto acotado)
 
