@@ -32,7 +32,8 @@
   `scripts/supply_chain.py`): SBOM determinista (pyproject + `uv.lock`),
   manifiesto sha256 en streaming, verificación de integridad/rutas y
   detección de binarios nativos; CLI `--sbom/--manifest/--verify/
-  --check-binaries`.
+  --check-binaries`. Hallazgo real sobre el repo: `--check-binaries` reporta
+  los 2 binarios RuscaDB versionados (`ruscadb_ffi.dll`, `libruscadb_ffi.so`).
 - Spec `docs/specs/harness-evidence-suite.md` con ACs de SP-02…SP-12.
 
 ### Changed

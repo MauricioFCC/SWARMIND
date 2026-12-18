@@ -18,7 +18,7 @@ Auditoría directa del repo (2026-12-18, HEAD `654424b`, versión 11.112.1):
 | «RuscaDB única memoria» | 11.102 retiró LanceDB del runtime (ADR-0111) | correcto |
 | Roadmap parado en noviembre | falso hoy: ciclos hasta 11.112.1 (12-09) | corregido |
 | Tokens estimados por chars en `end_of_iteration` | grep sin coincidencias en `harness/scripts/end_of_iteration` ni `run_commands` | `[UNVERIFIED]` |
-| DLL versionadas en el repo | `git ls-files` no lista `.dll`/`.so` | no confirmado |
+| DLL versionadas en el repo | `git ls-files` lista `harness/memory_rag/ruscadb_ffi.dll` y `harness/memory_rag/libruscadb_ffi.so` | **confirmado (2 binarios)** |
 | HITL por patrones (no sandbox OS) | `harness/orchestrator/hitl_guard.py` con `_get_patterns` | confirmado |
 | 14 gates xtask y suite amplia | `xtask check` 14 gates; 8382 tests | correcto |
 
@@ -115,5 +115,11 @@ modelos o aislamiento de SO queda como adaptador externo explícito.
 ## 5. Fuentes
 
 Las 8 arXiv y las 2 URLs de Anthropic listadas en §1, verificadas el
-2026-12-18. `[UNVERIFIED]`: estimador de tokens por chars y DLL en el repo (no
-localizados).
+2026-12-18. `[UNVERIFIED]`: estimador de tokens por chars (no localizado).
+
+Corrección de auditoría (mismo día, tras ejecutar el CLI de SP-12):
+`scripts/supply_chain.py --check-binaries` reporta 2 binarios nativos
+versionados (`harness/memory_rag/ruscadb_ffi.dll` y
+`harness/memory_rag/libruscadb_ffi.so`, con sidecar sha256 por diseño del
+proyecto). La afirmación previa «sin DLL versionada» era incorrecta; el
+hallazgo queda como salida real del detector (exit 1), no como fallo de gate.
