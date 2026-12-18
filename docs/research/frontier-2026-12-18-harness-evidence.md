@@ -92,20 +92,25 @@ Coste: O(1) por tarjeta; hash de skills O(|skills|).
 
 ## 4. Gap analysis (SP-01…SP-12)
 
-| Spec | Estado este ciclo | Motivo |
+Ciclo 11.113 implementó SP-09 y SP-01. Ciclo 11.114 implementa SP-02…SP-12
+a nivel de librería/adaptador determinista (spec
+`docs/specs/harness-evidence-suite.md`); lo que requiere presupuesto, CI con
+modelos o aislamiento de SO queda como adaptador externo explícito.
+
+| Spec | Estado | Módulo / límite honesto |
 |---|---|---|
-| SP-09 docs SSOT | **implementada** | rápido y de credibilidad |
-| SP-01 harness card | **implementada** | disclosure versionado, sin dependencias |
-| SP-02 e2e locked bench | aplazada | requiere presupuesto $, contenedores y modelo servido |
-| SP-03 baseline iso-presupuesto | aplazada | depende de SP-02 |
-| SP-04 sandbox de capacidades | aplazada | infraestructura de SO/Windows |
-| SP-05 ablación + lite | aplazada | depende de SP-02 |
-| SP-06 longrun handoff | aplazada | producto nuevo, fuera de alcance |
-| SP-07 evaluator separado | aplazada | depende de SP-02/05 |
-| SP-08 routing medido | aplazada | requiere proxy de tokens del modelo |
-| SP-10 skills lift | aplazada | depende de SP-02 |
-| SP-11 memory ACE | parcial (ReflectionMemory/ExpeL ya existen) | falta job sleep-time con presupuesto |
-| SP-12 supply chain | aplazada | sin DLL versionada hoy; CI de release |
+| SP-09 docs SSOT | **implementada** | `scripts/check_docs_consistency.py` + gate |
+| SP-01 harness card | **implementada** | `harness/observability/harness_card.py` |
+| SP-02 e2e locked bench | **implementada (librería)** | `harness/evals/locked_bench.py`: 50 tareas demo, trials, IC95% Wilson, ejecutor inyectado; ejecución real con LLM/contenedor es adaptador CI |
+| SP-03 baseline iso-presupuesto | **implementada** | `harness/evals/iso_budget.py`: `BudgetMeter`, `compare_iso` |
+| SP-04 sandbox de capacidades | **implementada (política)** | `harness/orchestrator/capability_sandbox.py`: allowlist, containment, env/red; no es sandbox de kernel (job objects/WSL2) |
+| SP-05 ablación + lite | **implementada** | `harness/evals/ablation.py`: perfiles, `swarmind-lite`, ablación por componente |
+| SP-06 longrun handoff | **implementada** | `harness/orchestrator/longrun_handoff.py`: estado, digest, advance, compact |
+| SP-07 evaluator separado | **implementada** | `harness/evals/independent_evaluator.py`: checks por evidencia, ignora self-report |
+| SP-08 routing medido | **implementada (medidor)** | `harness/observability/usage_meter.py`: consumo real/estimado y routing por media medida; el proxy de tokens del proveedor es adaptador |
+| SP-10 skills lift | **implementada (IC)** | `harness/evals/skill_lift_ci.py`: IC95% pareado (complementa `skill_lift.py`); corpus real es adaptador CI |
+| SP-11 memory ACE | **implementada** | `harness/evolve_loop/sleep_time.py`: consolidación offline, dedupe Jaccard, presupuesto y playbook |
+| SP-12 supply chain | **implementada** | `harness/security/supply_chain.py` + `scripts/supply_chain.py`: SBOM, manifiesto sha256, verificación y binarios prohibidos; firma en CI queda externa |
 
 ## 5. Fuentes
 

@@ -7,6 +7,23 @@
 
 ## Estado Actual (2026-12-18)
 
+### Estado 2026-12-18 (Ciclo 11.114 — specs SP-02…SP-12 implementadas)
+
+- **Bench y ablación**: `locked_bench.py` (50 tareas demo, trials, IC95%
+  Wilson, ejecutor inyectado), `iso_budget.py` (`BudgetMeter`, `compare_iso`),
+  `ablation.py` (perfiles, `swarmind-lite`, pérdida marginal por componente).
+- **Gobierno y handoff**: `capability_sandbox.py` (capacidades por tarea,
+  deny-by-default, audit log; política en proceso), `longrun_handoff.py`
+  (estado verificable, digest, compactación), `independent_evaluator.py`
+  (claims contra evidencia, ignora auto-reporte).
+- **Observabilidad y memoria**: `usage_meter.py` (tokens reales y routing
+  medido), `skill_lift_ci.py` (IC95% pareado), `sleep_time.py` (consolidación
+  ACE offline con dedupe Jaccard y presupuesto).
+- **Supply chain**: `supply_chain.py` + CLI (SBOM, manifiesto sha256,
+  verificación y binarios nativos prohibidos).
+- Queda como adaptador externo: ejecución real con modelos/CI (presupuesto),
+  sandbox de kernel en Windows y firma de attestation en CI.
+
 ### Estado 2026-12-18 (Ciclo 11.113 — evidencia del harness: card y SSOT de docs)
 
 - **Harness Card (`HARNESS.json`)**: 8 componentes en 3 bandas, `card_id`

@@ -1,3 +1,44 @@
+## [11.114] - 2026-12-18
+
+### Added
+- **SP-02 locked bench** (`harness/evals/locked_bench.py`): `run_bench` con
+  `BenchTask`, trials, IC95% de Wilson, 50 tareas demo deterministas,
+  carga JSONL y `verify_report`; ejecutor inyectado.
+- **SP-03 iso-presupuesto** (`harness/evals/iso_budget.py`): `BudgetMeter`
+  que bloquea sobregasto sin mutar consumo y `compare_iso` solo válido si
+  ambos brazos respetan el mismo presupuesto.
+- **SP-04 capacidades** (`harness/orchestrator/capability_sandbox.py`):
+  allowlist de lectura/escritura con containment, ejecución sin shell meta,
+  red/env explícitas, `enforce` con `PermissionError` y journal de auditoría
+  (política en proceso; sandbox de SO queda como adaptador).
+- **SP-05 ablación** (`harness/evals/ablation.py`): `HarnessProfile`,
+  `LITE_PROFILE` (`swarmind-lite`), matriz de ablación, `run_ablation` y
+  `marginal_loss_pp`.
+- **SP-06 handoff longrun** (`harness/orchestrator/longrun_handoff.py`):
+  estado de ítems con evidencia, digest sha256, validación, `advance_handoff`,
+  round-trip JSON y `compact_handoff` acotado.
+- **SP-07 evaluador separado** (`harness/evals/independent_evaluator.py`):
+  claims verificados contra evidencia (`equals/contains/nonzero/present/
+  digest`); `self_report` nunca se evalúa.
+- **SP-08 routing medido** (`harness/observability/usage_meter.py`):
+  consumo real por modelo, ratio real/estimado y `route` por media medida
+  con presupuesto de tokens.
+- **SP-10 skill lift IC95%** (`harness/evals/skill_lift_ci.py`):
+  `analyze_pairs` con varianza pareada (n10/n01) y veredicto por IC.
+- **SP-11 memoria ACE sleep-time** (`harness/evolve_loop/sleep_time.py`):
+  consolidación offline con dedupe Jaccard, poda por utilidad/edad,
+  presupuesto de entradas/caracteres y bloque de playbook.
+- **SP-12 supply chain** (`harness/security/supply_chain.py` +
+  `scripts/supply_chain.py`): SBOM determinista (pyproject + `uv.lock`),
+  manifiesto sha256 en streaming, verificación de integridad/rutas y
+  detección de binarios nativos; CLI `--sbom/--manifest/--verify/
+  --check-binaries`.
+- Spec `docs/specs/harness-evidence-suite.md` con ACs de SP-02…SP-12.
+
+### Changed
+- Research `frontier-2026-12-18-harness-evidence.md`: tabla de gap
+  actualizada (10 specs implementadas a nivel de librería/adaptador).
+
 ## [11.113] - 2026-12-18
 
 ### Added
