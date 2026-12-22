@@ -85,6 +85,12 @@ POLICY: tuple[Gate, ...] = (
         "PERF/FURB/RUF nunca suben sobre el baseline",
     ),
     Gate(
+        "except-ratchet", "ratchet",
+        (PY, "scripts/check_silent_except.py", "--gate"),
+        True, 300,
+        "excepciones silenciosas (ERR) nunca suben sobre el baseline",
+    ),
+    Gate(
         "arquitectura", "ratchet",
         (PY, "scripts/check_architecture.py", "--gate", "--ratchet"),
         True, 600,

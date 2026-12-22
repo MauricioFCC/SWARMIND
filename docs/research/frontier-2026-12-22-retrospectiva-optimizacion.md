@@ -1,0 +1,217 @@
+# Frontier Research — Retrospectiva, inventario y optimización de SWARMIND
+
+> Fecha: 2026-12-22 · Ciclo: 11.116 · Rama: `feat/metodologia-v4-fdd`
+> Tarea: inventario y análisis retrospectivo del repositorio; identificar lo
+> no optimizado y generar las specs de mejora; implementar con TDD la(s)
+> mejora(s) prioritaria(s) de bajo riesgo y alto impacto.
+> Spec asociada: `docs/specs/retrospective-improvement-suite.md` (SP-13…SP-22).
+
+## 0. Manifest de carga (fase Load · IDP)
+
+| Fuente | Uso en este ciclo |
+|---|---|
+| `AGENTS.md` + `.opencode/core/base_principles.md` | Reglas RSF/IDP/ERR/ARQ/DOC/TST/FRS/VER/GATE/FRC; F5 ≤30 líneas por función. |
+| `.opencode/skills/frontier-engineering/` | SSOT del ciclo Load→Research→Design→Spec→TDD→Docs. |
+| `scripts/knowledge_catalog.py search "retrospectiva deuda tecnica..."` | Catálogo consultado (entry `technique:dev-space-swarmind-scripts-xtask-py`: xtask como política única de gates y trinquetes). |
+| `docs/specs/harness-evidence-suite.md` + `docs/research/frontier-2026-12-18-harness-evidence.md` | Ciclo 11.114 cerrado: SP-02…SP-12 implementadas; punto de partida sin deuda pendiente de ese bloque. |
+| `docs/src/es/roadmap/estado.md`, `CHANGELOG.md`, `docs/.MEJORAS_SWARMIND.md` | Estado de cierre 11.114.0; formato de cierre de ciclo. |
+| `scripts/xtask.py` y `harness/tests/test_xtask.py` | Política única de gates: 16 entradas tras este ciclo (antes 15) con `tests` separado; `ratchet` = decrease-only. |
+| `scripts/check_ruff_ratchet.py`, `scripts/check_architecture.py`, `scripts/audit_pep649.py` | Patrón de trinquete versionado: baseline en `scripts/*_baseline.json`, fallo solo si sube. |
+| `harness/quality/review_rules.py`, `scripts/cli_audit.py`, `scripts/quality_audit.py`, `scripts/audit_docstrings.py`, `scripts/harness_health.py` | Inventario estático y de salud. |
+| `docs/architecture_contracts.toml` (en `scripts/`) | Contratos declarativos (domain puro, common sin orquestación, kernel agnóstico). |
+
+**IDP**: antes de implementar se verificó que no existía un gate AST de
+excepciones silenciosas (solo `phase1_bugs._scan_silent_except`, regex
+limitada a `except: pass`), ni helpers canónicos de entorno en
+`harness/common.py` (había 9 copias de `_env_int`/`_env_float` repartidas en
+5 módulos).
+
+## 1. Inventario cuantitativo (2026-12-22)
+
+| Métrica | Valor |
+|---|---|
+| Versión (`pyproject.toml`) | `11.114.0` · requiere Python ≥3.12 (runtime local 3.14) |
+| Archivos Python en `harness/` | 1112 `.py` · 248 155 líneas |
+| Módulos no-test en `harness/` | 678 · 141 368 líneas |
+| Tests en `harness/tests/` | 429 archivos |
+| Scripts en `scripts/` | 70 `.py` · 18 490 líneas |
+| Skills (`.opencode/skills/`) | 50 skills · 351 archivos (SKILL.md + SKILL.min.md + registry) |
+| Agentes (`.opencode/agents/`) | 56 archivos / 26 agentes declarados |
+| Specs / research | 81 specs · 28 research (antes de este ciclo) |
+| Archivos trackeados por git | 2050 (2 binarios nativos intencionales de RuscaDB) |
+| Suite `pytest harness/tests -q` | ~8455 tests · ~10 min secuencial; `fail_under = 62` |
+| Gates `xtask check --skip tests` | 15/15 PASS al inicio (3 min aprox.) |
+| Salud (`harness_health.py`) | `verdict: degraded` con `token_hit_rate=0.00`, `skills_total=0`, `consistency_score=1.00` |
+| `mypy harness --exclude harness/tests` (informativo) | **1447 errores en 276 archivos** (de 677); con tests: 5496 en 557 archivos |
+| `mypy -p harness.kernel -p harness.domain` | Success (7 archivos fuente) |
+| `check_architecture --gate --ratchet` | 0 bloqueantes; advisory F3=70 (módulos >500LC), F5=929 (funciones >30LC) |
+| `quality_audit.py` | 14 WARN (12 archivos >900LC + 2 falsos positivos) |
+| Módulos >900LC | `ruscadb_store.py` 2686, `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049, `routing_mutation.py` 909 |
+| Tests >900LC | 7 archivos (máx. `test_context_window_manager.py` 1007) |
+| Funciones no-test >30LC | 861 · >60: 179 · >100: 37 · máx. 174 (`harness/qa/orchestrator.py:execute`) |
+| Excepciones silenciosas (AST: cuerpo solo `pass`/`continue`/`break`/`return None`) | **71**: 59 en `harness/` no-test + 12 en `scripts/` (`pass` 26, `return_none` 26, `continue` 18, `break` 1) |
+| `review_rules.py --paths harness scripts` | **243 hallazgos** (RR002 113, RR006 81, RR001 35, RR003 9, RR004 4, RR005 1); **sin gate** |
+| `cli_audit.py --paths scripts` | 110 WARN, 0 ERROR (`no-json`, `no-exit`, `no-actionable`, `no-usage`) |
+| `audit_docstrings.py` | 0 miembros públicos sin docstring |
+| Vulture | 0 código muerto |
+| Duplicación normalizada (≥12LC) | 34 grupos: `_env_int/_env_float` en 5 módulos; `from_env` triplicado; `_safe_print` en 2; `estimate_tokens` en 2; `export_agents/export_skills` en adaptadores multi-harness; `_scan_*` en `phase1_bugs.py` |
+| Módulos no-test sin stem referenciado en tests | 67 (p. ej. `cli_common.py`, `evals/builtin_evals.py`, `colbert_rerank.py`, `prepared_statements.py`, `static_embeddings.py`, `provider_executors.py`, `job_store.py`, adaptadores/mixins) |
+| TODO/FIXME reales en código | 5 (datos de ejemplo, no deuda) |
+| Churn git (295 commits) | docs/versionado dominan; top código: `harness/run.py` (39), `lance_vector_store.py` (22), `task_planner.py` (19), `task_manager.py` (18) |
+| Dependencias | `uv pip list --outdated` con muchas transitivas/dev; existe `.github/dependabot.yml` semanal |
+
+Cobertura real medida en este ciclo
+(`pytest harness/tests -q --cov=harness --cov-report=json:coverage_inventory.json`,
+Windows/Python 3.14, 438 s): **86.93%** (39 695 / 45 661 sentencias,
+5966 líneas sin cubrir). Paquetes de menor cobertura: `harness/db` 18.93%
+(81/428), archivos raíz de `harness/` 66.96% (973/1453), `harness/guardrails`
+69.32% (296/427), `harness/benchmarks` 71.84% (125/174), `harness/aifactory`
+80.35%. Módulos peores (≥80 sentencias): `db/migrate_cli.py` 10.34%,
+`db/migrate_engine/migrate_mixin.py` 12.50%,
+`model_router/provider_executors.py` 15.44%,
+`memory_rag/context_assembler/retrieval.py` 16.50%,
+`db/migrate_engine/inspect_mixin.py` 17.86%,
+`memory_rag/prompt_cache_builder.py` 22.88%, `gateway.py` 24.45%,
+`cli_common.py` 24.67%. CI T2 exige `--cov-fail-under=80`; `pyproject.toml`
+seguía en `fail_under = 62`.
+
+## 2. Hallazgos de la retrospectiva (qué no está optimizado)
+
+1. **ERR no se cumple en 71 handlers**: las reglas del repo prohíben el
+   `except` silencioso, pero no hay gate que lo impida. La única detección
+   existente (`phase1_bugs`) es regex de `except: pass` sin AST y no corre en
+   `xtask`.
+2. **Parsing de entorno duplicado 9 veces** en 5 módulos con ligeras
+   divergencias de mensaje/blank-check; un fix de parseo debe replicarse.
+3. **Deuda de tipos invisible**: CI corre mypy con `|| true` (informativo) y
+   no hay baseline; 1447 errores no-test no tienen trinquete ni plan por
+   paquete.
+4. **Cobertura con umbral obsoleto**: `fail_under = 62` y comentario que cita
+   "Ago 2026: 75.70% (4465 passed)" mientras la medición real es 86.93% y CI
+   T2 ya exige 80; no existe ratchet por paquete y los paquetes `db`,
+   `guardrails`, `benchmarks` y `aifactory` están por debajo del global.
+5. **Gates de calidad desconectados**: `review_rules` (243), `cli_audit`
+   (110 WARN), `quality_audit` (14 WARN) y `harness_health` (`degraded`) no
+   forman parte de la política; nadie impide que crezcan.
+6. **Complejidad concentrada**: F3=70/F5=929 en baseline advisory; 5 módulos
+   >900LC y 37 funciones no-test >100LC (top `qa.orchestrator.execute` 174).
+7. **Salud con falso positivo**: ausencia de telemetría se interpreta como
+   `token_hit_rate=0.0` ⇒ `degraded`, en vez de `unknown` (sin datos ≠ fallo).
+8. **Cobertura de tests por módulo opaca**: 67 módulos no-test no aparecen
+   referenciados por stem en tests; el mapeo real requiere grafo de imports.
+9. **Suite lenta y monolítica**: ~10 min secuenciales; CI T1 `pytest -x -q`
+   con timeout 10 min; sin presupuesto de duración ni incremental coverage.
+10. **Mutación solo en PR y por recomputación**: patrón contrario a la
+    literatura de mutantes long-standing (ver §3).
+
+## 3. Research externo (hipótesis comparadas)
+
+Fuentes consultadas vía web el 2026-12-22. Se distingue lo leído
+directamente (`[VERIFIED]`) de lo que solo se conoce por resumen/búsqueda o
+quedó inaccesible (`[UNVERIFIED]`).
+
+| Fuente | Estado | Hallazgo relevante |
+|---|---|---|
+| Pádua & Shang, *Studying the Prevalence of Exception Handling Anti-Patterns* (arXiv:1704.00778, 2017) — https://arxiv.org/abs/1704.00778 | `[VERIFIED]` (abstract leído) | Los anti-patrones de excepciones existen ampliamente; los más comunes incluyen Unhandled Exceptions, Catch Generic, Unreachable Handler, Over-catch y Destructive Wrapping. Justifica medir y frenar el swallow silencioso. |
+| OWASP cve-lite, *Ratcheting* — https://owasp.org/cve-lite-cli/docs/ratcheting | `[VERIFIED]` | Ratchet con baseline versionado: se acepta la deuda existente y se falla solo si crece; entradas aceptadas con expiración/auditoría. |
+| AlOmar, *An Empirical Study on the Impact of Code Duplication-aware Refactoring Practices on Quality Metrics* (arXiv:2502.04073, 2025) — https://arxiv.org/abs/2502.04073 | `[VERIFIED]` (abstract leído) | 332 commits de refactor en 128 proyectos: métricas estructurales capturan la intención de eliminar duplicación, pero el efecto sobre calidad es mixto (algunas mejoran, otras degradan). Refactor de duplicación debe medirse, no asumirse. |
+| Wang, Wang & Nie, *Efficient Incremental Code Coverage Analysis for Regression Test Suites* (arXiv:2410.21798, 2024) — https://arxiv.org/abs/2410.21798 | `[VERIFIED]` (abstract leído) | Recolectar cobertura completa en cada corrida es costoso; recalcular solo lo afectado por el cambio reduce overhead. |
+| Ojdanic, Papadakis & Harman, *Keeping Mutation Test Suites Consistent and Relevant with Long-Standing Mutants* (arXiv:2212.11762, 2022) — https://arxiv.org/abs/2212.11762 | `[VERIFIED]` (abstract leído) | En 143 500 mutantes de 4 sistemas, 52% degrada su relevancia; suites long-standing logran ~10× más relevancia que recalcular por release. |
+| *Mutation Testing in Evolving Systems* (arXiv:2112.14566) — https://arxiv.org/html/2112.14566v1 | `[VERIFIED]` (página HTML) | Los mutantes deben evaluarse por relevancia al código evolucionado, no solo por score agregado. |
+| Google Testing Blog, *Code Coverage Best Practices* (2020) — https://testing.googleblog.com/2020/08/code-coverage-best-practices.html | `[VERIFIED]` (página consultada, contenido parcialmente truncado) | La cobertura es un indicador, no un objetivo: umbrales deben ser realistas y acompañados de otras señales; no perseguir 100%. |
+| Martin Fowler, *StranglerFigApplication* — https://martinfowler.com/bliki/StranglerFigApplication.html | `[VERIFIED]` (página consultada) | Migración incremental envolviendo el sistema viejo con una fachada y reemplazando por partes, en vez de reescritura big-bang. |
+| Prometheus docs, *Querying functions* — https://prometheus.io/docs/prometheus/latest/querying/functions/ | `[VERIFIED]` (página consultada) | Métricas ausentes y métricas en cero no son equivalentes; usar presencia/`absent()` para distinguir "sin datos" de "valor 0". |
+| *Exception handling bugs in Python: An empirical study of root causes, fix patterns, and anti-patterns* (IST 2026, DOI 10.1016/j.infsof.2026.108264) — https://leopoldomt.github.io/assets/pdf/2026-ist.pdf | `[UNVERIFIED]` (403 en ScienceDirect; PDF no legible en esta sesión; solo snippet de búsqueda) | Estudia bugs de manejo de excepciones en Python y sus anti-patrones; se cita como motivación, sin usar cifras no verificadas. |
+| Google Blog: *Making your code base better will make your code coverage worse* (Stack Overflow, 2025-12-22) — https://stackoverflow.blog/2025/12/22/making-your-code-base-better-will-make-your-code-coverage-worse/ | `[UNVERIFIED]` (no leído en esta sesión) | Refuerza que la cobertura puede bajar al mejorar el diseño; el umbral no debe castigar refactors sanos. |
+
+### Hipótesis evaluadas
+
+Criterios: accuracy (¿detecta el problema?), latency (coste en gates),
+scalability (¿aguanta el crecimiento?), robustness (falsos positivos/negativos),
+reproducibility (determinista en Windows/Linux).
+
+| H | Hipótesis | Accuracy | Latency | Scalability | Robustness | Reproducibility | Decisión |
+|---|---|---|---|---|---|---|---|
+| H1 | Gate AST + ratchet de excepciones silenciosas (baseline por tipo) | Alta (AST vs regex; cubre `pass`/`continue`/`break`/`return None`) | Baja (~1–2 s sobre 800 archivos) | Lineal O(archivos·nodos) | Media: deuda existente aceptada; solo bloquea aumentos; handlers con log/raise no cuentan | Alta: solo stdlib `ast`, sin red | **Implementar SP-13** |
+| H2 | Unificar `env_int`/`env_float` en `harness.common` con `partial` por módulo | Alta (misma semántica, 9 copias → 1) | 0 (import-time) | O(1) | Media-alta: PBT de paridad; conserva logger/contexto | Alta | **Implementar SP-14** |
+| H3 | Ratchet de mypy por paquete (baseline JSON) | Alta (mide errores reales) | Media (~1–2 min mypy incremental) | Buena por paquete | Alta si se fija versión y flags | Alta (mypy en lock) | Spec SP-15 (no implementar: tocar 276 archivos es riesgo alto) |
+| H4 | Subir `fail_under` al piso medido + ratchet de cobertura por paquete | Media (la global se puede maquillar con tests triviales) | Baja (ya se mide en CI T3) | Media | Media (refactors bajan cobertura) | Alta | Spec SP-16 + ajustar `fail_under` al piso medido si es seguro |
+| H5 | Mutación long-standing reutilizando población de mutantes | Alta (relevancia a largo plazo) | Alta si se corre completo; cache reduce | Media | Media (mutantes obsoletos) | Media (mutmut 3.x sin fork en Windows) | Spec SP-17 |
+| H6 | Refactor strangler por módulo >900LC con fachada y tests de equivalencia | Alta en mantenibilidad | Coste de desarrollo alto | Alta | Alta con fachada + contract tests | Alta | Spec SP-18 |
+| H7 | Distinguir `unknown` (sin telemetría) de fallo en `harness_health` | Alta (elimina falso degradado) | Baja | Alta | Alta | Alta | Spec SP-19 |
+| H8 | Cablear `review_rules` y `cli_audit` como ratchets con baseline | Alta (243 + 110 hallazgos medibles) | Baja (~1 s cada uno) | Lineal | Media (algunas reglas son heurísticas) | Alta | Spec SP-20 |
+| H9 | Mapa módulo→test por imports + exigir test en módulos nuevos | Media (los stems no capturan imports dinámicos) | Baja (AST) | Lineal | Media | Alta | Spec SP-21 |
+| H10 | Presupuesto de tiempo de suite: `--durations`, markers, split/paralelo | Media | Baja la latencia de CI | Alta | Media (paralelo con estado compartido) | Media | Spec SP-22 |
+
+### Gap analysis
+
+| Gap medido | Evidencia | Spec | Prioridad / riesgo |
+|---|---|---|---|
+| 71 `except` silenciosos sin gate | AST harness no-test 59 + scripts 12 | **SP-13 (implementada)** | P0 / bajo |
+| 9 copias `_env_int/_env_float` en 5 módulos | `backend_config`, `request_governor`, `library_drift`, `local_first`, `harness_health` | **SP-14 (implementada)** | P0 / bajo |
+| 1447 errores mypy no-test; CI `|| true` | `mypy -n 4` sobre 677 módulos | SP-15 | P1 / medio |
+| `fail_under=62` y comentario obsoleto | `pyproject.toml`; cobertura medida en §4 | SP-16 | P1 / bajo |
+| Mutación recomputada por release | `.github/workflows/mutation.yml`, `scripts/mutation_scope.py` | SP-17 | P2 / medio |
+| 5 módulos >900LC, 37 funciones >100LC | AST + `quality_audit` | SP-18 | P2 / alto |
+| `harness_health` degraded sin telemetría | `token_hit_rate=0.00`, `skills_total=0` | SP-19 | P1 / bajo |
+| 243 hallazgos review_rules + 110 WARN cli | scripts sin gate en `xtask` | SP-20 | P1 / bajo |
+| 67 módulos sin referencia en tests | conteo por stem | SP-21 | P2 / medio |
+| Suite ~10 min; CI timeout 10 min | CI T1 | SP-22 | P2 / medio |
+
+## 4. Diseño medido (antes → después)
+
+### SP-13 — Ratchet de excepciones silenciosas
+
+- **Antes**: `except` silencioso detectable solo por regex en
+  `phase1_bugs.py`; sin gate ni baseline. Coste O(archivos) con regex que no
+  distingue AST ni `return None`/`continue`.
+- **Después**: `harness/quality/silent_except.py` recorre AST y clasifica
+  handlers con cuerpo compuesto exclusivamente por `pass`, `continue`,
+  `break` o `return None` (o `return` desnudo). O(archivos × nodos), memoria
+  O(hallazgos). `scripts/check_silent_except.py` compara contra
+  `scripts/silent_except_baseline.json` por tipo; `xtask` gana el gate
+  `except-ratchet` (kind `ratchet`, fast). El baseline actual es
+  `{"break": 1, "continue": 18, "pass": 26, "return_none": 26}` (71).
+- **Fórmula de regresión**: para cada tipo `k`, fallo si
+  `current[k] > baseline[k]`; reducciones se aceptan y se puede regenerar el
+  baseline.
+- **Δquality**: +1 política ERR enforced; **Δcost**: ~1–2 s en `--fast`.
+
+### SP-14 — Helpers de entorno canónicos
+
+- **Antes**: 9 funciones `_env_int`/`_env_float` (~160 líneas duplicadas)
+  en 5 módulos; mensajes y blank-check ligeramente distintos.
+- **Después**: `env_int(name, default, *, source, log)` y
+  `env_float(name, default, *, source, log)` en `harness/common.py`
+  (O(1), sin dependencias nuevas). Cada módulo conserva su nombre privado
+  mediante `functools.partial` con su `source` y `logger`, de modo que los
+  call-sites y el contexto del warning no cambian.
+- **Equivalencia**: ausente/vacío/solo espacios → default; entero/float
+  válido → parseado; inválido → default + warning (mismo nivel). PBT sobre
+  cadenas arbitrarias.
+- **Δquality**: −9 implementaciones, 1 fuente de verdad; **Δcost**: 0 en
+  runtime.
+
+### Resto de specs (SP-15…SP-22)
+
+Diseño detallado y ACs testeables en
+`docs/specs/retrospective-improvement-suite.md`. Resumen de coste esperado:
+SP-15 mypy incremental por paquete (gate opcional, ~60–120 s), SP-16
+cobertura global con artifact JSON en CI, SP-17 cache de mutantes
+long-standing, SP-18 strangler con fachada + contract tests, SP-19
+`unknown` explícito en `HarnessHealthReporter`, SP-20 ratchets de
+`review_rules`/`cli_audit`, SP-21 mapa de imports y tests por lote, SP-22
+presupuesto de duración y split/paralelismo.
+
+## 5. Límites honestos de este ciclo
+
+- La cobertura se midió una vez en local (Windows, Python 3.14) con
+  `coverage.py`; no se ejecutó mutación completa (mutmut 3.x requiere fork
+  en Linux/WSL; en Windows solo `--dry-run`).
+- Los números de mypy corresponden a la configuración actual del repo
+  (`--ignore-missing-imports`, sin strict); no se compararon contra mypy
+  strict porque el gap sería otro y requiere spec propia.
+- El estudio IST 2026 de excepciones en Python no pudo leerse (403); no se
+  usaron sus cifras.
+- No se benchmarkeó la mejora de velocidad de suite en este ciclo; SP-22
+  queda como spec con medición previa obligatoria.

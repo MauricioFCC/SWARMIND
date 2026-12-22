@@ -22,6 +22,9 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from functools import partial
+
+from harness.common import env_int
 
 logger = logging.getLogger("harness.model_router.local_first")
 
@@ -74,24 +77,7 @@ def _env_bool(name: str, default: bool) -> bool:
     return default
 
 
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("local_first: %s=%r no es entero; uso %s", name, raw, default)
-        return default
+_env_int = partial(env_int, source="local_first", log=logger)
 
 
 @dataclass(frozen=True)

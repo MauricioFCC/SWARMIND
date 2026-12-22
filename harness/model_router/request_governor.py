@@ -14,11 +14,13 @@ WHERE: ``LlamaSwapManager.warm`` (gate + slot antes del POST) y
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
+
+from harness.common import env_float, env_int
 
 logger = logging.getLogger("harness.model_router.request_governor")
 
@@ -43,44 +45,8 @@ ENV_CB_COOLDOWN_S = "SWARMIND_CB_COOLDOWN_S"
 ENV_ACQUIRE_TIMEOUT_S = "SWARMIND_GOVERNOR_ACQUIRE_TIMEOUT_S"
 
 
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o default.
-    """
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("request_governor: %s=%r no es entero; uso %s", name, raw, default)
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    """Lee un float de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Float leido o default.
-    """
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        logger.warning("request_governor: %s=%r no es float; uso %s", name, raw, default)
-        return default
+_env_int = partial(env_int, source="request_governor", log=logger)
+_env_float = partial(env_float, source="request_governor", log=logger)
 
 
 def safety_margin_mb() -> int:

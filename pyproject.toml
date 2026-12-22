@@ -13,7 +13,7 @@ name = "Swarmind-harness"
 # Version alineada con el ciclo del CHANGELOG (antes 0.1.0 placeholder): el gate
 # anti-downgrade de self_update compara semver remoto vs local; con 0.1.0 fijo
 # nunca podia bloquear una reversion real.
-version = "11.114.0"
+version = "11.116.0"
 description = "Multi-Agent Evolutionary Harness"
 # Bump a >=3.12: Python 3.10 EOL 2026-10-31 (3 meses), 3.11 EOL 2027-10-31.
 # numpy 2.5.1 (latest stable) requiere >=3.12, pandas 3.x requiere 3.11+, networkx 3.6+ requiere 3.11+.
@@ -126,10 +126,11 @@ source = ["harness"]
 omit = ["harness/tests/*", "harness/scripts/*"]
 
 [tool.coverage.report]
-# Ago 2026: coverage real 75.70% (4465 passed, verificado con pytest --cov)
-fail_under = 62
-# Siguiente: fail_under = 70
-# Objetivo:  fail_under = 80
+# 2026-12-22: cobertura real 86.93% (39695/45661 sentencias, 8455 passed;
+# medido con `pytest harness/tests -q --cov=harness --cov-report=json:...`).
+# Piso operativo alineado con CI T2 (`--cov-fail-under=80`) y con margen para
+# Windows/Linux y para los tests `slow` excluidos en T3.
+fail_under = 80
 
 # ---------------------------------------------------------------------------
 # Ruff (linter)

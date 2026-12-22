@@ -5,7 +5,27 @@
 > **Regla RSV (base_principles v4.0.0)**: se relee este roadmap cada N refactors (>=5)
 > y se actualiza con las tecnicas frontera del momento — features SIEMPRE de estado del arte.
 
-## Estado Actual (2026-12-18)
+## Estado Actual (2026-12-22)
+
+### Estado 2026-12-22 (Ciclo 11.116 — retrospectiva, inventario y optimización)
+
+- **Inventario medido** (`docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`):
+  678 módulos no-test (141 368 líneas), 429 tests, cobertura real **86.93%**
+  (39 695/45 661 sentencias; 8455 passed, 438 s), mypy no-test **1447
+  errores/276 archivos**, F3=70/F5=929, 243 hallazgos `review_rules`, 110
+  WARN `cli_audit`, 71 `except` silenciosos, 34 grupos de duplicación.
+- **SP-13 implementada**: `harness/quality/silent_except.py` +
+  `scripts/check_silent_except.py` + baseline `scripts/silent_except_baseline.json`
+  (71) + gate `except-ratchet` en `xtask` (16 gates); PBT incluido.
+- **SP-14 implementada**: `env_int`/`env_float` canónicos en
+  `harness/common.py`; 5 módulos migrados y 9 copias privadas eliminadas.
+- **SP-16 parcial**: `fail_under` 62 → 80 alineado con CI T2; comentario con
+  medición real 86.93%.
+- **Specs de mejora**: `docs/specs/retrospective-improvement-suite.md`
+  (SP-13…SP-22); SP-15 (mypy ratchet), SP-17 (mutación long-standing),
+  SP-18 (strangler de módulos >900LC), SP-19 (`unknown` en health), SP-20
+  (ratchets review/cli), SP-21 (mapa módulo→test), SP-22 (presupuesto suite)
+  quedan especificadas para ciclos siguientes.
 
 ### Estado 2026-12-18 (Ciclo 11.114 — specs SP-02…SP-12 implementadas)
 

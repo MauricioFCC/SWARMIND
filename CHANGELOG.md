@@ -1,3 +1,39 @@
+## [11.116] - 2026-12-22
+
+### Added
+- **SP-13 ratchet de excepciones silenciosas** (`harness/quality/silent_except.py`,
+  `scripts/check_silent_except.py`, `scripts/silent_except_baseline.json`):
+  escáner AST de handlers cuyo cuerpo solo hace `pass`/`continue`/`break`/
+  `return None`; baseline versionado de 71 hallazgos (59 en `harness/` no-test
+  + 12 en `scripts/`) y gate `except-ratchet` (kind `ratchet`, fast) en
+  `scripts/xtask.py` — la política pasa de 15 a 16 gates (incluye `tests`).
+  Tests en `harness/tests/test_silent_except.py` (10, incluye PBT).
+- **SP-14 helpers de entorno canónicos** (`harness/common.py`): `env_int`/
+  `env_float` con warning contextual (`source`/`log`); migrados los 5
+  módulos consumidores (`backend_config`, `request_governor`, `library_drift`,
+  `local_first`, `harness_health`) mediante `functools.partial`, eliminando
+  9 copias privadas `_env_int`/`_env_float`. Tests en
+  `harness/tests/test_common_env.py` (incluye PBT).
+- **Retrospectiva completa**: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`
+  con inventario medido (86.93% de cobertura real, 8455 passed; mypy 1447
+  errores no-test; F3=70/F5=929; 243 hallazgos `review_rules`; 110 WARN CLI)
+  y `docs/specs/retrospective-improvement-suite.md` con SP-13…SP-22.
+
+### Changed
+- **SP-16 parcial** (`pyproject.toml`): `fail_under` de cobertura 62 → 80,
+  alineado con CI T2 (`--cov-fail-under=80`) y comentario fechado con la
+  medición real 86.93% (39 695 / 45 661 sentencias, 8455 passed). El ratchet
+  por paquete queda especificado (SP-16).
+- Versión `11.116.0`.
+
+### Not applied (honest)
+- SP-15 (ratchet mypy por paquete), SP-17 (mutación long-standing), SP-18
+  (strangler de módulos >900LC), SP-19 (`unknown` en `harness_health`),
+  SP-20 (ratchets `review_rules`/`cli_audit`), SP-21 (mapa módulo→test por
+  imports), SP-22 (presupuesto de tiempo de suite) quedan especificados con
+  ACs testeables para ciclos siguientes. No se ejecutó mutación completa en
+  Windows (mutmut 3.x requiere fork).
+
 ## [11.115] - 2026-12-22
 
 ### Added

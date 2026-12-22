@@ -36,12 +36,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
+
+from harness.common import env_float, env_int
 
 logger = logging.getLogger("harness.observability.harness_health")
 
@@ -74,58 +76,8 @@ _HARMFUL_KEY = "harmful"
 _AT_RISK_KEYS = ("cap_exceeded", "at_risk")
 
 
-def _env_float(name: str, default: float) -> float:
-    """Lee un flotante de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Flotante leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        logger.warning(
-            "WHAT: %s=%r no es flotante; uso %s. "
-            "WHY: override de entorno invalido. "
-            "WHERE: harness_health._env_float",
-            name,
-            raw,
-            default,
-        )
-        return default
-
-
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning(
-            "WHAT: %s=%r no es entero; uso %s. "
-            "WHY: override de entorno invalido. "
-            "WHERE: harness_health._env_int",
-            name,
-            raw,
-            default,
-        )
-        return default
+_env_float = partial(env_float, source="harness_health", log=logger)
+_env_int = partial(env_int, source="harness_health", log=logger)
 
 
 @dataclass(frozen=True)

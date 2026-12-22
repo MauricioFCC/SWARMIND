@@ -28,11 +28,12 @@ Diseno:
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from harness.common import env_float, env_int
 from harness.evolve_loop.skill_utility import SkillUtility, SkillUtilityTracker
 
 logger = logging.getLogger(__name__)
@@ -53,44 +54,8 @@ DEFAULT_MAX_ACTIVE = 50
 DriftDecision = Literal["keep", "retire", "protect"]
 
 
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("library_drift: %s=%r no es entero; uso %s", name, raw, default)
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    """Lee un flotante de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Flotante leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        logger.warning("library_drift: %s=%r no es flotante; uso %s", name, raw, default)
-        return default
+_env_int = partial(env_int, source="library_drift", log=logger)
+_env_float = partial(env_float, source="library_drift", log=logger)
 
 
 def _net_utility(util: SkillUtility) -> float:

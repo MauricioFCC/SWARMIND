@@ -18,10 +18,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -346,4 +350,107 @@ def safe_json_loads(text: object, default: Any = None) -> Any:
     try:
         return json.loads(text)
     except (json.JSONDecodeError, TypeError):
+        return default
+
+
+# ---------------------------------------------------------------------------
+# Entorno (helpers canónicos: unifican 9 copias de _env_int/_env_float)
+# ---------------------------------------------------------------------------
+
+
+def _env_raw(name: str) -> str | None:
+    """Lee una variable de entorno no vacía.
+
+    Args:
+        name: Nombre de la variable de entorno.
+
+    Returns:
+        Texto si existe y no está en blanco; ``None`` si falta o está vacía.
+    """
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return None
+    return raw
+
+
+def _warn_env_invalid(
+    log: logging.Logger | None,
+    *,
+    source: str,
+    name: str,
+    raw: str,
+    kind: str,
+    default: object,
+) -> None:
+    """Registra un warning por override de entorno inválido.
+
+    Args:
+        log: Logger del llamador (``None`` usa el del módulo).
+        source: Etiqueta del módulo llamador.
+        name: Variable de entorno leída.
+        raw: Valor crudo recibido.
+        kind: Tipo esperado (``"entero"`` o ``"flotante"``).
+        default: Valor por defecto aplicado.
+    """
+    target = log if log is not None else logger
+    target.warning("%s: %s=%r no es %s; uso %s", source, name, raw, kind, default)
+
+
+def env_int(
+    name: str,
+    default: int,
+    *,
+    source: str = "env",
+    log: logging.Logger | None = None,
+) -> int:
+    """Lee un entero de entorno (default si ausente, vacío o inválido).
+
+    Args:
+        name: Nombre de la variable de entorno.
+        default: Valor si falta o no parsea.
+        source: Etiqueta del llamador para el warning.
+        log: Logger a usar; ``None`` usa el del módulo.
+
+    Returns:
+        Entero parseado o ``default``; nunca lanza por valor inválido.
+    """
+    raw = _env_raw(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        _warn_env_invalid(
+            log, source=source, name=name, raw=raw, kind="entero", default=default
+        )
+        return default
+
+
+def env_float(
+    name: str,
+    default: float,
+    *,
+    source: str = "env",
+    log: logging.Logger | None = None,
+) -> float:
+    """Lee un flotante de entorno (default si ausente, vacío o inválido).
+
+    Args:
+        name: Nombre de la variable de entorno.
+        default: Valor si falta o no parsea.
+        source: Etiqueta del llamador para el warning.
+        log: Logger a usar; ``None`` usa el del módulo.
+
+    Returns:
+        Flotante parseado o ``default``; nunca lanza por valor inválido.
+    """
+    raw = _env_raw(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        _warn_env_invalid(
+            log, source=source, name=name, raw=raw, kind="flotante", default=default
+        )
         return default
