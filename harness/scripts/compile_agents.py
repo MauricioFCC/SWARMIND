@@ -74,155 +74,146 @@ def find_agent_files(base: Path = AGENTS_DIR) -> list[Path]:
     )
 
 
-def minify_agent(md_content: str) -> str:
-    """Compilar agent prompt a version minima para contexto.
+class _AgentMinifyState:
+    """Estado mutable de la minificacion de un prompt de agente."""
 
-    Preserva:
-    - Frontmatter completo (identidad + triggers/capabilities para el discovery)
-    - Headings (#, ##, ###, ####) de las secciones principales
-    - Checklists (- [ ] ...)
-    - Tablas (| ... |)
-    - Guardrails (✅ ⚠️ ❌)
-    - Output format blocks (``` ... ``` cortos)
-    - Lineas con @menciones o #hashtags
-    - Referencias a config/politica (``*.yaml``/``*.json``; ver
-      :data:`CONFIG_REF_PATTERN`)
+    def __init__(self) -> None:
+        """Inicializa contadores y banderas del parser de lineas."""
+        self.minified: list[str] = []
+        self.in_frontmatter = False
+        self.frontmatter_ended = False
+        self.in_mermaid = False
+        self.in_code_block = False
+        self.code_block_lines = 0
+        self.skip_verbose_paragraph = False
+        self.verbose_line_count = 0
 
-    Omite:
-    - Diagramas mermaid (```mermaid ... ```)
-    - Parrafos largos (>80 chars sin estructura)
-    - Ejemplos extensos
-    """
-    lines = md_content.split("\n")
-    minified: list[str] = []
-    in_frontmatter = False
-    frontmatter_ended = False
-    in_mermaid = False
-    in_code_block = False
-    code_block_lines = 0
-    skip_verbose_paragraph = False
-    verbose_line_count = 0
 
-    for line in lines:
-        stripped = line.strip()
+def _is_agent_structural_line(stripped: str) -> bool:
+    """Indica si una linea estructurada de agente debe preservarse siempre."""
+    return any((
+        stripped.startswith("#"),
+        stripped.startswith(("- [", "* [")),
+        stripped.startswith("|"),
+        any(stripped.startswith(g) for g in ("✅", "⚠️", "❌", "🔴", "🟢", "📌")),
+        "@" in stripped and not stripped.startswith("```"),
+        stripped.startswith("!"),
+        stripped.startswith(("- ", "* ")),
+        bool(CONFIG_REF_PATTERN.search(stripped)),
+    ))
 
-        # --- Mermaid blocks (omitir completamente) ---
-        if stripped == "```mermaid":
-            in_mermaid = True
-            continue
-        if in_mermaid:
-            if stripped == "```":
-                in_mermaid = False
-            continue
 
-        # --- Code blocks (contar lineas, preservar solo si cortos) ---
-        if stripped.startswith("```") and not in_mermaid:
-            if in_code_block:
-                in_code_block = False
-                code_block_lines = 0
-                # Incluir el ``` de cierre
-                minified.append(line)
-                continue
-            in_code_block = True
-            code_block_lines = 0
-            # Incluir el ``` de apertura
-            minified.append(line)
-            continue
+def _is_agent_verbose_line(stripped: str) -> bool:
+    """Detecta parrafos verbosos largos sin estructura markdown."""
+    return len(stripped) > 120 and not any(
+        c in stripped for c in (":", "|", "-", "#")
+    )
 
-        if in_code_block:
-            code_block_lines += 1
-            # Solo preservar si es muy corto (< 6 lineas de codigo)
-            if code_block_lines <= 5:
-                minified.append(line)
-            continue
 
-        # --- Frontmatter (procesar) ---
-        if stripped == "---" and not frontmatter_ended:
-            if not in_frontmatter:
-                in_frontmatter = True
-                minified.append("---")
-                # OpenCode V2 carga TODO `*.md` bajo agents/ y deriva el ID del
-                # nombre de archivo: `<role>.agent.min.md` -> `<role>.agent.min`.
-                # Sin `hidden: true`, el `.min.md` aparece como agente duplicado
-                # (55 agentes en vez de 31). WHERE: compile_agents.minify_agent.
-                minified.append("hidden: true")
-                continue
-            else:
-                in_frontmatter = False
-                frontmatter_ended = True
-                minified.append("---")
-                continue
+def _handle_agent_blocks(
+    line: str, stripped: str, state: _AgentMinifyState
+) -> bool:
+    """Procesa bloques mermaid y de codigo; retorna True si consumio la linea."""
+    if stripped == "```mermaid":
+        state.in_mermaid = True
+        return True
+    if state.in_mermaid:
+        if stripped == "```":
+            state.in_mermaid = False
+        return True
+    if stripped.startswith("```"):
+        if state.in_code_block:
+            state.in_code_block = False
+            state.code_block_lines = 0
+        else:
+            state.in_code_block = True
+            state.code_block_lines = 0
+        state.minified.append(line)
+        return True
+    if state.in_code_block:
+        state.code_block_lines += 1
+        if state.code_block_lines <= 5:
+            state.minified.append(line)
+        return True
+    return False
 
-        if in_frontmatter:
-            # Preservar el frontmatter completo: agent_discovery/parsing.py lee
-            # triggers/capabilities/aliases/description desde aqui.
-            minified.append(line)
-            continue
 
-        # Resetear deteccion de parrafos verbosos
-        if stripped == "":
-            skip_verbose_paragraph = False
-            verbose_line_count = 0
+def _handle_agent_frontmatter(
+    line: str, stripped: str, state: _AgentMinifyState
+) -> bool:
+    """Procesa frontmatter preservando todo su contenido y anadiendo hidden."""
+    if stripped == "---" and not state.frontmatter_ended:
+        if not state.in_frontmatter:
+            state.in_frontmatter = True
+            state.minified.append("---")
+            state.minified.append("hidden: true")
+        else:
+            state.in_frontmatter = False
+            state.frontmatter_ended = True
+            state.minified.append("---")
+        return True
+    if state.in_frontmatter:
+        state.minified.append(line)
+        return True
+    return False
 
-        # --- Lineas normales ---
-        # Preservar siempre:
-        # - Titulos de seccion (##)
-        # - Checklists
-        # - Tablas
-        # - Guardrails
-        # - @menciones
-        # - Comandos (!comando)
-        # - Items de lista (- o *)
-        is_heading = stripped.startswith("#")
-        is_checklist = stripped.startswith(("- [", "* ["))
-        is_table = stripped.startswith("|")
-        is_guardrail = any(stripped.startswith(g) for g in ("✅", "⚠️", "❌", "🔴", "🟢", "📌"))
-        is_mention = "@" in stripped and not stripped.startswith("```")
-        is_command = stripped.startswith("!")
-        is_list_item = stripped.startswith(("- ", "* "))
-        is_config_ref = bool(CONFIG_REF_PATTERN.search(stripped))
 
-        if any([is_heading, is_checklist, is_table, is_guardrail,
-                is_mention, is_command, is_list_item, is_config_ref]):
-            minified.append(line)
-            verbose_line_count = 0
-            skip_verbose_paragraph = False
-            continue
+def _process_agent_line(
+    line: str, stripped: str, state: _AgentMinifyState
+) -> None:
+    """Procesa una linea normal aplicando reglas de preservacion del prompt."""
+    if stripped == "":
+        state.skip_verbose_paragraph = False
+        state.verbose_line_count = 0
+    if _is_agent_structural_line(stripped):
+        state.minified.append(line)
+        state.verbose_line_count = 0
+        state.skip_verbose_paragraph = False
+        return
+    if stripped == "" and state.minified and state.minified[-1].strip():
+        state.minified.append(line)
+        return
+    if _is_agent_verbose_line(stripped):
+        state.verbose_line_count += 1
+        if state.verbose_line_count >= 3:
+            state.skip_verbose_paragraph = True
+        if state.skip_verbose_paragraph:
+            return
+    if "=" in stripped and len(stripped) < 100:
+        state.minified.append(line)
+        return
+    if re.match(r"^\d+\.", stripped) and len(stripped) < 200:
+        state.minified.append(line)
 
-        # Lineas en blanco entre secciones (preservar espaciado)
-        if stripped == "" and minified and minified[-1].strip():
-            minified.append(line)
-            continue
 
-        # Detectar parrafos verbosos (>80 chars y sin estructura)
-        if len(stripped) > 120 and not any(c in stripped for c in (':', '|', '-', '#')):
-            verbose_line_count += 1
-            if verbose_line_count >= 3:
-                skip_verbose_paragraph = True
-            if skip_verbose_paragraph:
-                continue
-
-        # Preservar lineas de configuracion cortas (variable = valor)
-        if "=" in stripped and len(stripped) < 100:
-            minified.append(line)
-            continue
-
-        # Preservar numeros de regla (1. 2. etc)
-        if re.match(r"^\d+\.", stripped) and len(stripped) < 200:
-            minified.append(line)
-            continue
-
-    # Post-procesamiento: eliminar lineas en blanco duplicadas
+def _dedupe_blank_lines(lines: list[str]) -> list[str]:
+    """Elimina lineas en blanco consecutivas dejando solo una."""
     result: list[str] = []
     prev_blank = False
-    for line in minified:
+    for line in lines:
         is_blank = line.strip() == ""
         if is_blank and prev_blank:
             continue
         result.append(line)
         prev_blank = is_blank
+    return result
 
-    return "\n".join(result)
+
+def minify_agent(md_content: str) -> str:
+    """Compila agent prompt a version minima para contexto.
+
+    Preserva frontmatter, headings, checklists, tablas, guardrails y
+    referencias de config; omite mermaid, ejemplos extensos y prosa larga.
+    """
+    state = _AgentMinifyState()
+    for line in md_content.split("\n"):
+        stripped = line.strip()
+        if _handle_agent_blocks(line, stripped, state):
+            continue
+        if _handle_agent_frontmatter(line, stripped, state):
+            continue
+        _process_agent_line(line, stripped, state)
+    return "\n".join(_dedupe_blank_lines(state.minified))
 
 
 def compile_agent(agent_file: Path, dry_run: bool = False) -> Path | None:

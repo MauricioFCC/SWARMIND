@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from .components import HarnessTree
 from .library import HarnessLibrary
+
+logger = logging.getLogger(__name__)
 
 
 class ImprovementHarness:
@@ -29,7 +32,13 @@ class ImprovementHarness:
                     obj = json.loads(line)
                     if obj.get("lesson"):
                         out.append(str(obj["lesson"]))
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as exc:
+                    logger.warning(
+                        "improvement_harness: WHAT=linea de lessons invalida; "
+                        "WHY=%s; WHERE=lessons; archivo=%s",
+                        exc,
+                        self._lessons_path,
+                    )
                     continue
         out.extend(self.library.lessons())
         return out

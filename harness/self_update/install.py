@@ -128,7 +128,10 @@ def read_stamp(install_dir: Path) -> InstallStamp | None:
     """
     try:
         data = json.loads(stamp_path(install_dir).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        logger.debug(
+            "install: sello ilegible en %s: %s", install_dir, exc
+        )
         return None
     if not isinstance(data, dict) or data.get("stamp_version") != STAMP_VERSION:
         return None

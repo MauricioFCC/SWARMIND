@@ -123,7 +123,11 @@ def _to_int(token: str) -> int | None:
     """
     try:
         return int(token)
-    except ValueError:
+    except ValueError as exc:
+        logger.debug(
+            "vram_guard: WHAT=token no numerico; WHY=%s; WHERE=_to_int",
+            exc,
+        )
         return None
 
 

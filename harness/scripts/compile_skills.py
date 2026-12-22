@@ -45,119 +45,117 @@ def find_skill_dirs(base: Path = SKILLS_DIR) -> list[Path]:
     )
 
 
-def minify_skill(md_content: str) -> str:
-    """Compilar skill a version minima para contexto del agente.
+class _SkillMinifyState:
+    """Estado mutable de la minificacion de un skill."""
 
-    Preserva:
-    - Frontmatter reducido (solo name, description)
-    - ## Secciones principales
-    - Checklists (- [ ] ...)
-    - Variables {{ }}
-    - Guardrails (✅ ⚠️ ❌)
-    - Referencias a archivos (file://)
+    def __init__(self) -> None:
+        """Inicializa contadores y banderas del parser de lineas."""
+        self.minified: list[str] = []
+        self.in_frontmatter = False
+        self.frontmatter_ended = False
+        self.in_mermaid = False
+        self.in_code_block = False
+        self.code_block_lines = 0
 
-    Omite:
-    - Diagramas mermaid (```mermaid ... ```)
-    - Ejemplos largos (>3 lineas de codigo)
-    - Frontmatter verboso (tags, version, etc.)
-    """
-    lines = md_content.split("\n")
-    minified: list[str] = []
-    in_frontmatter = False
-    frontmatter_ended = False
-    in_mermaid = False
-    in_code_block = False
-    code_block_lines = 0
 
-    for line in lines:
-        stripped = line.strip()
+def _is_skill_structural_line(stripped: str) -> bool:
+    """Indica si una linea estructurada de skill debe preservarse siempre."""
+    return any([
+        stripped.startswith("##"),
+        stripped.startswith("- [ ]"),
+        stripped.startswith("- [x]"),
+        "{{" in stripped,
+        "}}" in stripped,
+        stripped.startswith("✅"),
+        stripped.startswith("⚠️"),
+        stripped.startswith("❌"),
+        "file://" in stripped,
+        stripped.startswith("|"),
+        stripped.startswith(">"),
+    ])
 
-        # --- Mermaid blocks (omitir completamente) ---
-        if stripped == "```mermaid":
-            in_mermaid = True
-            continue
-        if in_mermaid:
-            if stripped == "```":
-                in_mermaid = False
-            continue
 
-        # --- Code blocks (contar lineas) ---
-        if stripped.startswith("```") and not in_mermaid:
-            if in_code_block:
-                in_code_block = False
-                code_block_lines = 0
-                continue
-            in_code_block = True
-            code_block_lines = 0
-            # Incluir el ``` de apertura si es corto (config snippet)
-            # Pero omitir ejemplos largos (>3 lineas)
-            continue
+def _handle_skill_blocks(
+    line: str, stripped: str, state: _SkillMinifyState
+) -> bool:
+    """Procesa bloques mermaid y de codigo; retorna True si consumio la linea."""
+    if stripped == "```mermaid":
+        state.in_mermaid = True
+        return True
+    if state.in_mermaid:
+        if stripped == "```":
+            state.in_mermaid = False
+        return True
+    if stripped.startswith("```"):
+        if state.in_code_block:
+            state.in_code_block = False
+            state.code_block_lines = 0
+        else:
+            state.in_code_block = True
+            state.code_block_lines = 0
+        return True
+    if state.in_code_block:
+        state.code_block_lines += 1
+        if state.code_block_lines <= 3:
+            state.minified.append(line)
+        return True
+    return False
 
-        if in_code_block:
-            code_block_lines += 1
-            # Solo preservar si es muy corto (config snippet)
-            if code_block_lines <= 3:
-                minified.append(line)
-            continue
 
-        # --- Frontmatter (procesar) ---
-        if stripped == "---" and not frontmatter_ended:
-            if not in_frontmatter:
-                in_frontmatter = True
-                minified.append("---")
-                continue
-            else:
-                in_frontmatter = False
-                frontmatter_ended = True
-                minified.append("---")
-                continue
+def _handle_skill_frontmatter(
+    line: str, stripped: str, state: _SkillMinifyState
+) -> bool:
+    """Procesa frontmatter preservando solo las claves importantes."""
+    if stripped == "---" and not state.frontmatter_ended:
+        if not state.in_frontmatter:
+            state.in_frontmatter = True
+            state.minified.append("---")
+        else:
+            state.in_frontmatter = False
+            state.frontmatter_ended = True
+            state.minified.append("---")
+        return True
+    if state.in_frontmatter:
+        for key in KEEP_FRONTMATTER_KEYS:
+            if stripped.startswith(key + ":"):
+                state.minified.append(line)
+                break
+        return True
+    return False
 
-        if in_frontmatter:
-            # Preservar solo keys importantes
-            for key in KEEP_FRONTMATTER_KEYS:
-                if stripped.startswith(key + ":"):
-                    minified.append(line)
-                    break
-            continue
 
-        # --- Lineas normales ---
-        # Preservar siempre:
-        # - Titulos de seccion (##)
-        # - Checklists
-        # - Variables
-        # - Guardrails
-        # - Referencias a archivos
-        if any([
-            stripped.startswith("##"),
-            stripped.startswith("- [ ]"),
-            stripped.startswith("- [x]"),
-            "{{" in stripped,
-            "}}" in stripped,
-            stripped.startswith("✅"),
-            stripped.startswith("⚠️"),
-            stripped.startswith("❌"),
-            "file://" in stripped,
-            stripped.startswith("|"),  # tablas
-            stripped.startswith(">"),  # blockquotes importantes
-        ]):
-            minified.append(line)
-            continue
-
-        # Lineas en blanco entre secciones (preservar espaciado)
-        if stripped == "" and minified and minified[-1].strip():
-            minified.append(line)
-
-    # Post-procesamiento: eliminar lineas en blanco duplicadas
+def _dedupe_skill_blank_lines(lines: list[str]) -> list[str]:
+    """Elimina lineas en blanco consecutivas dejando solo una."""
     result: list[str] = []
     prev_blank = False
-    for line in minified:
+    for line in lines:
         is_blank = line.strip() == ""
         if is_blank and prev_blank:
             continue
         result.append(line)
         prev_blank = is_blank
+    return result
 
-    return "\n".join(result)
+
+def minify_skill(md_content: str) -> str:
+    """Compila skill a version minima para contexto del agente.
+
+    Preserva frontmatter reducido, secciones, checklists, variables,
+    guardrails y referencias file://; omite mermaid y ejemplos largos.
+    """
+    state = _SkillMinifyState()
+    for line in md_content.split("\n"):
+        stripped = line.strip()
+        if _handle_skill_blocks(line, stripped, state):
+            continue
+        if _handle_skill_frontmatter(line, stripped, state):
+            continue
+        if _is_skill_structural_line(stripped):
+            state.minified.append(line)
+            continue
+        if stripped == "" and state.minified and state.minified[-1].strip():
+            state.minified.append(line)
+    return "\n".join(_dedupe_skill_blank_lines(state.minified))
 
 
 def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:

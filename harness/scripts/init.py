@@ -214,8 +214,8 @@ def setup_mcp_servers(base: Path) -> None:
                 banner("OK, podes habilitarlos luego en mcp_servers.yaml.")
             else:
                 banner("Opcion invalida. Podes configurarlo luego.")
-        except (EOFError, KeyboardInterrupt):
-            pass
+        except (EOFError, KeyboardInterrupt) as exc:
+            logger.debug("init: configuracion MCP interrumpida (%s)", exc)
 
 
 def init_project(project_path: str = "") -> str:

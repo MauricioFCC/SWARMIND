@@ -27,11 +27,14 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "harness"
@@ -163,7 +166,10 @@ def check_function_size() -> list[str]:
             path = Path(root) / f
             try:
                 tree = ast.parse(_read_source(path))
-            except SyntaxError:
+            except SyntaxError as exc:
+                logger.debug(
+                    "check_architecture: %s no parsea, omitido: %s", path, exc
+                )
                 continue
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -259,7 +265,10 @@ def _module_graph() -> tuple[dict[str, Path], dict[str, set[str]]]:
     for name, path in files.items():
         try:
             tree = ast.parse(_read_source(path))
-        except SyntaxError:
+        except SyntaxError as exc:
+            logger.debug(
+                "check_architecture: %s no parsea, omitido: %s", path, exc
+            )
             continue
         is_package = path.name == "__init__.py"
         for node in _iter_module_imports(tree):

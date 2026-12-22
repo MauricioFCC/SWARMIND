@@ -24,12 +24,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -214,7 +217,10 @@ def find_tests(
     for test_file in tests_root.rglob("test_*.py"):
         try:
             text = test_file.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        except OSError as exc:
+            logger.debug(
+                "mutation_scope: no se pudo leer test %s: %s", test_file, exc
+            )
             continue
         if dotted in text:
             candidates.add(test_file)

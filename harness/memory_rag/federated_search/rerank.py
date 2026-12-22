@@ -73,50 +73,38 @@ class _RerankMixin:
 
     @staticmethod
     def _mmr_rerank(
-        results: list[FederatedResult],
-        query_vector: list[float],
-        lambda_param: float,
-        top_k: int,
+        results: list[FederatedResult], query_vector: list[float],
+        lambda_param: float, top_k: int,
     ) -> list[FederatedResult]:
         """Re-ranking por Maximum Marginal Relevance (MMR).
 
-        Balancea relevancia contra diversidad seleccionando iterativamente
-        el elemento que maximiza::
-
-            MMR = lambda * sim(d, q) - (1 - lambda) * max_{j in S} sim(d, d_j)
-
-        donde ``sim(d, q)`` es la relevancia al query y ``sim(d, d_j)``
-        es la similitud entre items (para evitar redundancia).
-
-        La similitud entre items se calcula como cosine similarity de sus
-        vectores originales si estan disponibles. Como fallback, se usa
-        ``1 - abs(score_i - score_j)``.
-
-        Args:
-            results: Lista de candidatos con scores normalizados.
-            query_vector: Vector de consulta original.
-            lambda_param: Factor de balance (0 = solo diversidad, 1 = solo relevancia).
-            top_k: Numero de items a seleccionar.
-
-        Returns:
-            Lista de hasta ``top_k`` items re-rankeados.
+        Balancea relevancia contra diversidad y retorna hasta top_k items.
         """
         if not results or top_k <= 0:
             return []
-
-        # No hacer MMR si lambda es 1.0 (solo relevancia)
         if lambda_param >= 1.0:
             return sorted(results, key=lambda r: r.score, reverse=True)[:top_k]
-
-        # Si solo hay 1 resultado o top_k=1, retornar el mejor
         if len(results) <= 1 or top_k <= 1:
             return [max(results, key=lambda r: r.score)]
+        query_norm = _RerankMixin._normalize_query(query_vector)
+        item_vectors = _RerankMixin._prepare_item_vectors(results)
+        relevance = _RerankMixin._compute_relevance(results, item_vectors, query_norm)
+        indices = _RerankMixin._select_mmr_indices(
+            results, relevance, item_vectors, lambda_param, top_k,
+        )
+        return [results[i] for i in indices]
 
-        # Convertir query_vector a numpy
+    @staticmethod
+    def _normalize_query(query_vector: list[float]) -> np.ndarray:
+        """Normaliza el vector de consulta a norma unitaria."""
         query_np = np.array(query_vector, dtype=np.float64)
-        query_norm = query_np / (np.linalg.norm(query_np) + 1e-12)
+        return query_np / (np.linalg.norm(query_np) + 1e-12)
 
-        # Preparar vectores de items (con fallback)
+    @staticmethod
+    def _prepare_item_vectors(
+        results: list[FederatedResult],
+    ) -> list[np.ndarray | None]:
+        """Normaliza vectores de items o usa None como fallback."""
         item_vectors: list[np.ndarray | None] = []
         for r in results:
             if r.vector is not None and len(r.vector) > 0:
@@ -125,56 +113,66 @@ class _RerankMixin:
                 item_vectors.append(v / (norm + 1e-12) if norm > 0 else None)
             else:
                 item_vectors.append(None)
+        return item_vectors
 
-        # Pre-calcular similitud al query (relevancia)
+    @staticmethod
+    def _compute_relevance(
+        results: list[FederatedResult],
+        item_vectors: list[np.ndarray | None],
+        query_norm: np.ndarray,
+    ) -> list[float]:
+        """Calcula relevancia al query (coseno o score como fallback)."""
         relevance: list[float] = []
         for r, vec in zip(results, item_vectors):
             if vec is not None:
-                rel = float(np.dot(vec, query_norm))
+                relevance.append(float(np.dot(vec, query_norm)))
             else:
-                # Fallback: usar score normalizado como relevancia
-                rel = r.score
-            relevance.append(rel)
+                relevance.append(r.score)
+        return relevance
 
-        # MMR greedy selection
-        selected_indices: list[int] = []
-        candidate_indices = set(range(len(results)))
+    @staticmethod
+    def _best_mmr_candidate(
+        candidates: set[int], selected: list[int],
+        results: list[FederatedResult], item_vectors: list[np.ndarray | None],
+        relevance: list[float], lambda_param: float,
+    ) -> int:
+        """Elige el candidato con mayor puntuacion MMR."""
+        best_idx = -1
+        best_mmr = -float("inf")
+        for i in candidates:
+            mmr_score = lambda_param * relevance[i]
+            max_sim = -1.0
+            for j in selected:
+                sim_ij = _RerankMixin._item_similarity(i, j, results, item_vectors)
+                max_sim = max(max_sim, sim_ij)
+            mmr_score -= (1.0 - lambda_param) * max_sim
+            if mmr_score > best_mmr:
+                best_mmr = mmr_score
+                best_idx = i
+        return best_idx
 
-        # Paso 1: seleccionar el item con mayor relevancia
-        first_idx = max(candidate_indices, key=lambda i: relevance[i])
-        selected_indices.append(first_idx)
-        candidate_indices.remove(first_idx)
-
-        # Pasos siguientes: MMR iterativo
-        while len(selected_indices) < top_k and candidate_indices:
-            best_idx = -1
-            best_mmr = -float("inf")
-
-            for i in candidate_indices:
-                # Relevancia
-                mmr_score = lambda_param * relevance[i]
-
-                # Penalizacion por diversidad: max similitud con seleccionados
-                max_sim = -1.0
-                for j in selected_indices:
-                    sim_ij = _RerankMixin._item_similarity(
-                        i, j, results, item_vectors,
-                    )
-                    max_sim = max(max_sim, sim_ij)
-
-                mmr_score -= (1.0 - lambda_param) * max_sim
-
-                if mmr_score > best_mmr:
-                    best_mmr = mmr_score
-                    best_idx = i
-
+    @staticmethod
+    def _select_mmr_indices(
+        results: list[FederatedResult],
+        relevance: list[float],
+        item_vectors: list[np.ndarray | None],
+        lambda_param: float, top_k: int,
+    ) -> list[int]:
+        """Selecciona indices MMR de forma greedy priorizando diversidad."""
+        selected: list[int] = []
+        candidates = set(range(len(results)))
+        first_idx = max(candidates, key=lambda i: relevance[i])
+        selected.append(first_idx)
+        candidates.remove(first_idx)
+        while len(selected) < top_k and candidates:
+            best_idx = _RerankMixin._best_mmr_candidate(
+                candidates, selected, results, item_vectors, relevance, lambda_param,
+            )
             if best_idx < 0:
                 break
-
-            selected_indices.append(best_idx)
-            candidate_indices.remove(best_idx)
-
-        return [results[i] for i in selected_indices]
+            selected.append(best_idx)
+            candidates.remove(best_idx)
+        return selected
 
     @staticmethod
     def _item_similarity(

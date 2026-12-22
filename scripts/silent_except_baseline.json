@@ -1,6 +1,6 @@
 {
-  "break": 1,
-  "continue": 18,
-  "pass": 26,
-  "return_none": 26
+  "break": 0,
+  "continue": 0,
+  "pass": 0,
+  "return_none": 0
 }

@@ -186,7 +186,13 @@ class _SemanticCacheOpsMixin:
                             "created_at": item.created_at,
                         })
                         break
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "semantic_cache: WHAT=busqueda exacta fallo; WHY=%s; "
+                "WHERE=_search_exact; prompt_hash=%s",
+                exc,
+                prompt_hash,
+            )
             return None
 
         for result in results:

@@ -141,9 +141,13 @@ class BoundedParallelExecutor:
                     dropped = accepted.pop(0)
                     try:
                         pending.get_nowait()
-                    except queue.Empty:
+                    except queue.Empty as exc:
                         # Carrera benigna: un worker ya dreno la cola; nada que descartar.
-                        pass
+                        logger.debug(
+                            "bounded_executor: WHAT=cola ya drenada por worker; "
+                            "WHY=%s; WHERE=BoundedParallelExecutor.map",
+                            exc,
+                        )
                     pending.put_nowait((index, task))
                     accepted.append((index, task))
                     logger.warning("bounded_executor: shed oldest (backpressure)")
@@ -167,7 +171,12 @@ class BoundedParallelExecutor:
             while True:
                 try:
                     index, fn = pending.get_nowait()
-                except queue.Empty:
+                except queue.Empty as exc:
+                    logger.debug(
+                        "bounded_executor: WHAT=worker sin tareas pendientes; "
+                        "WHY=%s; WHERE=BoundedParallelExecutor.map._worker",
+                        exc,
+                    )
                     return
                 outcome = self._run_with_deadline(fn, timeout_s)
                 with lock:

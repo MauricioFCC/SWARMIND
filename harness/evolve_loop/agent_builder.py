@@ -78,7 +78,12 @@ def _time_since_last_use(last_used: str) -> timedelta | None:
     try:
         last = datetime.fromisoformat(last_used)
         return datetime.now(UTC) - last
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        logger.debug(
+            "agent_builder: WHAT=fecha de ultimo uso invalida; WHY=%s; "
+            "WHERE=_time_since_last_use",
+            exc,
+        )
         return None
 
 

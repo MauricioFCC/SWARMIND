@@ -58,7 +58,11 @@ def _safe_home() -> Path | None:
     """
     try:
         return Path.home()
-    except (RuntimeError, OSError):
+    except (RuntimeError, OSError) as exc:
+        logger.debug(
+            "memory_config: WHAT=home no disponible; WHY=%s; WHERE=_safe_home",
+            exc,
+        )
         return None
 
 

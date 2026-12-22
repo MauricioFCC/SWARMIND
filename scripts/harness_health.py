@@ -242,7 +242,11 @@ def _try_catalog() -> tuple[object, object] | None:
     try:
         from harness.evals.skill_lift_runner import SkillLiftRunner
         from harness.evals.skill_lift_tasks import SkillLiftCatalog
-    except ImportError:
+    except ImportError as exc:
+        logger.debug(
+            "harness_health: modulos de skill lift no disponibles (%s); runner delgado",
+            exc,
+        )
         return None
     catalog = SkillLiftCatalog()
     return catalog, SkillLiftRunner(catalog=catalog)

@@ -12,6 +12,7 @@ Regla AGR: cada archivo del paquete queda por debajo de 500 lineas.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import defaultdict, deque
 from typing import Any
@@ -24,6 +25,8 @@ from harness.model_router.multi_provider_types import (
 
 from .execution import _ExecutionMixin
 from .registry import _RegistryMixin
+
+logger = logging.getLogger(__name__)
 
 
 class MultiAPIProvider(_RegistryMixin, _ExecutionMixin):
@@ -97,5 +100,9 @@ class MultiAPIProvider(_RegistryMixin, _ExecutionMixin):
         """Cleanup: detiene health checks al destruir la instancia."""
         try:
             self.stop_health_checks()
-        except Exception:  # noqa: S110, BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "multi_provider: WHAT=stop_health_checks fallo en cleanup; "
+                "WHY=%s; WHERE=MultiAPIProvider.__del__",
+                exc,
+            )

@@ -50,8 +50,11 @@ try:
     import tiktoken  # type: ignore
     _TIKTOKEN_ENCODING = tiktoken.get_encoding("cl100k_base")
     _TIKTOKEN_AVAILABLE = True
-except ImportError:
-    pass
+except ImportError as exc:
+    logger.debug(
+        "common: WHAT=tiktoken no disponible; WHY=%s; WHERE=common._TIKTOKEN_ENCODING",
+        exc,
+    )
 
 # ---------------------------------------------------------------------------
 # Embedding

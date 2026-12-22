@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from typing import Any
 
 from harness.model_router.multi_provider_types import (
     ExecutionResult,
@@ -19,31 +20,17 @@ from harness.model_router.provider_health import (
 logger = logging.getLogger(__name__)
 
 
-def execute_openai_compat(
-    self,
+def _openai_request(
+    requests: Any,
     config: ProviderConfig,
     api_key: str,
     model: str,
     prompt: str,
     max_tokens: int,
-) -> ExecutionResult:
-    """Ejecuta contra APIs OpenAI-compatibles (OpenAI, Mistral, DeepSeek, etc.).
-
-    Args:
-        config: Configuracion del proveedor.
-        api_key: API key.
-        model: Modelo.
-        prompt: Prompt.
-        max_tokens: Limite de tokens.
-
-    Returns:
-        ExecutionResult con la respuesta.
-    """
-    import requests
-
+    timeout_s: float,
+) -> dict[str, Any]:
+    """Envia el request a la API OpenAI-compatible y retorna el JSON."""
     base_url = config.base_url.rstrip("/")
-    timeout_s = config.timeout_ms / 1000.0
-
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -55,84 +42,98 @@ def execute_openai_compat(
         "Content-Type": "application/json",
     }
     headers.update(config.headers_extra)
-
-    try:
-        resp = requests.post(
-            f"{base_url}/chat/completions",
-            json=payload,
-            headers=headers,
-            timeout=timeout_s,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-
-        content = (
-            data.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-        )
-        usage = data.get("usage", {})
-        total_tokens = usage.get("total_tokens", 0)
-
-        return ExecutionResult(
-            success=True,
-            output=content,
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            tokens_used=total_tokens,
-        )
-
-    except requests.exceptions.Timeout as exc:
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Timeout ({timeout_s}s) en provider '{config.name}': {exc}. "
-                "WHY: El servidor no respondio dentro del limite. "
-                "WHERE: _execute_openai_compat"
-            ),
-        )
-    except requests.exceptions.HTTPError as exc:
-        status_code = exc.response.status_code if exc.response is not None else 0
-        error_detail = ""
-        if exc.response is not None:
-            try:
-                error_detail = exc.response.json().get("error", {}).get("message", "")
-            except Exception:  # noqa: BLE001
-                error_detail = exc.response.text[:200]
-
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"HTTP {status_code} en '{config.name}': {error_detail}. "
-                "WHY: La API rechazo la solicitud. "
-                "WHERE: _execute_openai_compat"
-            ),
-        )
-    except Exception as exc:  # noqa: BLE001
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Error en provider '{config.name}': {exc}. "
-                f"WHY: Fallo no categorizado en la comunicacion HTTP. "
-                f"WHERE: _execute_openai_compat"
-            ),
-        )
+    resp = requests.post(
+        f"{base_url}/chat/completions",
+        json=payload,
+        headers=headers,
+        timeout=timeout_s,
+    )
+    resp.raise_for_status()
+    return resp.json()
 
 
-def execute_anthropic(
+def _parse_openai_result(data: dict[str, Any], model: str) -> ExecutionResult:
+    """Construye el ExecutionResult exitoso desde la respuesta OpenAI."""
+    content = (
+        data.get("choices", [{}])[0]
+        .get("message", {})
+        .get("content", "")
+    )
+    usage = data.get("usage", {})
+    total_tokens = usage.get("total_tokens", 0)
+    return ExecutionResult(
+        success=True,
+        output=content,
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        tokens_used=total_tokens,
+    )
+
+
+def _openai_timeout_error(
+    config: ProviderConfig, model: str, timeout_s: float, exc: Exception
+) -> ExecutionResult:
+    """Construye el resultado de error por timeout OpenAI."""
+    return ExecutionResult(
+        success=False,
+        output="",
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        error=(
+            f"Timeout ({timeout_s}s) en provider '{config.name}': {exc}. "
+            "WHY: El servidor no respondio dentro del limite. "
+            "WHERE: _execute_openai_compat"
+        ),
+    )
+
+
+def _openai_http_error(
+    config: ProviderConfig, model: str, exc: Exception
+) -> ExecutionResult:
+    """Construye el resultado de error HTTP de un provider OpenAI."""
+    response = getattr(exc, "response", None)
+    status_code = response.status_code if response is not None else 0
+    error_detail = ""
+    if response is not None:
+        try:
+            error_detail = response.json().get("error", {}).get("message", "")
+        except Exception:  # noqa: BLE001
+            error_detail = response.text[:200]
+    return ExecutionResult(
+        success=False,
+        output="",
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        error=(
+            f"HTTP {status_code} en '{config.name}': {error_detail}. "
+            "WHY: La API rechazo la solicitud. "
+            "WHERE: _execute_openai_compat"
+        ),
+    )
+
+
+def _openai_generic_error(
+    config: ProviderConfig, model: str, exc: Exception
+) -> ExecutionResult:
+    """Construye el resultado de error generico OpenAI."""
+    return ExecutionResult(
+        success=False,
+        output="",
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        error=(
+            f"Error en provider '{config.name}': {exc}. "
+            "WHY: Fallo no categorizado en la comunicacion HTTP. "
+            "WHERE: _execute_openai_compat"
+        ),
+    )
+
+
+def execute_openai_compat(
     self,
     config: ProviderConfig,
     api_key: str,
@@ -140,23 +141,33 @@ def execute_anthropic(
     prompt: str,
     max_tokens: int,
 ) -> ExecutionResult:
-    """Ejecuta contra la API de Anthropic (Claude).
-
-    Args:
-        config: Configuracion del proveedor.
-        api_key: API key de Anthropic.
-        model: Modelo (ej: "claude-3-5-sonnet-20241022").
-        prompt: Prompt de entrada.
-        max_tokens: Maximo de tokens de salida.
-
-    Returns:
-        ExecutionResult con la respuesta.
-    """
+    """Ejecuta contra APIs OpenAI-compatibles (OpenAI, Mistral, DeepSeek, etc.)."""
     import requests
 
-    base_url = config.base_url.rstrip("/")
     timeout_s = config.timeout_ms / 1000.0
+    try:
+        data = _openai_request(
+            requests, config, api_key, model, prompt, max_tokens, timeout_s
+        )
+        return _parse_openai_result(data, model)
+    except requests.exceptions.Timeout as exc:
+        return _openai_timeout_error(config, model, timeout_s, exc)
+    except requests.exceptions.HTTPError as exc:
+        return _openai_http_error(config, model, exc)
+    except Exception as exc:  # noqa: BLE001
+        return _openai_generic_error(config, model, exc)
 
+
+def _anthropic_request(
+    requests: Any,
+    config: ProviderConfig,
+    api_key: str,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """Envia el request a la API de Anthropic y retorna el JSON."""
     payload = {
         "model": model,
         "max_tokens": max_tokens,
@@ -169,70 +180,104 @@ def execute_anthropic(
         "Content-Type": "application/json",
     }
     headers.update(config.headers_extra)
+    resp = requests.post(
+        f"{config.base_url.rstrip('/')}/messages",
+        json=payload,
+        headers=headers,
+        timeout=timeout_s,
+    )
+    resp.raise_for_status()
+    return resp.json()
 
+
+def _parse_anthropic_result(
+    data: dict[str, Any], model: str
+) -> ExecutionResult:
+    """Construye el ExecutionResult exitoso desde la respuesta Anthropic."""
+    content = ""
+    content_blocks = data.get("content", [])
+    if content_blocks:
+        for block in content_blocks:
+            if block.get("type") == "text":
+                content += block.get("text", "")
+    usage = data.get("usage", {})
+    total_tokens = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+    return ExecutionResult(
+        success=True,
+        output=content,
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        tokens_used=total_tokens,
+    )
+
+
+def _anthropic_http_error(
+    config: ProviderConfig, model: str, exc: Exception
+) -> ExecutionResult:
+    """Construye el resultado de error HTTP de Anthropic."""
+    response = getattr(exc, "response", None)
+    status = response.status_code if response is not None else 0
+    detail = ""
+    if response is not None:
+        try:
+            err = response.json()
+            detail = err.get("error", {}).get("message", str(err))
+        except Exception:  # noqa: BLE001
+            detail = response.text[:200]
+    return ExecutionResult(
+        success=False,
+        output="",
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        error=(
+            f"Anthropic HTTP {status}: {detail}. "
+            "WHY: La API de Anthropic rechazo la solicitud. "
+            "WHERE: _execute_anthropic"
+        ),
+    )
+
+
+def _anthropic_generic_error(
+    config: ProviderConfig, model: str, exc: Exception
+) -> ExecutionResult:
+    """Construye el resultado de error generico de Anthropic."""
+    return ExecutionResult(
+        success=False,
+        output="",
+        source="cloud",
+        model=model,
+        duration_ms=0.0,
+        error=(
+            f"Anthropic error: {exc}. "
+            "WHY: Fallo en la comunicacion con Anthropic. "
+            "WHERE: _execute_anthropic"
+        ),
+    )
+
+
+def execute_anthropic(
+    self,
+    config: ProviderConfig,
+    api_key: str,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+) -> ExecutionResult:
+    """Ejecuta contra la API de Anthropic (Claude)."""
+    import requests
+
+    timeout_s = config.timeout_ms / 1000.0
     try:
-        resp = requests.post(
-            f"{base_url}/messages",
-            json=payload,
-            headers=headers,
-            timeout=timeout_s,
+        data = _anthropic_request(
+            requests, config, api_key, model, prompt, max_tokens, timeout_s
         )
-        resp.raise_for_status()
-        data = resp.json()
-
-        content = ""
-        content_blocks = data.get("content", [])
-        if content_blocks:
-            for block in content_blocks:
-                if block.get("type") == "text":
-                    content += block.get("text", "")
-
-        usage = data.get("usage", {})
-        total_tokens = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
-
-        return ExecutionResult(
-            success=True,
-            output=content,
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            tokens_used=total_tokens,
-        )
-
+        return _parse_anthropic_result(data, model)
     except requests.exceptions.HTTPError as exc:
-        status = exc.response.status_code if exc.response is not None else 0
-        detail = ""
-        if exc.response is not None:
-            try:
-                err = exc.response.json()
-                detail = err.get("error", {}).get("message", str(err))
-            except Exception:  # noqa: BLE001
-                detail = exc.response.text[:200]
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Anthropic HTTP {status}: {detail}. "
-                "WHY: La API de Anthropic rechazo la solicitud. "
-                "WHERE: _execute_anthropic"
-            ),
-        )
+        return _anthropic_http_error(config, model, exc)
     except Exception as exc:  # noqa: BLE001
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Anthropic error: {exc}. "
-                "WHY: Fallo en la comunicacion con Anthropic. "
-                "WHERE: _execute_anthropic"
-            ),
-        )
+        return _anthropic_generic_error(config, model, exc)
 
 
 def execute_google(

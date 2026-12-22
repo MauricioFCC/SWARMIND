@@ -197,8 +197,13 @@ class BatchedEmbeddingService:
                     self._queue.get(), timeout=self._batch_window * 2
                 )
                 batch.append((key, text))
-            except TimeoutError:
+            except TimeoutError as exc:
                 # No hay requests pendientes, seguir esperando
+                logger.debug(
+                    "embedding_service: WHAT=timeout esperando request; WHY=%s; "
+                    "WHERE=_batch_loop",
+                    exc,
+                )
                 continue
             except Exception as _exc:  # noqa: BLE001
                 logger.warning("embedding_service: %s", _exc)
@@ -215,7 +220,12 @@ class BatchedEmbeddingService:
                         self._queue.get(), timeout=remaining
                     )
                     batch.append((key, text))
-                except (TimeoutError, asyncio.CancelledError):
+                except (TimeoutError, asyncio.CancelledError) as exc:
+                    logger.debug(
+                        "embedding_service: WHAT=ventana de batch cerrada; WHY=%s; "
+                        "WHERE=_batch_loop",
+                        exc,
+                    )
                     break
                 except Exception as _exc:  # noqa: BLE001
                     logger.warning("embedding_service: %s", _exc)

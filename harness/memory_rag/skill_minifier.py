@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .skill_minifier_helpers import BodyOptions, compress_body
+
 logger = logging.getLogger(__name__)
 
 
@@ -281,113 +283,15 @@ class SkillMinifier:
     # ------------------------------------------------------------------
 
     def _compress_body(self, body: str) -> str:
-        """
-        Stage 2: Comprimir cuerpo del skill.
-        - Eliminar secciones removibles (ejemplos, tutoriales, apendices)
-        - Condensar tablas a solo header + primeras N filas
-        - Eliminar lineas decorativas (separadores, bordes de codigo)
-        - Comprimir lineas de solo emojis/titulos
-        - Preservar checklists y code blocks
-        """
-        if not body:
-            return ""
-
-        lines = body.split("\n")
-        compressed_lines: list[str] = []
-        in_code_block = False
-        in_table = False
-        table_lines: list[str] = []
-        skip_section = False
-
-        for line in lines:
-            line_stripped = line.strip()
-
-            # Preservar code blocks
-            if line_stripped.startswith("```"):
-                in_code_block = not in_code_block
-                if self.preserve_code_blocks or in_code_block:
-                    compressed_lines.append(line)
-                continue
-
-            if in_code_block:
-                compressed_lines.append(line)
-                continue
-
-            # Detectar secciones removibles
-            if line_stripped.startswith(("## ", "### ")):
-                section_name = line_stripped.lstrip("#").strip().lower()
-                skip_section = any(
-                    removable in section_name
-                    for removable in REMOVABLE_SECTIONS
-                )
-                if skip_section:
-                    continue
-                # No saltar secciones esenciales
-                if any(essential in section_name for essential in
-                       ["proposito", "propósito", "purpose", "uso", "usage",
-                        "flujo", "flow", "comando", "command", "guardrail",
-                        "checklist", "metric", "métrica"]):
-                    skip_section = False
-                    compressed_lines.append(line)
-                elif not skip_section:
-                    compressed_lines.append(line)
-                continue
-
-            if skip_section:
-                continue
-
-            # Manejo de tablas
-            if line_stripped.startswith("|"):
-                if not in_table:
-                    in_table = True
-                    table_lines = [line]
-                else:
-                    table_lines.append(line)
-                continue
-            else:
-                if in_table and table_lines:
-                    # Comprimir tabla: header + separator + max rows
-                    compressed_lines.extend(self._compress_table(table_lines))
-                    table_lines = []
-                    in_table = False
-
-            # Eliminar lineas decorativas
-            if any(re.match(pat, line_stripped) for pat in DECORATIVE_LINES):
-                continue
-
-            # Eliminar lineas de solo emojis
-            if line_stripped and all(ord(c) > 127 or c.isspace() for c in line_stripped):
-                continue
-
-            # Comprimir checklist items (mantener [ ] y [x] pero sin descripcion larga)
-            if self.preserve_checklists and ("[ ]" in line_stripped or "[x]" in line_stripped):
-                # Mantener checklist pero acortar si muy larga
-                if len(line_stripped) > 120:
-                    line = line_stripped[:117] + "..."
-                compressed_lines.append(line)
-                continue
-
-            # Lineas normales
-            compressed_lines.append(line)
-
-        # Flush tabla pendiente
-        if in_table and table_lines:
-            compressed_lines.extend(self._compress_table(table_lines))
-
-        # Remover trailing whitespace de cada linea
-        compressed_lines = [line.rstrip() for line in compressed_lines]
-
-        # Remover lineas consecutivas vacias (max 1)
-        result: list[str] = []
-        prev_empty = False
-        for line in compressed_lines:
-            is_empty = line.strip() == ""
-            if is_empty and prev_empty:
-                continue
-            result.append(line)
-            prev_empty = is_empty
-
-        return "\n".join(result)
+        """Stage 2: Comprime cuerpo del skill (secciones, tablas, decorativas)."""
+        options = BodyOptions(
+            preserve_code_blocks=self.preserve_code_blocks,
+            preserve_checklists=self.preserve_checklists,
+            removable_sections=tuple(REMOVABLE_SECTIONS),
+            decorative_lines=tuple(DECORATIVE_LINES),
+            compress_table=self._compress_table,
+        )
+        return compress_body(body, options)
 
     def _compress_table(self, table_lines: list[str]) -> list[str]:
         """

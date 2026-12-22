@@ -342,120 +342,130 @@ def _run_in_subprocess(code: str) -> tuple[int, str]:
         return result.returncode, (result.stdout + result.stderr)
 
 
-def run_mutation_stage(
-    source: str,
-    agent_name: str,
-    num_mutants: int = 5,
-    test_source: str | None = None,
-) -> dict[str, Any]:
-    """
-    Ejecuta el stage de Mutation Testing sobre el codigo generado.
-
-    Flujo (oraculo mecanico):
-      1. Generar N mutantes REALES del source (mutate_source).
-      2. Baseline: ejecutar source + test -> debe pasar (returncode 0).
-      3. Para cada mutante: ejecutar mutante + test en subprocess aislado.
-         - Test falla sobre mutante (returncode != 0) -> KILLED.
-         - Test pasa sobre mutante -> ESCAPED.
-      4. Si no hay test_source, se usa differential testing de stdout:
-         mutante con stdout != baseline -> KILLED.
-
-    Args:
-        source: Código fuente Python a testear.
-        agent_name: Nombre del agente generador (para logging).
-        num_mutants: Numero de mutantes a generar (default 5).
-        test_source: Codigo del test/assertion del usuario. Si es None,
-            se usa differential testing de stdout.
-
-    Returns:
-        Dict con reporte de mutation testing:
-        {
-            "kill_rate": float,  # mutantes muertos / total
-            "total_mutants": int,
-            "killed_mutants": int,
-            "escaped_mutants": int,
-            "mutant_details": [
-                {"mutant_idx": i, "killed": bool, "mutant_source": "...", "error": "..."}
-            ]
-        }
-    """
-    logger.info(
-        "Running mutation stage for agent=%s (mutants=%d)", agent_name, num_mutants
-    )
-
-    mutants = mutate_source(source, num_mutants)
-    total = len(mutants)
-
-    if total == 0:
-        return {
-            "kill_rate": 0.0,
-            "total_mutants": 0,
-            "killed_mutants": 0,
-            "escaped_mutants": 0,
-            "mutant_details": [],
-            "note": "No se pudieron generar mutantes.",
-        }
-
-    # Baseline: el source + test debe ejecutar sin error
-    baseline_code = source
+def _compose_mutant_code(mutant_source: str, test_source: str | None) -> str:
+    """Compone el codigo del mutante con el test si fue provisto."""
     if test_source:
-        baseline_code = f"{source}\n\n# === TEST ===\n{test_source}\n"
-    baseline_rc, baseline_out = _run_in_subprocess(baseline_code)
+        return f"{mutant_source}\n\n# === TEST ===\n{test_source}\n"
+    return mutant_source
 
+
+def _empty_mutation_report() -> dict[str, Any]:
+    """Construye el reporte cuando no se pudieron generar mutantes."""
+    return {
+        "kill_rate": 0.0,
+        "total_mutants": 0,
+        "killed_mutants": 0,
+        "escaped_mutants": 0,
+        "mutant_details": [],
+        "note": "No se pudieron generar mutantes.",
+    }
+
+
+def _evaluate_mutant(
+    mutant_idx: int,
+    mutant_source: str,
+    test_source: str | None,
+    baseline_rc: int,
+    baseline_out: str,
+) -> tuple[dict[str, Any], bool]:
+    """Ejecuta un mutante y retorna su detalle y si fue muerto."""
+    mutant_code = _compose_mutant_code(mutant_source, test_source)
+    error_msg = ""
+    try:
+        mut_rc, mut_out = _run_in_subprocess(mutant_code)
+    except Exception as e:  # noqa: BLE001
+        killed_flag = True
+        error_msg = f"{type(e).__name__}: {e}"[:100]
+    else:
+        if test_source:
+            killed_flag = baseline_rc == 0 and mut_rc != 0
+        else:
+            killed_flag = baseline_out != mut_out
+    truncated = mutant_source[:100] + (
+        "..." if len(mutant_source) > 100 else ""
+    )
+    detail = {
+        "mutant_idx": mutant_idx,
+        "killed": killed_flag,
+        "mutant_source": truncated,
+        "error": error_msg,
+    }
+    return detail, killed_flag
+
+
+def _collect_mutation_results(
+    mutants: list[str],
+    test_source: str | None,
+    baseline_rc: int,
+    baseline_out: str,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Evalua todos los mutantes y retorna conteos y detalles."""
     killed = 0
     escaped = 0
     details: list[dict[str, Any]] = []
-
     for i, mutant_source in enumerate(mutants):
-        mutant_code = mutant_source
-        if test_source:
-            mutant_code = f"{mutant_source}\n\n# === TEST ===\n{test_source}\n"
-        error_msg = ""
-        try:
-            mut_rc, mut_out = _run_in_subprocess(mutant_code)
-        except Exception as e:  # noqa: BLE001
-            # Error inesperado del sandbox = comportamiento distinto -> killed
-            killed += 1
-            killed_flag = True
-            error_msg = f"{type(e).__name__}: {e}"[:100]
-        else:
-            if test_source:
-                # Oráculo por test: baseline pasa y mutante falla -> killed
-                killed_flag = baseline_rc == 0 and mut_rc != 0
-            else:
-                # Oráculo differential: stdout distinto al baseline -> killed
-                killed_flag = baseline_out != mut_out
-            if killed_flag:
-                killed += 1
-            else:
-                escaped += 1
-
-        details.append(
-            {
-                "mutant_idx": i,
-                "killed": killed_flag,
-                "mutant_source": mutant_source[:100]
-                + ("..." if len(mutant_source) > 100 else ""),
-                "error": error_msg,
-            }
+        detail, killed_flag = _evaluate_mutant(
+            i, mutant_source, test_source, baseline_rc, baseline_out
         )
+        details.append(detail)
+        if killed_flag:
+            killed += 1
+        else:
+            escaped += 1
+    return killed, escaped, details
 
-    kill_rate = killed / total if total > 0 else 0.0
 
-    report: dict[str, Any] = {
-        "kill_rate": kill_rate,
+def _build_mutation_report(
+    killed: int,
+    escaped: int,
+    total: int,
+    details: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Construye el diccionario final del reporte de mutacion."""
+    return {
+        "kill_rate": killed / total if total > 0 else 0.0,
         "total_mutants": total,
         "killed_mutants": killed,
         "escaped_mutants": escaped,
         "mutant_details": details,
     }
 
+
+def _log_mutation_stage(
+    agent_name: str,
+    report: dict[str, Any],
+    killed: int,
+    total: int,
+) -> None:
+    """Loguea el resumen final del stage de mutacion."""
     logger.info(
         "Agent %s mutation stage complete: kill_rate=%.2f (%d/%d killed)",
         agent_name,
-        kill_rate,
+        report["kill_rate"],
         killed,
         total,
     )
 
+
+def run_mutation_stage(
+    source: str,
+    agent_name: str,
+    num_mutants: int = 5,
+    test_source: str | None = None,
+) -> dict[str, Any]:
+    """Ejecuta el stage de mutation testing sobre el codigo generado."""
+    logger.info(
+        "Running mutation stage for agent=%s (mutants=%d)", agent_name, num_mutants
+    )
+    mutants = mutate_source(source, num_mutants)
+    total = len(mutants)
+    if total == 0:
+        return _empty_mutation_report()
+    baseline_code = _compose_mutant_code(source, test_source)
+    baseline_rc, baseline_out = _run_in_subprocess(baseline_code)
+    killed, escaped, details = _collect_mutation_results(
+        mutants, test_source, baseline_rc, baseline_out
+    )
+    report = _build_mutation_report(killed, escaped, total, details)
+    _log_mutation_stage(agent_name, report, killed, total)
     return report

@@ -23,8 +23,13 @@ class SummaryCommunication:
         self._collection = collection
         try:
             self._store.create_collection(collection)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "summary_comm: WHAT=no se pudo crear coleccion; WHY=%s; "
+                "WHERE=SummaryCommunication.__init__; collection=%s",
+                exc,
+                collection,
+            )
 
     def store_summary(self, agent: str, summary: str, metadata: dict[str, Any] | None = None) -> str:
         """Almacena un resumen compacto de un mensaje/agente."""

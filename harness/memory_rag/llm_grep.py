@@ -184,7 +184,12 @@ def _parse_vimgrep_line(line: str, root: Path) -> GrepHit | None:
     try:
         line_no = int(raw_line)
         col_no = int(raw_col)
-    except ValueError:
+    except ValueError as exc:
+        logger.debug(
+            "llm_grep: WHAT=linea vimgrep no numerica; WHY=%s; "
+            "WHERE=_parse_vimgrep_line",
+            exc,
+        )
         return None
     try:
         rel = str(Path(raw_path).relative_to(root))

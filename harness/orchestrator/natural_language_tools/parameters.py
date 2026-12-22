@@ -7,10 +7,13 @@ ni firmas): extraccion de parametros estructurados desde texto.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from harness.orchestrator.nlt_types import _PARAM_PATTERNS, NLTool
+
+logger = logging.getLogger(__name__)
 
 
 class _ParametersMixin:
@@ -43,7 +46,12 @@ class _ParametersMixin:
                         if param_name == "max":
                             try:
                                 value = int(value)
-                            except ValueError:
+                            except ValueError as exc:
+                                logger.debug(
+                                    "parameters: max=%r no es entero (%s); se ignora",
+                                    value,
+                                    exc,
+                                )
                                 continue
                         params[param_name] = value
                         break

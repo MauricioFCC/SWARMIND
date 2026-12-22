@@ -19,6 +19,7 @@ Complejidad: O(1) por acción (O(|rutas|) para containment de path).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,8 @@ from typing import Literal
 
 #: Tipos de acción controlados por capacidades.
 ActionKind = Literal["read", "write", "exec", "network", "env"]
+
+logger = logging.getLogger(__name__)
 
 #: Metacaracteres de shell prohibidos en comandos permitidos.
 _SHELL_META = (";", "|", "&", "$", "`", ">", "<", "\n", "\r")
@@ -126,7 +129,13 @@ class CapabilitySandbox:
             allowed_root = (self._root / rel_root).resolve()
             try:
                 resolved.relative_to(allowed_root)
-            except ValueError:
+            except ValueError as exc:
+                logger.debug(
+                    "capability_sandbox: %s fuera de %s (%s); se prueba otra raiz",
+                    resolved,
+                    allowed_root,
+                    exc,
+                )
                 continue
             return True
         return False

@@ -112,8 +112,12 @@ class AdaptiveRetriever:
                 if r.doc_id not in seen:
                     results.append(r)
                     seen.add(r.doc_id)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "adaptive_retriever: WHAT=fallo refinamiento iterativo; WHY=%s; "
+                "WHERE=AdaptiveRetriever.retrieve",
+                exc,
+            )
         return sorted(results, key=lambda x: x.score, reverse=True)[:top_k]
 
 

@@ -385,7 +385,12 @@ class MemoryGuard:
                         return meta["agent"]
                     if isinstance(payload.get("agent"), str):
                         return payload["agent"]
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as exc:
                 # Query no-JSON: no hay origen que extraer, no es un error.
+                logger.debug(
+                    "memory_guard: WHAT=query no-JSON; WHY=%s; "
+                    "WHERE=_origin_from_query",
+                    exc,
+                )
                 return None
         return None

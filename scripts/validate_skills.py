@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -36,6 +37,8 @@ from harness.context.skill_contract import (
     load_skill_contract,
     validate_contract,
 )
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Constantes (MAG)
@@ -143,7 +146,12 @@ def _spec_drift_error(skill_dir: Path) -> str | None:
         return None
     try:
         declared = json.loads(spec_path.read_text(encoding="utf-8")).get("source_sha256")
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as exc:
+        logger.debug(
+            "validate_skills: SKILL.spec.json invalido en %s (%s); sin drift check",
+            skill_dir,
+            exc,
+        )
         return None  # load_skill_contract ya reporta el JSON invalido
     if not declared:
         return None

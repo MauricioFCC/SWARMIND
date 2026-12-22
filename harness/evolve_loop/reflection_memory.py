@@ -28,8 +28,13 @@ class ReflectionMemory:
         self._collection = collection
         try:
             self._store.create_collection(collection)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "reflection_memory: WHAT=no se pudo crear coleccion; WHY=%s; "
+                "WHERE=ReflectionMemory.__init__; collection=%s",
+                exc,
+                collection,
+            )
 
     def store(self, reflection: str, context: dict[str, Any] | None = None) -> str:
         """Persiste una reflexion.

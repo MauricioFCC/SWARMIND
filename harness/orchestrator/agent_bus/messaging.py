@@ -163,8 +163,13 @@ class _MessagingMixin:
             if sc is not None:
                 try:
                     sc.store_summary(from_agent, message[:200], {"channel": channel, "to": to_agent, "type": message_type})
-                except Exception:  # noqa: BLE001, S110
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "agent_bus: WHAT=no se pudo guardar resumen; WHY=%s; "
+                        "WHERE=AgentBus.post_message; channel=%s",
+                        exc,
+                        channel,
+                    )
             logger.info(
                 "Mensaje %s publicado en %s: %s -> %s [%s]",
                 msg_id[:8], channel, from_agent, to_agent, message_type,

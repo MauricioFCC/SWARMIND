@@ -98,136 +98,116 @@ class TrajectoryCompressor:
     # ------------------------------------------------------------------
 
     def compress(
-        self,
-        conversation: list[dict[str, Any]],
-        target_tokens: int | None = None,
-        phase: str | None = None,
+        self, conversation: list[dict[str, Any]],
+        target_tokens: int | None = None, phase: str | None = None,
     ) -> list[dict[str, Any]]:
-        """
-        Comprime una trayectoria de conversacion.
-
-        Si se proporciona 'phase', aplica SelfCompact rubric para decidir
-        si la compactacion es apropiada. Sin 'phase', mantiene el
-        comportamiento clasico (comprime siempre que supere el umbral).
-
-        Args:
-            conversation: Lista de mensajes en orden cronologico.
-                Cada mensaje debe tener al menos 'role' y 'content'.
-            target_tokens: Token target opcional (default: auto).
-            phase: Fase actual de la trayectoria para SelfCompact.
-                Valores: exploring, resolving, converging, stuck, completed.
-
-        Returns:
-            Lista comprimida de mensajes (original si rubric dice no compactar).
+        """Comprime una trayectoria de conversacion.
+        Con phase aplica el rubric SelfCompact; sin phase comprime por umbral.
         """
         if not conversation:
             return conversation
-
-        # --- SelfCompact: verificar rubric si hay fase ---
-        if phase is not None:
-            if phase in VALID_PHASES:
-                self._phase = phase
-            context_usage = self._estimate_context_usage(conversation)
-            if not self.should_compact(self._phase, context_usage, len(conversation)):
-                self._stats["skipped"] += 1
-                logger.debug(
-                    "SelfCompact: skip compression (phase=%s, ctx=%.1f%%, turns=%d)",
-                    self._phase, context_usage, len(conversation),
-                )
-                return conversation
-
-        # 1. Contar tokens totales
+        if not self._phase_allows_compaction(conversation, phase):
+            return conversation
         total_tokens = self._count_tokens_list(conversation)
-
-        # 2. Si esta bajo el target, skip
         if total_tokens < (target_tokens or self.min_tokens):
             self._stats["skipped"] += 1
             return conversation
-
-        # 3. Identificar regiones protegidas
-        n = len(conversation)
-        head = min(self.protect_head, n // 2)
-        tail = min(self.protect_tail, n // 2)
-
-        # Asegurar que no se overlapeen
-        if head + tail >= n:
-            head = n // 3
-            tail = n // 3
-
-        compress_start = head
-        compress_end = n - tail
-
+        compress_start, compress_end = self._compute_compress_region(len(conversation))
         if compress_start >= compress_end:
             self._stats["skipped"] += 1
-            return conversation  # no hay region comprimible
-
-        # 4. Calcular cuantos tokens ahorrar
-        self._count_tokens_list(conversation[compress_start:compress_end])
+            return conversation
         savings_needed = total_tokens - (target_tokens or self.min_tokens)
         tokens_to_compress = savings_needed + self.summary_tokens
-
-        # 5. Siempre comprimir si la region tiene al menos 3 turns
-        #    (aunque no se alcance el target exacto, algo se ahorra)
         if (compress_end - compress_start) < 3:
             self._stats["skipped"] += 1
             return conversation
+        cut_point = self._find_cut_point(
+            conversation, compress_start, compress_end, tokens_to_compress,
+        )
+        compressed = self._build_compressed(conversation, compress_start, cut_point)
+        self._record_compression(conversation, compressed, total_tokens)
+        return compressed
 
-        # 6. Encontrar el punto optimo de compresion
-        # Comenzar desde el inicio de la region, acumular hasta tener savings
+    def _phase_allows_compaction(
+        self, conversation: list[dict[str, Any]], phase: str | None,
+    ) -> bool:
+        """Evalua rubric SelfCompact; registra skip si no permite comprimir."""
+        if phase is None:
+            return True
+        if phase in VALID_PHASES:
+            self._phase = phase
+        context_usage = self._estimate_context_usage(conversation)
+        if self.should_compact(self._phase, context_usage, len(conversation)):
+            return True
+        self._stats["skipped"] += 1
+        logger.debug(
+            "SelfCompact: skip compression (phase=%s, ctx=%.1f%%, turns=%d)",
+            self._phase, context_usage, len(conversation),
+        )
+        return False
+
+    def _compute_compress_region(self, n: int) -> tuple[int, int]:
+        """Calcula inicio y fin de la region media comprimible."""
+        head = min(self.protect_head, n // 2)
+        tail = min(self.protect_tail, n // 2)
+        if head + tail >= n:
+            head = n // 3
+            tail = n // 3
+        return head, n - tail
+
+    def _find_cut_point(
+        self, conversation: list[dict[str, Any]],
+        compress_start: int, compress_end: int, tokens_to_compress: int,
+    ) -> int:
+        """Encuentra el punto de corte optimo sin romper tool_call pairs."""
+        self._count_tokens_list(conversation[compress_start:compress_end])
         accumulated = 0
         cut_point = compress_start
-
         for i in range(compress_start, compress_end):
             tokens = self._count_tokens(str(conversation[i].get("content", "")))
             accumulated += tokens
             cut_point = i + 1
             if accumulated >= tokens_to_compress:
                 break
-
-        # Asegurar que cut_point no rompa un tool_call pair
-        # (no cortar entre tool_call y tool_response)
-        while cut_point < n - tail:
+        while cut_point < compress_end:
             role = conversation[cut_point].get("role", "")
             if role == "function" or role == "tool":
-                cut_point += 1  # mover el corte para incluir el tool response
+                cut_point += 1
             else:
                 break
+        return min(cut_point, compress_end)
 
-        cut_point = min(cut_point, compress_end)
-
-        # 7. Generar summary de la region comprimida
+    def _build_compressed(
+        self, conversation: list[dict[str, Any]],
+        compress_start: int, cut_point: int,
+    ) -> list[dict[str, Any]]:
+        """Construye la trayectoria con head, summary y tail protegidos."""
         summary = self._generate_summary(conversation[compress_start:cut_point])
-
-        # 8. Construir trayectoria comprimida
-        compressed = []
-        # Head (protegido)
-        for i in range(compress_start):
-            compressed.append(dict(conversation[i]))
-        # Summary (reemplaza la region media)
+        compressed = [dict(msg) for msg in conversation[:compress_start]]
         compressed.append({
             "role": "system",
             "content": f"[COMPRESSED] {summary}",
             "compressed": True,
             "original_turns": cut_point - compress_start,
         })
-        # Tail (protegido)
-        for i in range(cut_point, n):
-            compressed.append(dict(conversation[i]))
+        compressed.extend(dict(msg) for msg in conversation[cut_point:])
+        return compressed
 
-        # 9. Actualizar stats
+    def _record_compression(
+        self, conversation: list[dict[str, Any]],
+        compressed: list[dict[str, Any]], total_tokens: int,
+    ) -> None:
+        """Actualiza estadisticas y registra el resumen de la compresion."""
         compressed_tokens = self._count_tokens_list(compressed)
         saved = total_tokens - compressed_tokens
         self._stats["compressions"] += 1
         self._stats["total_tokens_saved"] += saved
-
         logger.debug(
             "Trajectory compressed: %d -> %d turns, %d -> %d tokens (%d%% savings)",
             len(conversation), len(compressed),
             total_tokens, compressed_tokens,
             int(saved / max(total_tokens, 1) * 100),
         )
-
-        return compressed
 
     def get_stats(self) -> dict[str, Any]:
         """Return compressor statistics."""

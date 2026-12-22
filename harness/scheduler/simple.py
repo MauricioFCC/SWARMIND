@@ -135,7 +135,13 @@ class SimpleScheduler(BaseScheduler, JobStore):
 
             try:
                 next_dt = datetime.datetime.fromisoformat(job.next_run)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as exc:
+                _pkg.logger.debug(
+                    "scheduler: next_run invalido para job '%s' (%r): %s",
+                    job.name,
+                    job.next_run,
+                    exc,
+                )
                 continue
 
             if now >= next_dt:

@@ -73,101 +73,71 @@ class _InspectMixin:
         current = _get_current_collections()
         return detect_format(db_path, current)
 
-    def get_stats(self, db_path: str | None = None) -> dict[str, Any]:
-        """
-        Estadisticas de una base LanceDB.
+    def _empty_stats(self, path: str, error: str) -> dict[str, Any]:
+        """Retorna estadisticas vacias con el error indicado."""
+        return {
+            "total_chunks": 0,
+            "collections": [],
+            "size_bytes": 0,
+            "size_human": "0 B",
+            "last_modified": "",
+            "path": path,
+            "error": error,
+        }
 
-        Args:
-            db_path: Ruta a la BD (default: target_dir = harness/db/lancedb/).
-
-        Returns:
-            Dict con: total_chunks, collections[], size_bytes, size_human,
-            last_modified, path.
-        """
-        path = db_path or self.target_dir
-        db_path_obj = Path(path)
-
-        if not db_path_obj.exists():
-            return {
-                "total_chunks": 0,
-                "collections": [],
-                "size_bytes": 0,
-                "size_human": "0 B",
-                "last_modified": "",
-                "path": path,
-                "error": "Base de datos no encontrada",
-            }
-
-        lancedb = self._import_lancedb()
-        if lancedb is None:
-            return {
-                "total_chunks": 0,
-                "collections": [],
-                "size_bytes": 0,
-                "size_human": "0 B",
-                "last_modified": "",
-                "path": path,
-                "error": "LanceDB no instalado",
-            }
-
+    def _collect_collection_stats(
+        self, db: Any, name: str
+    ) -> tuple[dict[str, Any], int]:
+        """Extrae estadisticas de una coleccion; retorna (info, count)."""
         try:
-            db = lancedb.connect(str(db_path_obj))
+            tbl = db.open_table(name)
+            count = tbl.count_rows()
+            last_up = ""
+            if count > 0:
+                try:
+                    last_row = tbl.head(count).to_pylist()[-1]
+                    last_up = last_row.get("created_at", "")
+                except Exception as _exc:  # noqa: BLE001
+                    logger.warning("migrate_engine: %s", _exc)
+            return {"name": name, "count": count, "last_updated": last_up}, count
         except Exception as exc:  # noqa: BLE001
-            return {
-                "total_chunks": 0,
-                "collections": [],
-                "size_bytes": 0,
-                "size_human": "0 B",
-                "last_modified": "",
-                "path": path,
-                "error": str(exc),
-            }
+            return {"name": name, "count": -1, "error": str(exc)}, 0
 
-        tables = db.list_tables().tables
-        total_chunks = 0
-        collections_info: list[dict[str, Any]] = []
-
-        for name in sorted(tables):
-            try:
-                tbl = db.open_table(name)
-                count = tbl.count_rows()
-                total_chunks += count
-                last_up = ""
-                if count > 0:
-                    try:
-                        last_row = tbl.head(count).to_pylist()[-1]
-                        last_up = last_row.get("created_at", "")
-                    except Exception as _exc:  # noqa: BLE001
-                        logger.warning("migrate_engine: %s", _exc)
-                collections_info.append(
-                    {
-                        "name": name,
-                        "count": count,
-                        "last_updated": last_up,
-                    }
-                )
-            except Exception as exc:  # noqa: BLE001
-                collections_info.append(
-                    {
-                        "name": name,
-                        "count": -1,
-                        "error": str(exc),
-                    }
-                )
-
-        # Tamano en disco
-        size_bytes = sum(f.stat().st_size for f in db_path_obj.rglob("*") if f.is_file())
-
-        # Ultima modificacion
+    def _disk_size_and_last_modified(
+        self, db_path_obj: Path
+    ) -> tuple[int, str]:
+        """Calcula tamano total en disco y ultima modificacion ISO."""
+        files = [f for f in db_path_obj.rglob("*") if f.is_file()]
+        size_bytes = sum(f.stat().st_size for f in files)
+        mod_times = [f.stat().st_mtime for f in files]
         last_modified = ""
-        mod_times = [
-            f.stat().st_mtime for f in db_path_obj.rglob("*") if f.is_file()
-        ]
         if mod_times:
             last_modified = datetime.fromtimestamp(
                 max(mod_times), tz=UTC
             ).isoformat()
+        return size_bytes, last_modified
 
+    def get_stats(self, db_path: str | None = None) -> dict[str, Any]:
+        """Estadisticas de una base LanceDB."""
+        path = db_path or self.target_dir
+        db_path_obj = Path(path)
+        if not db_path_obj.exists():
+            return self._empty_stats(path, "Base de datos no encontrada")
+        lancedb = self._import_lancedb()
+        if lancedb is None:
+            return self._empty_stats(path, "LanceDB no instalado")
+        try:
+            db = lancedb.connect(str(db_path_obj))
+        except Exception as exc:  # noqa: BLE001
+            return self._empty_stats(path, str(exc))
+        tables = db.list_tables().tables
+        total_chunks = 0
+        collections_info: list[dict[str, Any]] = []
+        for name in sorted(tables):
+            info, count = self._collect_collection_stats(db, name)
+            total_chunks += count
+            collections_info.append(info)
+        size_bytes, last_modified = self._disk_size_and_last_modified(db_path_obj)
         return {
             "total_chunks": total_chunks,
             "collections": collections_info,

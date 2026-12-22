@@ -238,8 +238,11 @@ def _interactive_mode() -> None:
     """Modo chat continuo con historial."""
     try:
         import readline  # noqa: F401
-    except ImportError:
-        pass
+    except ImportError as exc:
+        logger.debug(
+            "delegate: WHAT=readline no disponible; WHY=%s; WHERE=_interactive_mode",
+            exc,
+        )
 
     logger.info("=" * 72)
     logger.info("  Modo interactivo — Escribe tu tarea o 'exit' para salir.")

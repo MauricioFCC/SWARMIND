@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import subprocess
 import sys
 import time
@@ -38,6 +39,8 @@ from harness.quality.playbooks import render_plan, select_playbook
 from harness.quality.review_rules import render_findings
 from harness.quality.review_rules import scan_paths as scan_reviews
 from harness.validation.blind_review import build_blind_packet, render_markdown
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -317,8 +320,11 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     """
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
+    except (AttributeError, ValueError) as exc:
+        logger.debug(
+            "swarmind: stdout no reconfigurable a utf-8 (%s); salida por defecto",
+            exc,
+        )
     args = _parser().parse_args(argv)
     return int(args.func(args, runner))
 

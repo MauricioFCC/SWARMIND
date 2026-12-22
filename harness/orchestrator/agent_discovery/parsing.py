@@ -8,11 +8,14 @@ de campos desde filename y contenido.
 from __future__ import annotations
 
 import functools
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from .keywords import _CAPABILITY_KEYWORDS, _DOMAIN_KEYWORDS
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Path resolution
@@ -41,7 +44,12 @@ def _try_import_yaml():
     try:
         import yaml  # type: ignore
         return yaml
-    except ImportError:
+    except ImportError as exc:
+        logger.debug(
+            "agent_discovery: WHAT=yaml no disponible; WHY=%s; "
+            "WHERE=_try_import_yaml",
+            exc,
+        )
         return None
 
 
@@ -70,7 +78,13 @@ def _parse_frontmatter(content: str, filename: str) -> dict[str, Any] | None:
 
     try:
         fm = yaml_module.safe_load(yaml_str)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "agent_discovery: WHAT=frontmatter YAML invalido; WHY=%s; "
+            "WHERE=_parse_frontmatter; archivo=%s",
+            exc,
+            filename,
+        )
         return None
 
     if not isinstance(fm, dict):
@@ -208,7 +222,13 @@ def parse_agent_profile(md_file: Path) -> dict[str, Any] | None:
 
     try:
         content = source_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "agent_discovery: WHAT=no se pudo leer perfil; WHY=%s; "
+            "WHERE=parse_agent_profile; archivo=%s",
+            exc,
+            source_path,
+        )
         return None
 
     filename_stem = md_file.stem

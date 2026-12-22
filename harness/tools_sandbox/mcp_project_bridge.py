@@ -63,8 +63,12 @@ class ProjectRegistry:
         if path.exists():
             try:
                 return json.loads(path.read_text(encoding='utf-8'))
-            except (OSError, json.JSONDecodeError):
-                pass
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.debug(
+                    "mcp_project_bridge: no se pudo leer %s (%s); datos por defecto",
+                    path,
+                    exc,
+                )
         return {'project': project, 'updated_at': None, 'record_count': 0, 'records': []}
 
     def _save(self, project: str, data: dict[str, Any]) -> None:

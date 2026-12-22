@@ -550,8 +550,13 @@ class AgentDispatcher:
                 success=success, agent_role=agent_role,
                 state_snapshot=state_snapshot,
             )
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "agent_dispatcher: WHAT=no se pudo registrar outcome de skill; "
+                "WHY=%s; WHERE=AgentDispatcher.record_skill_outcome; skill=%s",
+                exc,
+                skill_name,
+            )
 
     def _record_dispatch_telemetry(self, task_description: str, skill_context: str) -> None:
         """Registra el uso de tokens del dispatch (FR-2, best-effort).

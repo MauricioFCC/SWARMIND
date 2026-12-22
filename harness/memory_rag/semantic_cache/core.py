@@ -106,57 +106,74 @@ class SemanticCache(_SemanticCacheOpsMixin):
     # ------------------------------------------------------------------
 
     def get(
-        self,
-        prompt: str,
-        agent_role: str = "*",
-        threshold: float | None = None,
+        self, prompt: str, agent_role: str = "*", threshold: float | None = None,
     ) -> str | None:
-        """
-        Buscar respuesta cacheada para un prompt.
-
-        Args:
-            prompt: El prompt del agente.
-            agent_role: Rol del agente (para filtrado opcional).
-            threshold: Umbral para esta busqueda (usa el default si None).
+        """Buscar respuesta cacheada para un prompt.
 
         Returns:
             La respuesta cacheada o None si no hay match.
         """
         self._stats["total_requests"] += 1
-        effective_threshold = threshold if threshold is not None else self._threshold
-        if self._adaptive is not None:
-            effective_threshold = max(
-                effective_threshold, self._adaptive.threshold_for(prompt)
-            )
+        effective_threshold = self._effective_threshold(prompt, threshold)
+        exact = self._try_exact_hit(prompt, agent_role)
+        if exact is not None:
+            return exact
+        return self._find_similar_hit(prompt, agent_role, effective_threshold)
 
-        # 1. Hash exacto (cache hit perfecto, mas rapido)
+    def _effective_threshold(self, prompt: str, threshold: float | None) -> float:
+        """Calcula umbral efectivo aplicando aprendizaje adaptativo si existe."""
+        effective = threshold if threshold is not None else self._threshold
+        if self._adaptive is not None:
+            effective = max(effective, self._adaptive.threshold_for(prompt))
+        return effective
+
+    def _try_exact_hit(self, prompt: str, agent_role: str) -> str | None:
+        """Busca hit por hash exacto; retorna la respuesta o None."""
         exact_hash = self._cache_key(prompt)
         exact_result = self._search_exact(exact_hash, agent_role)
         if exact_result is not None:
             response, entry = exact_result
             if self._fail_closed and not entry.metadata.get("verified"):
-                # Fail-closed: el hit exacto no esta verificado; se evalua por
-                # similitud (que aplica el mismo filtro) o se trata como miss.
                 exact_result = None
-        if exact_result is not None:
-            response, entry = exact_result
-            if entry.is_expired():
-                self._stats["expired"] += 1
-                self._delete_entry(entry.prompt_hash)
-                logger.debug("Cache entry expired (hash=%s)", exact_hash[:8])
-            else:
-                self._stats["hits"] += 1
-                self._update_hit_count(entry)
-                logger.debug(
-                    "SemanticCache EXACT HIT (hash=%s, agent=%s)",
-                    exact_hash[:8], agent_role,
-                )
-                return response
+        if exact_result is None:
+            return None
+        response, entry = exact_result
+        if entry.is_expired():
+            self._stats["expired"] += 1
+            self._delete_entry(entry.prompt_hash)
+            logger.debug("Cache entry expired (hash=%s)", exact_hash[:8])
+            return None
+        self._stats["hits"] += 1
+        self._update_hit_count(entry)
+        logger.debug(
+            "SemanticCache EXACT HIT (hash=%s, agent=%s)",
+            exact_hash[:8], agent_role,
+        )
+        return response
 
-        # 2. Busqueda por similitud semantica
+    def _find_similar_hit(
+        self, prompt: str, agent_role: str, effective_threshold: float,
+    ) -> str | None:
+        """Busca respuesta por similitud semantica con post-filtros."""
+        results = self._query_similarity(prompt)
+        if results is None:
+            return None
+        for result in results:
+            score = self._normalize_similarity(result.get("score", 0.0))
+            meta = result.get("metadata", {})
+            if not self._is_valid_similar_hit(meta, score, effective_threshold, agent_role):
+                continue
+            response = self._try_similar_entry(meta, prompt, agent_role, score)
+            if response is not None:
+                return response
+        self._stats["misses"] += 1
+        return None
+
+    def _query_similarity(self, prompt: str) -> list[dict[str, Any]] | None:
+        """Embebe el prompt y consulta similitud; retorna None si falla."""
         query_vec = self._embedding_fn(prompt)
         try:
-            results = self._store.search(
+            return self._store.search(
                 COLLECTION_SEMANTIC_CACHE,
                 query_vec,
                 top_k=10,
@@ -166,65 +183,50 @@ class SemanticCache(_SemanticCacheOpsMixin):
             self._stats["misses"] += 1
             return None
 
-        # 3. Evaluar resultados (con post-filter por agent_role)
-        for result in results:
-            raw_score = result.get("score", 0.0)
-            score = self._normalize_similarity(raw_score)
-            if score < effective_threshold:
-                continue
+    def _is_valid_similar_hit(
+        self, meta: Any, score: float, effective_threshold: float, agent_role: str,
+    ) -> bool:
+        """Valida umbral, metadatos, version, fail-closed y agent_role."""
+        if score < effective_threshold or not isinstance(meta, dict):
+            return False
+        if str(meta.get("dataset_version", "")) != str(self._dataset_version):
+            return False
+        if self._fail_closed and not meta.get("verified"):
+            return False
+        result_role = meta.get("agent_role", "*")
+        if agent_role != "*" and result_role not in (agent_role, "*"):
+            return False
+        return bool(meta.get("response", ""))
 
-            meta = result.get("metadata", {})
-            if not isinstance(meta, dict):
-                continue
-
-            # Version-keyed invalidation: entradas de otra version no se sirven.
-            if str(meta.get("dataset_version", "")) != str(self._dataset_version):
-                continue
-
-            # Politica fail-closed: solo se sirven respuestas verificadas.
-            if self._fail_closed and not meta.get("verified"):
-                continue
-
-            # Post-filter: agent_role
-            result_role = meta.get("agent_role", "*")
-            if agent_role != "*" and result_role not in (agent_role, "*"):
-                continue
-
-            response = meta.get("response", "")
-            if not response:
-                continue
-
-            # Verificar expiracion
-            created_at = meta.get("created_at", "")
-            ttl = meta.get("ttl_seconds", self._default_ttl)
-            if self._is_expired(created_at, ttl):
-                self._stats["expired"] += 1
-                prompt_hash = meta.get("prompt_hash", "")
-                if prompt_hash:
-                    self._delete_entry(prompt_hash)
-                continue
-
-            # Cache hit!
-            self._stats["hits"] += 1
+    def _try_similar_entry(
+        self, meta: dict[str, Any], prompt: str, agent_role: str, score: float,
+    ) -> str | None:
+        """Evalua expiracion y registra hit de similitud si procede."""
+        created_at = meta.get("created_at", "")
+        ttl = meta.get("ttl_seconds", self._default_ttl)
+        if self._is_expired(created_at, ttl):
+            self._stats["expired"] += 1
             prompt_hash = meta.get("prompt_hash", "")
             if prompt_hash:
-                self._update_hit_count(
-                    CacheEntry(
-                        prompt_hash=prompt_hash,
-                        prompt_text=prompt,
-                        response=response,
-                        agent_role=agent_role,
-                    )
+                self._delete_entry(prompt_hash)
+            return None
+        response = meta.get("response", "")
+        self._stats["hits"] += 1
+        prompt_hash = meta.get("prompt_hash", "")
+        if prompt_hash:
+            self._update_hit_count(
+                CacheEntry(
+                    prompt_hash=prompt_hash,
+                    prompt_text=prompt,
+                    response=response,
+                    agent_role=agent_role,
                 )
-
-            logger.debug(
-                "SemanticCache SIMILARITY HIT (score=%.4f, agent=%s)",
-                score, agent_role,
             )
-            return response
-
-        self._stats["misses"] += 1
-        return None
+        logger.debug(
+            "SemanticCache SIMILARITY HIT (score=%.4f, agent=%s)",
+            score, agent_role,
+        )
+        return response
 
     def set(
         self,

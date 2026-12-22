@@ -206,8 +206,8 @@ class HITLGuard:
             logger.info("  ❌ Accion RECHAZADA.")
             try:
                 user_feedback = input("  Feedback opcional para el agente: ").strip()
-            except (EOFError, KeyboardInterrupt):
-                pass
+            except (EOFError, KeyboardInterrupt) as exc:
+                logger.debug("hitl_guard: sin feedback opcional (%s)", exc)
         else:
             # Timeout or invalid input → deny (fail-safe)
             approved = False

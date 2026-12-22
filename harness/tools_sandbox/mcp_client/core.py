@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from .connection import _ConnectionMixin
 from .mcp_types import (
@@ -58,106 +58,110 @@ class MCPClient(_ConnectionMixin, _ToolsMixin):
     # Tool execution
     # ------------------------------------------------------------------
 
+    def _run_tool_http(
+        self,
+        tool_name: str,
+        params: dict[str, Any],
+        timeout: int | None,
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Envia tools/call por HTTP JSON-RPC y retorna el JSON decodificado."""
+        import requests
+
+        payload = self._make_request(
+            "tools/call",
+            {
+                "name": tool_name,
+                "arguments": params,
+            },
+            request_id=request_id,
+        )
+        timeout_s = timeout or self._default_timeout
+        resp = requests.post(
+            f"{self._server_url}/jsonrpc",
+            json=payload,
+            timeout=timeout_s,
+            headers=self._http_headers("tools/call"),
+        )
+        resp.raise_for_status()
+        return cast(dict[str, Any], resp.json())
+
+    def _extract_tool_output(self, content: list[Any]) -> Any:
+        """Extrae el primer texto del contenido o retorna el array completo."""
+        output = None
+        for item in content:
+            if item.get("type") == "text":
+                output = item.get("text", "")
+                break
+        if output is None and content:
+            output = content
+        return output
+
+    def _build_error_result(
+        self,
+        tool_name: str,
+        request_id: str,
+        duration_ms: float,
+        error: str,
+    ) -> MCPResult:
+        """Construye un MCPResult de error con la duracion indicada."""
+        return MCPResult(
+            success=False,
+            output=None,
+            tool_name=tool_name,
+            server_name=self._server_url or "",
+            duration_ms=round(duration_ms, 2),
+            error=error,
+            request_id=request_id,
+        )
+
+    def _build_tool_result(
+        self,
+        tool_name: str,
+        request_id: str,
+        data: dict[str, Any],
+        elapsed: float,
+    ) -> MCPResult:
+        """Interpreta la respuesta JSON-RPC y construye el MCPResult."""
+        if data.get("error"):
+            return self._build_error_result(
+                tool_name, request_id, elapsed, str(data["error"])
+            )
+        result = data.get("result", {})
+        output = self._extract_tool_output(result.get("content", []))
+        is_error = result.get("isError", False)
+        return MCPResult(
+            success=not is_error,
+            output=output,
+            tool_name=tool_name,
+            server_name=self._server_url or "",
+            duration_ms=round(elapsed, 2),
+            error=None if not is_error else "Tool returned error",
+            request_id=request_id,
+        )
+
     def execute_tool(
         self,
         tool_name: str,
         params: dict[str, Any],
         timeout: int | None = None,
     ) -> MCPResult:
-        """
-        Execute a tool on the MCP server.
-
-        Args:
-            tool_name: Name of the tool to execute.
-            params: Parameters to pass to the tool.
-            timeout: Optional per-call timeout (overrides default).
-
-        Returns:
-            ``MCPResult`` with execution details.
-        """
+        """Execute a tool on the MCP server."""
         start = time.perf_counter()
         request_id = uuid.uuid4().hex[:12]
-
         if not self._connected or not self._server_url:
             elapsed = (time.perf_counter() - start) * 1000
-            return MCPResult(
-                success=False,
-                output=None,
-                tool_name=tool_name,
-                server_name=self._server_url or "",
-                duration_ms=round(elapsed, 2),
-                error="Not connected to MCP server",
-                request_id=request_id,
+            return self._build_error_result(
+                tool_name, request_id, elapsed, "Not connected to MCP server"
             )
-
         try:
-            import requests
-
-            payload = self._make_request(
-                "tools/call",
-                {
-                    "name": tool_name,
-                    "arguments": params,
-                },
-                request_id=request_id,
-            )
-
-            timeout_s = timeout or self._default_timeout
-            resp = requests.post(
-                f"{self._server_url}/jsonrpc",
-                json=payload,
-                timeout=timeout_s,
-                headers=self._http_headers("tools/call"),
-            )
-            resp.raise_for_status()
-            data = resp.json()
-
+            data = self._run_tool_http(tool_name, params, timeout, request_id)
             elapsed = (time.perf_counter() - start) * 1000
-
-            if data.get("error"):
-                return MCPResult(
-                    success=False,
-                    output=None,
-                    tool_name=tool_name,
-                    server_name=self._server_url,
-                    duration_ms=round(elapsed, 2),
-                    error=str(data["error"]),
-                    request_id=request_id,
-                )
-
-            result = data.get("result", {})
-            content = result.get("content", [])
-            is_error = result.get("isError", False)
-
-            # Extract text content
-            output = None
-            for item in content:
-                if item.get("type") == "text":
-                    output = item.get("text", "")
-                    break
-            if output is None and content:
-                output = content  # fallback: return full content array
-
-            return MCPResult(
-                success=not is_error,
-                output=output,
-                tool_name=tool_name,
-                server_name=self._server_url,
-                duration_ms=round(elapsed, 2),
-                error=None if not is_error else "Tool returned error",
-                request_id=request_id,
-            )
-
+            return self._build_tool_result(tool_name, request_id, data, elapsed)
         except Exception as exc:  # noqa: BLE001
             elapsed = (time.perf_counter() - start) * 1000
-            return MCPResult(
-                success=False,
-                output=None,
-                tool_name=tool_name,
-                server_name=self._server_url or "",
-                duration_ms=round(elapsed, 2),
-                error=str(exc),
-                request_id=request_id,
+            return self._build_error_result(
+                tool_name, request_id, elapsed, str(exc)
             )
 
     # ------------------------------------------------------------------

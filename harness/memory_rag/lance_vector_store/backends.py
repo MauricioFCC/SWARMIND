@@ -41,7 +41,12 @@ class _LanceDBBackendMixin:
         try:
             import lancedb  # type: ignore[import-untyped]
             return lancedb
-        except ImportError:
+        except ImportError as exc:
+            logger.debug(
+                "lance_backend: WHAT=lancedb no disponible; WHY=%s; "
+                "WHERE=_try_import_lancedb",
+                exc,
+            )
             return None
 
     def _ensure_lancedb_collections(self) -> None:
@@ -91,7 +96,13 @@ class _LanceDBBackendMixin:
         """Falla con mensaje accionable si el embedding no encaja en la tabla."""
         try:
             vector_type = tbl.schema.field("vector").type
-        except (AttributeError, KeyError, TypeError):
+        except (AttributeError, KeyError, TypeError) as exc:
+            logger.debug(
+                "lance_backend: WHAT=no se pudo inferir tipo de vector; WHY=%s; "
+                "WHERE=_check_vector_dim; collection=%s",
+                exc,
+                collection,
+            )
             return
         expected = getattr(vector_type, "list_size", None)
         if expected and int(expected) != int(dim):

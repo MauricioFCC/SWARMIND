@@ -202,22 +202,10 @@ class ScopeAnalyzer:
         """Retorna nombre descriptivo del template segun scope."""
         return f"dynamic_{scope.level}_{scope.builders_needed}b_{scope.guardians_needed}g"
 
-    def generate_subtasks(self, scope: ScopeEstimate, base_id: int = 0) -> list[dict]:
-        """
-        Genera subtareas dinamicamente segun el alcance.
-        Usa indices (0-based) para dependencias, como los templates estaticos.
-
-        Args:
-            scope: Estimacion del alcance.
-            base_id: Ignorado (usamos indices 0-based para compatibilidad).
-
-        Returns:
-            Lista de dicts de subtareas con deps por indice.
-        """
-        subtasks = []
-        idx = 0  # indice 0-based para deps
-
-        # Nivel 0: PLAN (coordinador)
+    def _append_plan_and_scientist(
+        self, subtasks: list[dict], scope: ScopeEstimate
+    ) -> tuple[int, int]:
+        """Agrega subtareas de PLAN y SCIENTIST; retorna (plan_idx, next_idx)."""
         subtasks.append({
             "agent": "coordinator",
             "description": f"PLAN: dividir trabajo en {scope.builders_needed} modulos + tests + docs",
@@ -225,10 +213,8 @@ class ScopeAnalyzer:
             "expected_output": "Plan de trabajo",
             "confidence_impact": "critical",
         })
-        plan_idx = idx
-        idx += 1
-
-        # Nivel 0: SCIENTIST (paralelo con plan)
+        plan_idx = 0
+        idx = 1
         if scope.need_scientist:
             subtasks.append({
                 "agent": "scientist",
@@ -238,13 +224,22 @@ class ScopeAnalyzer:
                 "confidence_impact": "critical",
             })
             idx += 1
+        return plan_idx, idx
 
-        # Nivel 1: BUILDERS (dependen del plan, paralelos entre si)
-        builder_indices = []
+    def _append_builder_subtasks(
+        self,
+        subtasks: list[dict],
+        scope: ScopeEstimate,
+        idx: int,
+        plan_idx: int,
+    ) -> tuple[list[int], int]:
+        """Agrega subtareas de builders; retorna (indices, siguiente_idx)."""
+        builder_indices: list[int] = []
         builder_names = ["CORE", "API", "DB", "MOD1", "MOD2", "MOD3", "MOD4", "MOD5"]
-        builder_paths = ["src/core/", "src/api/", "src/db/",
-                        "src/mod1/", "src/mod2/", "src/mod3/", "src/mod4/", "src/mod5/"]
-
+        builder_paths = [
+            "src/core/", "src/api/", "src/db/",
+            "src/mod1/", "src/mod2/", "src/mod3/", "src/mod4/", "src/mod5/",
+        ]
         for i in range(scope.builders_needed):
             builder_indices.append(idx)
             name = builder_names[i] if i < len(builder_names) else f"MOD{i+1}"
@@ -257,53 +252,81 @@ class ScopeAnalyzer:
                 "confidence_impact": "critical",
             })
             idx += 1
+        return builder_indices, idx
 
-        # Nivel 1: GUARDIAN-TESTS
-        guardian_test_idx = None
-        if scope.guardians_needed >= 1:
-            guardian_test_idx = idx
-            subtasks.append({
-                "agent": "guardian",
-                "description": f"TESTS: escribir tests en tests/ para {scope.builders_needed} modulos",
-                "deps": [plan_idx],
-                "expected_output": f"Tests en tests/ cubriendo {scope.builders_needed} modulos",
-                "confidence_impact": "validation",
-            })
-            idx += 1
+    def _append_guardian_test_subtask(
+        self,
+        subtasks: list[dict],
+        scope: ScopeEstimate,
+        idx: int,
+        plan_idx: int,
+    ) -> tuple[int | None, int]:
+        """Agrega la subtarea GUARDIAN-TESTS si aplica."""
+        if scope.guardians_needed < 1:
+            return None, idx
+        guardian_test_idx = idx
+        subtasks.append({
+            "agent": "guardian",
+            "description": f"TESTS: escribir tests en tests/ para {scope.builders_needed} modulos",
+            "deps": [plan_idx],
+            "expected_output": f"Tests en tests/ cubriendo {scope.builders_needed} modulos",
+            "confidence_impact": "validation",
+        })
+        return guardian_test_idx, idx + 1
 
-        # Nivel 1: GUARDIAN-DOCS
-        if scope.guardians_needed >= 2:
-            subtasks.append({
-                "agent": "guardian",
-                "description": "DOCS: documentar modulos y ejemplos de uso",
-                "deps": [plan_idx],
-                "expected_output": "Docs en ES-UTF8",
-                "confidence_impact": "neutral",
-            })
-            idx += 1
+    def _append_guardian_docs_subtask(
+        self,
+        subtasks: list[dict],
+        scope: ScopeEstimate,
+        idx: int,
+        plan_idx: int,
+    ) -> int:
+        """Agrega la subtarea GUARDIAN-DOCS si hay al menos 2 guardianes."""
+        if scope.guardians_needed < 2:
+            return idx
+        subtasks.append({
+            "agent": "guardian",
+            "description": "DOCS: documentar modulos y ejemplos de uso",
+            "deps": [plan_idx],
+            "expected_output": "Docs en ES-UTF8",
+            "confidence_impact": "neutral",
+        })
+        return idx + 1
 
-        # Nivel 2: BUGFIX
-        if scope.need_bugfix:
-            deps = list(builder_indices)
-            if guardian_test_idx is not None:
-                deps.append(guardian_test_idx)
-            subtasks.append({
-                "agent": "guardian",
-                "description": "BUGFIX: ejecutar tests, identificar fallos y corregir",
-                "deps": deps,
-                "expected_output": "Tests verdes, bugs corregidos",
-                "confidence_impact": "validation",
-            })
-            idx += 1
+    def _append_bugfix_subtask(
+        self,
+        subtasks: list[dict],
+        scope: ScopeEstimate,
+        builder_indices: list[int],
+        guardian_test_idx: int | None,
+    ) -> None:
+        """Agrega la subtarea BUGFIX si el alcance la requiere."""
+        if not scope.need_bugfix:
+            return
+        deps = list(builder_indices)
+        if guardian_test_idx is not None:
+            deps.append(guardian_test_idx)
+        subtasks.append({
+            "agent": "guardian",
+            "description": "BUGFIX: ejecutar tests, identificar fallos y corregir",
+            "deps": deps,
+            "expected_output": "Tests verdes, bugs corregidos",
+            "confidence_impact": "validation",
+        })
 
-        # Nivel 3: CONSOLIDAR
+    def _append_consolidation_subtask(
+        self,
+        subtasks: list[dict],
+        scope: ScopeEstimate,
+        builder_indices: list[int],
+        guardian_test_idx: int | None,
+    ) -> None:
+        """Agrega la subtarea final CONSOLIDAR con sus dependencias."""
         consol_deps = list(builder_indices)
         if scope.need_scientist:
-            # scientist index = 1 (despues de plan)
             consol_deps.append(1)
         if guardian_test_idx is not None:
             consol_deps.append(guardian_test_idx)
-
         subtasks.append({
             "agent": "coordinator",
             "description": "CONSOLIDAR: integrar modulos, tests y documentacion",
@@ -312,4 +335,21 @@ class ScopeAnalyzer:
             "confidence_impact": "critical",
         })
 
+    def generate_subtasks(self, scope: ScopeEstimate, base_id: int = 0) -> list[dict]:
+        """Genera subtareas dinamicamente segun el alcance (indices 0-based)."""
+        subtasks: list[dict] = []
+        plan_idx, idx = self._append_plan_and_scientist(subtasks, scope)
+        builder_indices, idx = self._append_builder_subtasks(
+            subtasks, scope, idx, plan_idx
+        )
+        guardian_test_idx, idx = self._append_guardian_test_subtask(
+            subtasks, scope, idx, plan_idx
+        )
+        idx = self._append_guardian_docs_subtask(subtasks, scope, idx, plan_idx)
+        self._append_bugfix_subtask(
+            subtasks, scope, builder_indices, guardian_test_idx
+        )
+        self._append_consolidation_subtask(
+            subtasks, scope, builder_indices, guardian_test_idx
+        )
         return subtasks

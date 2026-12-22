@@ -379,5 +379,11 @@ class _VectorOpsMixin:
         """
         try:
             return self._get_collection_dimension(name)
-        except CollectionNotFoundError:
+        except CollectionNotFoundError as exc:
+            logger.debug(
+                "sqlite_vec: WHAT=coleccion inexistente; WHY=%s; "
+                "WHERE=_get_collection_dimension_safe; collection=%s",
+                exc,
+                name,
+            )
             return None

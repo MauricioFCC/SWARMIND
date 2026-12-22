@@ -7,6 +7,18 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.121 — SP-18 cerrado, 71 excepts y IST completo)
+
+- **SP-18 cerrado**: 5 módulos >900LC divididos en fachada + submódulos
+  ≤450LC (`ruscadb_store`, `sandbox_executor`, `ruscadb`, `local_models`,
+  `routing_mutation`); 0 funciones no-test >100LC; F3 69→64, F5 915→871.
+- **SP-13 cerrado**: 71 `except` silenciosos corregidos con logging;
+  baseline `silent_except` en 0.
+- **IST 2026**: texto completo (18 páginas) descargado/extraído y verificado.
+- **Pendiente honesto**: umbral mutación `memory_rag` 0.48 (6056 mutantes
+  AST, campaña completa no ejecutada; meta 70% no alcanzada); 64 módulos
+  >500LC y 871 funciones >30LC legacy; 20 mixins con `# mypy: ignore-errors`.
+
 ### Estado 2026-12-22 (Ciclo 11.120 — Strangler lote 2, SP-18 parcial)
 
 - **SP-18 lote 2**: `VisualAnomalyDetector.scan` 132→≤30LC y

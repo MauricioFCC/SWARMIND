@@ -85,7 +85,11 @@ def _age_days(stamp: Any, now: dt.datetime) -> float | None:
     elif isinstance(stamp, str) and stamp:
         try:
             moment = dt.datetime.fromisoformat(stamp)
-        except ValueError:
+        except ValueError as exc:
+            logger.debug(
+                "memory_heat: WHAT=timestamp ISO invalido; WHY=%s; WHERE=_age_days",
+                exc,
+            )
             return None
     else:
         return None

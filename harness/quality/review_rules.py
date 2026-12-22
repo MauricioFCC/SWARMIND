@@ -17,11 +17,14 @@ sin AST, sin dependencias.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: Extensiones que se escanean por defecto.
 SCAN_SUFFIXES = (".py",)
@@ -246,7 +249,8 @@ def scan_paths(roots: Iterable[Path | str], rules: Sequence[ReviewRule] = DEFAUL
     for path in _iter_python_files(Path(root) for root in roots):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            logger.debug("review_rules: no se pudo leer %s: %s", path, exc)
             continue
         findings.extend(scan_text(path.as_posix(), text, rules))
     return sorted(findings, key=lambda item: (item.path, item.line, item.rule_id))

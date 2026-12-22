@@ -61,37 +61,9 @@ class MetaClaw(_SelectionMixin):
                                 success=True, latency=2.3, cost=450)
     """
 
-    def __init__(
-        self,
-        alpha_prior: float = ALPHA_PRIOR,
-        beta_prior: float = BETA_PRIOR,
-        window_size: int = DEFAULT_WINDOW_SIZE,
-        task_vector_dim: int = TASK_VECTOR_DIM,
-        learning_rate: float = 0.1,
-        exploration_rate: float = 0.15,
-    ) -> None:
-        """Inicializa el meta-aprendiz MetaClaw.
-
-        Args:
-            alpha_prior: Hiperparametro alpha de la distribucion Beta
-                prior. Default: 1.0.
-            beta_prior: Hiperparametro beta de la distribucion Beta
-                prior. Default: 1.0.
-            window_size: Tamano de la ventana deslizante para metricas
-                de rendimiento. Default: 100.
-            task_vector_dim: Dimension del vector de embedding de tarea.
-                Default: 16.
-            learning_rate: Tasa de aprendizaje para actualizacion de
-                pesos. Default: 0.1.
-            exploration_rate: Probabilidad de exploracion aleatoria.
-                Default: 0.15.
-
-        Raises:
-            ValueError: Si alpha_prior <= 0, beta_prior <= 0,
-                window_size < 10, task_vector_dim < 4,
-                learning_rate fuera de [0, 1], o exploration_rate
-                fuera de [0, 1].
-        """
+    @staticmethod
+    def _validate_beta_priors(alpha_prior: float, beta_prior: float) -> None:
+        """Valida que los priors Beta sean positivos."""
         if alpha_prior <= 0:
             raise ValueError(
                 f"WHAT: alpha_prior={alpha_prior} <= 0. "
@@ -104,6 +76,12 @@ class MetaClaw(_SelectionMixin):
                 f"WHY: El prior Beta requiere parametros positivos. "
                 f"WHERE: MetaClaw.__init__"
             )
+
+    @staticmethod
+    def _validate_window_and_dim(
+        window_size: int, task_vector_dim: int
+    ) -> None:
+        """Valida window_size y task_vector_dim minimos."""
         if window_size < 10:
             raise ValueError(
                 f"WHAT: window_size={window_size} < 10. "
@@ -116,6 +94,12 @@ class MetaClaw(_SelectionMixin):
                 f"WHY: El vector de tarea debe tener al menos 4 dimensiones. "
                 f"WHERE: MetaClaw.__init__"
             )
+
+    @staticmethod
+    def _validate_rates(
+        learning_rate: float, exploration_rate: float
+    ) -> None:
+        """Valida learning_rate y exploration_rate en [0, 1]."""
         if not 0.0 <= learning_rate <= 1.0:
             raise ValueError(
                 f"WHAT: learning_rate={learning_rate} fuera de [0, 1]. "
@@ -129,82 +113,68 @@ class MetaClaw(_SelectionMixin):
                 f"WHERE: MetaClaw.__init__"
             )
 
+    def _init_state(
+        self,
+        alpha_prior: float,
+        beta_prior: float,
+        window_size: int,
+        task_vector_dim: int,
+        learning_rate: float,
+        exploration_rate: float,
+    ) -> None:
+        """Inicializa hiperparametros, estructuras internas y loguea estado."""
         self._alpha_prior = alpha_prior
         self._beta_prior = beta_prior
         self._window_size = window_size
         self._task_vector_dim = task_vector_dim
         self._learning_rate = learning_rate
         self._exploration_rate = exploration_rate
-
         self._lock = threading.Lock()
-
-        # {tool_name: ToolRecord}
         self._tool_records: dict[str, ToolRecord] = {}
-
-        # {task_type: {tool_name: (alpha, beta)}} — posteriors por tarea
-        self._posteriors: dict[str, dict[str, tuple[float, float]]] = (
-            defaultdict(dict)
-        )
-
-        # {task_type: {tool_name: [reward_1, ...]}} — historial ventana
+        self._posteriors: dict[str, dict[str, tuple[float, float]]] = defaultdict(dict)
         self._reward_history: dict[str, dict[str, list[float]]] = (
             defaultdict(lambda: defaultdict(list))
         )
-
-        # Vocabulario aprendido de tipos de tarea
         self._known_task_types: dict[str, int] = defaultdict(int)
-
-        # Historial de selecciones
         self._selection_history: list[SelectionRecord] = []
-
-        # Embeddings de tarea aprendidos (task_type -> vector)
         self._task_embeddings: dict[str, list[float]] = {}
-
         logger.info(
             "MetaClaw initialized (alpha=%.2f, beta=%.2f, "
             "window=%d, lr=%.3f, explore=%.2f)",
-            alpha_prior, beta_prior,
-            window_size, learning_rate, exploration_rate,
+            alpha_prior, beta_prior, window_size, learning_rate, exploration_rate,
         )
 
-    def record_outcome(
+    def __init__(
         self,
-        task_type: str,
-        context: dict[str, Any],
+        alpha_prior: float = ALPHA_PRIOR,
+        beta_prior: float = BETA_PRIOR,
+        window_size: int = DEFAULT_WINDOW_SIZE,
+        task_vector_dim: int = TASK_VECTOR_DIM,
+        learning_rate: float = 0.1,
+        exploration_rate: float = 0.15,
+    ) -> None:
+        """Inicializa el meta-aprendiz MetaClaw."""
+        self._validate_beta_priors(alpha_prior, beta_prior)
+        self._validate_window_and_dim(window_size, task_vector_dim)
+        self._validate_rates(learning_rate, exploration_rate)
+        self._init_state(
+            alpha_prior, beta_prior, window_size, task_vector_dim,
+            learning_rate, exploration_rate,
+        )
+
+    def _validate_outcome_args(
+        self,
         tool_name: str,
-        success: bool,
         latency: float,
         cost: float,
-        confidence: float = 0.0,
-    ) -> SelectionRecord:
-        """Registra el resultado de una ejecucion y actualiza el modelo.
+        confidence: float,
+    ) -> None:
+        """Valida tool registrada, latencia, costo y confianza."""
+        self._validate_outcome_tool(tool_name)
+        self._validate_outcome_numbers(latency, cost, confidence)
 
-        WHAT: Actualiza los posteriors Beta (alpha/beta) de la
-        combinacion task_type+tool_name, calcula reward compuesto, y
-        almacena el historial para metrica offline.
-        WHY: El meta-aprendizaje necesita retroalimentacion continua
-        para mejorar sus predicciones y adaptarse a cambios en el
-        rendimiento de las herramientas.
-        WHERE: Inmediatamente despues de que una herramienta completa
-        su ejecucion (exitosa o fallida).
-
-        Args:
-            task_type: Tipo de tarea ejecutada.
-            context: Contexto original de la tarea.
-            tool_name: Nombre de la herramienta utilizada.
-            success: True si la ejecucion fue exitosa.
-            latency: Latencia en segundos.
-            cost: Costo en tokens consumidos.
-            confidence: Confianza del agente [0, 1]. Default: 0.0.
-
-        Returns:
-            ``SelectionRecord`` con el resultado registrado.
-
-        Raises:
-            ValueError: Si tool_name no esta registrado, latency < 0,
-                cost < 0, o confidence fuera de [0, 1].
-        """
-        # --- Validaciones ---
+    def _validate_outcome_tool(self, tool_name: str) -> None:
+        """Valida que la herramienta este registrada."""
         if tool_name not in self._tool_records:
             raise ValueError(
                 f"WHAT: tool_name='{tool_name}' no esta registrada. "
@@ -212,6 +182,11 @@ class MetaClaw(_SelectionMixin):
                 f"WHERE: MetaClaw.record_outcome. "
                 f"REGISTERED: {list(self._tool_records.keys())}"
             )
+
+    def _validate_outcome_numbers(
+        self, latency: float, cost: float, confidence: float
+    ) -> None:
+        """Valida latencia, costo y confianza."""
         if latency < 0:
             raise ValueError(
                 f"WHAT: latency={latency} < 0. "
@@ -231,55 +206,91 @@ class MetaClaw(_SelectionMixin):
                 f"WHERE: MetaClaw.record_outcome"
             )
 
-        # --- Calcular reward compuesto ---
+    def _update_tool_record(
+        self,
+        tool_name: str,
+        task_type: str,
+        success: bool,
+        latency: float,
+        cost: float,
+    ) -> None:
+        """Actualiza contadores del ToolRecord y el posterior Beta."""
+        record = self._tool_records[tool_name]
+        record.total_calls += 1
+        if success:
+            record.successes += 1
+        else:
+            record.failures += 1
+        record.total_latency += latency
+        record.total_cost += cost
+        record.last_used = time.time()
+        record.task_types[task_type] += 1
+        self._update_posterior(task_type, tool_name, success)
+
+    def _append_reward_history(
+        self, task_type: str, tool_name: str, reward: float
+    ) -> None:
+        """Anade el reward a la ventana deslizante del par tarea-herramienta."""
+        hist = self._reward_history[task_type][tool_name]
+        hist.append(reward)
+        if len(hist) > self._window_size:
+            hist.pop(0)
+
+    def _append_selection_history(
+        self,
+        task_type: str,
+        context: dict[str, Any],
+        tool_name: str,
+        success: bool,
+        latency: float,
+        cost: float,
+        confidence: float,
+        reward: float,
+    ) -> SelectionRecord:
+        """Crea el SelectionRecord, lo guarda y limita el historial."""
+        selection = SelectionRecord(
+            task_type=task_type,
+            context=dict(context),
+            selected_tool=tool_name,
+            success=success,
+            latency=latency,
+            cost=cost,
+            confidence=confidence,
+            reward=reward,
+        )
+        self._selection_history.append(selection)
+        max_history = self._window_size * len(self._tool_records) * 2
+        if len(self._selection_history) > max_history:
+            self._selection_history = self._selection_history[-max_history:]
+        return selection
+
+    def record_outcome(
+        self,
+        task_type: str,
+        context: dict[str, Any],
+        tool_name: str,
+        success: bool,
+        latency: float,
+        cost: float,
+        confidence: float = 0.0,
+    ) -> SelectionRecord:
+        """Registra el resultado de una ejecucion y actualiza el modelo."""
+        self._validate_outcome_args(tool_name, latency, cost, confidence)
         reward = self._compute_reward(success, latency, cost, confidence)
-
         with self._lock:
-            # --- Actualizar ToolRecord ---
-            record = self._tool_records[tool_name]
-            record.total_calls += 1
-            if success:
-                record.successes += 1
-            else:
-                record.failures += 1
-            record.total_latency += latency
-            record.total_cost += cost
-            record.last_used = time.time()
-            record.task_types[task_type] += 1
-
-            # --- Actualizar posterior Beta ---
-            self._update_posterior(task_type, tool_name, success)
-
-            # --- Actualizar reward history (ventana deslizante) ---
-            hist = self._reward_history[task_type][tool_name]
-            hist.append(reward)
-            if len(hist) > self._window_size:
-                hist.pop(0)
-
-            # --- Crear SelectionRecord ---
-            selection = SelectionRecord(
-                task_type=task_type,
-                context=dict(context),
-                selected_tool=tool_name,
-                success=success,
-                latency=latency,
-                cost=cost,
-                confidence=confidence,
-                reward=reward,
+            self._update_tool_record(
+                tool_name, task_type, success, latency, cost
             )
-            self._selection_history.append(selection)
-
-            # Limitar historial de selecciones
-            max_history = self._window_size * len(self._tool_records) * 2
-            if len(self._selection_history) > max_history:
-                self._selection_history = self._selection_history[-max_history:]
-
+            self._append_reward_history(task_type, tool_name, reward)
+            selection = self._append_selection_history(
+                task_type, context, tool_name, success, latency, cost,
+                confidence, reward,
+            )
         logger.debug(
             "MetaClaw: outcome registrado (tarea='%s', tool='%s', "
             "success=%s, reward=%.4f, latency=%.2fs, cost=%.0f)",
             task_type, tool_name, success, reward, latency, cost,
         )
-
         return selection
 
     def _get_posterior(

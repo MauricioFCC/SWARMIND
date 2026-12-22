@@ -13,6 +13,7 @@ funcionando sin él.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import re
@@ -22,6 +23,8 @@ from dataclasses import dataclass
 
 from .evidence import Authority, Confidence, Environment, Evidence, Subject
 from .policy import Mode, Policy
+
+logger = logging.getLogger(__name__)
 
 _CLI_ENV = "CRAFT_ANYTHING_CLI"
 _TOOL_ID = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
@@ -150,7 +153,12 @@ class CraftAnythingBridge:
             for line in reversed(text.splitlines()):
                 try:
                     return json.loads(line)
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as exc:
+                    logger.debug(
+                        "bridge: linea no JSON de %s ignorada: %s",
+                        tool_id,
+                        exc,
+                    )
                     continue
         raise BridgeCallError(
             f"WHAT: salida no JSON de {tool_id} WHY: el CLI no devolvió JSON válido "

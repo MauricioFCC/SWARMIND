@@ -170,8 +170,8 @@ def _handle_gateway_mode(parsed: dict[str, Any]) -> None:
                 if line:
                     msg = Message(role="user", content=line, channel="cli")
                     manager.send_all(msg)
-        except (EOFError, KeyboardInterrupt):
-            pass
+        except (EOFError, KeyboardInterrupt) as exc:
+            logger.debug("run_support: CLI gateway interrumpida (%s)", exc)
 
 
 def _dispatch_task(store: Any, orch_result: Any, task: str) -> str:

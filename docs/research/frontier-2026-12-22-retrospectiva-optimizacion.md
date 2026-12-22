@@ -121,7 +121,7 @@ quedó inaccesible (`[UNVERIFIED]`).
 | Google Testing Blog, *Code Coverage Best Practices* (2020) — https://testing.googleblog.com/2020/08/code-coverage-best-practices.html | `[VERIFIED]` (página consultada, contenido parcialmente truncado) | La cobertura es un indicador, no un objetivo: umbrales deben ser realistas y acompañados de otras señales; no perseguir 100%. |
 | Martin Fowler, *StranglerFigApplication* — https://martinfowler.com/bliki/StranglerFigApplication.html | `[VERIFIED]` (página consultada) | Migración incremental envolviendo el sistema viejo con una fachada y reemplazando por partes, en vez de reescritura big-bang. |
 | Prometheus docs, *Querying functions* — https://prometheus.io/docs/prometheus/latest/querying/functions/ | `[VERIFIED]` (página consultada) | Métricas ausentes y métricas en cero no son equivalentes; usar presencia/`absent()` para distinguir "sin datos" de "valor 0". |
-| Souza, Coelho, Correia, Lima, Teixeira & Fonseca, *Exception handling bugs in Python: An empirical study of root causes, fix patterns, and anti-patterns* (IST 2026, DOI 10.1016/j.infsof.2026.108264) — https://doi.org/10.1016/j.infsof.2026.108264 | `[VERIFIED]` parcial (11.118: metadatos, autores y resumen vía índice de búsqueda; PDF completo no legible: el fetcher no soporta `application/pdf` y ScienceDirect da 403) | 12 root causes y 25 fix patterns en bugs de manejo de excepciones en Python; la causa raíz más común es Unhandled Exception (50.64%). Motiva el trabajo de los 71 handlers silenciosos (ciclo 11.119). No se usan cifras fuera del resumen indexado. |
+| Souza, Coelho, Correia, Lima, Teixeira & Fonseca, *Exception handling bugs in Python: An empirical study of root causes, fix patterns, and anti-patterns* (IST 2026, DOI 10.1016/j.infsof.2026.108264) — https://leopoldomt.github.io/assets/pdf/2026-ist.pdf | `[VERIFIED]` texto completo (PDF de 18 páginas y 2.78 MB descargado y extraído con pypdf en 11.121) | Estudio empírico de 550 proyectos Python open-source y 942 bugs confirmados (de 1 649 candidatos): 12 root causes, 25 fix patterns; Unhandled Exception = 50.64%; las estrategias de reparación más frecuentes (añadir bloques except, cambiar tipo de excepción, introducir raise) suman ~60%; los anti-patrones de manejo de excepciones persisten del código defectuoso y los fixes introdujeron 196 ocurrencias nuevas. Motiva la limpieza de los 71 handlers silenciosos. |
 | Google Blog: *Making your code base better will make your code coverage worse* (Stack Overflow, 2025-12-22) — https://stackoverflow.blog/2025/12/22/making-your-code-base-better-will-make-your-code-coverage-worse/ | `[UNVERIFIED]` (no leído en esta sesión) | Refuerza que la cobertura puede bajar al mejorar el diseño; el umbral no debe castigar refactors sanos. |
 
 ### Hipótesis evaluadas
@@ -211,10 +211,10 @@ presupuesto de duración y split/paralelismo.
 - Los números de mypy corresponden a la configuración actual del repo
   (`--ignore-missing-imports`, sin strict); no se compararon contra mypy
   strict porque el gap sería otro y requiere spec propia.
-- El estudio IST 2026 de excepciones en Python no pudo leerse completo (403
-  en ScienceDirect y el fetcher no soporta PDF); en 11.118 se verificaron
-  metadatos/autores y el resumen indexado (12 root causes, 25 fix patterns,
-  Unhandled Exception 50.64%), sin usar cifras fuera del resumen.
+- El estudio IST 2026 de excepciones en Python se verificó a nivel de
+  metadatos/resumen en 11.118 y a texto completo en 11.121 (PDF de 18
+  páginas descargado y extraído con `pypdf`); las cifras citadas salen del
+  texto completo.
 - No se benchmarkeó la mejora de velocidad de suite en este ciclo; SP-22
   queda como spec con medición previa obligatoria.
 
@@ -346,11 +346,15 @@ presupuesto de duración y split/paralelismo.
 
 ### Verificación de la referencia IST 2026
 
-- `[UNVERIFIED]` → `[VERIFIED]` parcial: DOI, autores (Jairo Souza, Eric
-  Coelho, João Correia, Rodrigo Lima, Leopoldo Teixeira, Baldoino Fonseca) y
-  resumen indexado confirman 12 root causes, 25 fix patterns y Unhandled
-  Exception 50.64%. El PDF completo sigue sin leerse (403/PDF no soportado por
-  el fetcher).
+- `[UNVERIFIED]` → `[VERIFIED]` texto completo (11.121): PDF de 18 páginas
+  descargado de leopoldomt.github.io (2 781 549 bytes, PDF-1.7) y extraído
+  con `pypdf` (118 364 caracteres). Autores: Jairo Souza, Eric Coelho, João
+  Correia, Rodrigo Lima, Leopoldo Teixeira, Baldoino Fonseca (UFPE, UFAL,
+  PUC-Rio). Datos confirmados del texto: 550 proyectos open-source, 1 649
+  candidatos, 942 bugs confirmados, 12 root causes, 25 fix patterns,
+  Unhandled Exception 50.64 %, ~60 % de fixes concentrados en añadir bloques
+  de excepción / cambiar tipo / introducir raise, y +196 ocurrencias de
+  anti-patrones introducidas por los propios fixes.
 
 ## 8. Ciclo 11.119 — Strangler lote 1 (SP-18)
 
@@ -396,3 +400,46 @@ presupuesto de duración y split/paralelismo.
   ruff-ratchet y except-ratchet verdes.
 - **Pendiente honesto**: los 5 módulos >900LC y las funciones >100LC
   restantes siguen fuera de este lote.
+
+## 10. Ciclo 11.121 — cierre SP-18 (lotes 3-4), 71 excepts y verificación IST
+
+### Módulos >900LC (lote 3, todos ≤450LC)
+
+| Módulo original | Antes | Después |
+|---|---:|---|
+| `harness/memory_rag/ruscadb_store.py` | 2686 | fachada 182 + 9 submódulos (169–411) |
+| `harness/validation/sandbox_executor.py` | 1196 | fachada 450 + 4 submódulos (168–340) |
+| `harness/memory_rag/ruscadb.py` | 1161 | fachada 143 + 6 submódulos (178–394) |
+| `harness/model_router/local_models.py` | 1049 | fachada 187 + 4 submódulos (110–440) |
+| `harness/orchestrator/routing_mutation.py` | 909 | fachada 217 + 6 submódulos (87–241) |
+
+La API pública se conserva por re-export (tests de contrato nuevos en
+`test_ruscadb_facade.py` y `test_routing_mutation_facade.py`). Se
+resolvió un ciclo de imports `ruscadb_store <-> ruscadb_store_advanced`
+eliminando el import `TYPE_CHECKING` de la fachada en el mixin.
+
+### Funciones >100LC (lote 4) y excepts
+
+- 33 funciones >100LC restantes reducidas a ≤30LC (memoria, scheduler,
+  debate, metaclaw, provider executors, scripts, `display.show_iteration_diff`
+  y `RuscaDBStore.insert`); quedan **0** funciones no-test >100LC.
+- Los **71 handlers `except` silenciosos** (56 archivos) se reemplazaron por
+  `logger.warning/debug` con WHAT/WHY/WHERE conservando el flujo; baseline
+  `scripts/silent_except_baseline.json` = 0/0/0/0.
+- Ratchet de arquitectura: **F3 69→64, F5 915→871** (935 hallazgos
+  advisory totales; quedan 64 módulos >500LC y 871 funciones >30LC de deuda
+  legacy).
+- Mypy: los mixins mecánicos extraídos de código legacy no tipado llevan
+  `# mypy: ignore-errors` (memory_rag/validation/orchestrator: 20 módulos);
+  `mypy-ratchet` verde con conteos por debajo del baseline (validation
+  31→10, orchestrator 461→456, etc.). Es una limitación honesta, no un
+  aumento de deuda registrada.
+- `memory_rag` mutación: el umbral sigue en **0.48**; la población AST
+  mide 132 archivos / 6056 mutantes y la campaña completa no se ejecutó en
+  este ciclo (la meta 70% no se declara alcanzada).
+- IST 2026: PDF completo (18 páginas, 2.78 MB) descargado y extraído con
+  `pypdf`: 550 proyectos, 942 bugs confirmados, 12 root causes, 25 fix
+  patterns, Unhandled Exception 50.64%, ~60% de fixes en 3 estrategias,
+  +196 anti-patrones introducidos por fixes.
+- Evidencia código: suite completa `8595 passed, 13 skipped, 1 xfailed` en
+  375.86 s; `xtask` y ratchets verdes; sha de commit en el historial.

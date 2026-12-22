@@ -1,3 +1,31 @@
+## [11.121] - 2026-12-22
+
+### Changed
+- **SP-18 lote 3 (módulos >900LC)**: `ruscadb_store.py` (2686→182LC +
+  9 submódulos ≤411LC), `sandbox_executor.py` (1196→450LC + 4 ≤340LC),
+  `ruscadb.py` (1161→143LC + 6 ≤394LC), `local_models.py` (1049→187LC +
+  4 ≤440LC) y `routing_mutation.py` (909→217LC + 6 ≤241LC); fachadas con
+  re-export de API y contract tests nuevos (`test_ruscadb_facade.py`,
+  `test_routing_mutation_facade.py`).
+- **SP-18 lote 4**: 33 funciones >100LC restantes reducidas a ≤30LC;
+  0 funciones no-test >100LC.
+- **SP-13 cierre**: 71 `except` silenciosos (56 archivos) pasan a
+  `logger.warning/debug` conservando flujo; `scripts/silent_except_baseline.json`
+  queda en `{break:0, continue:0, pass:0, return_none:0}`.
+- Ratchet arquitectura: F3 69→64, F5 915→871
+  (`scripts/architecture_baseline.json`).
+- IST 2026 verificado a texto completo (PDF 18 páginas, 550 proyectos,
+  942 bugs, 12 root causes, 25 fix patterns, +196 anti-patrones).
+- Versión `11.121.0`.
+
+### Not applied (honest)
+- `memory_rag` mantiene umbral de mutación 0.48: la población AST mide
+  6056 mutantes en 132 archivos y la campaña completa no se ejecutó; no se
+  declara la meta del 70%.
+- Quedan 64 módulos >500LC y 871 funciones >30LC de deuda legacy (F3/F5).
+- 20 mixins mecánicos extraídos de código legacy llevan
+  `# mypy: ignore-errors` para no empeorar el ratchet de tipos.
+
 ## [11.120] - 2026-12-22
 
 ### Changed

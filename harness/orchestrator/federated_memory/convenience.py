@@ -48,7 +48,12 @@ def discover_federated_projects(
                 data = json.load(f)
             if "project" in data:
                 projects.append(data["project"])
-        except (json.JSONDecodeError, KeyError):
+        except (json.JSONDecodeError, KeyError) as exc:
+            logger.warning(
+                "convenience: archivo federado %s invalido, omitido: %s",
+                fpath,
+                exc,
+            )
             continue
 
     return projects

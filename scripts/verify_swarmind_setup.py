@@ -178,7 +178,12 @@ def _persisted_user_vars() -> dict[str, str]:
                         value, _ = winreg.QueryValueEx(key, name)
                         if isinstance(value, str) and value:
                             persisted[name] = value
-                    except FileNotFoundError:
+                    except FileNotFoundError as exc:
+                        logger.debug(
+                            "verify_swarmind_setup: %s no persistida en registro: %s",
+                            name,
+                            exc,
+                        )
                         continue
         except OSError:
             return persisted

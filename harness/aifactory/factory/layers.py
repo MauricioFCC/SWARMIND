@@ -297,25 +297,99 @@ class _LayerExecutorMixin:
                 error=error_msg,
             ), EvalReport()
 
+    def _run_input_guardrail(
+        self, input_text: str, guardrails_enabled: bool
+    ) -> tuple[LayerTrace, bool]:
+        """Ejecuta el guardrail de entrada o devuelve traza skipped."""
+        if not guardrails_enabled:
+            return LayerTrace(
+                layer_name="GuardrailInput",
+                layer_type=LayerType.GUARDRAIL_INPUT,
+                status="skipped",
+            ), False
+        self._status = FactoryStatus.GUARDRAIL_BLOCKED
+        trace, blocked = self._execute_guardrail_input(input_text)
+        return trace, blocked
+
+    async def _stream_final_layers(
+        self,
+        input_text: str,
+        active_config: FactoryConfig,
+        llm_trace: LayerTrace,
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite guardrail de salida y evaluacion continua."""
+        if active_config.guardrails_enabled and llm_trace.output:
+            output_trace, _ = self._execute_guardrail_output(llm_trace.output)
+            yield output_trace
+        else:
+            yield LayerTrace(
+                layer_name="GuardrailOutput",
+                layer_type=LayerType.GUARDRAIL_OUTPUT,
+                status="skipped",
+            )
+        if active_config.evals_enabled and llm_trace.output:
+            eval_trace, _ = self._execute_evals(input_text, llm_trace.output, [])
+            yield eval_trace
+        else:
+            yield LayerTrace(
+                layer_name="Evals",
+                layer_type=LayerType.EVALS,
+                status="skipped",
+            )
+
+    async def _stream_post_llm_layers(
+        self,
+        input_text: str,
+        active_config: FactoryConfig,
+        llm_trace: LayerTrace,
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite trazas de RAG, Agent, MCP y capas finales."""
+        self._status = FactoryStatus.RAG_RETRIEVAL
+        yield self._execute_rag(input_text)
+        self._status = FactoryStatus.AGENT_EXECUTION
+        yield self._execute_agent(input_text, {"docs": [], "tools": []})
+        self._status = FactoryStatus.MCP_CALL
+        yield self._execute_mcp(input_text, {})
+        async for trace in self._stream_final_layers(
+            input_text, active_config, llm_trace
+        ):
+            yield trace
+        self._status = FactoryStatus.COMPLETED
+        self._metrics["completed"] += 1
+
+    async def _stream_execution_layers(
+        self, input_text: str, active_config: FactoryConfig
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite trazas de todas las capas en orden de ejecucion."""
+        trace, blocked = self._run_input_guardrail(
+            input_text, active_config.guardrails_enabled
+        )
+        yield trace
+        if blocked:
+            self._status = FactoryStatus.GUARDRAIL_BLOCKED
+            self._metrics["blocked"] += 1
+            return
+        self._status = FactoryStatus.LLM_CALL
+        llm_trace = self._execute_llm(input_text, active_config.default_model)
+        yield llm_trace
+        async for post_trace in self._stream_post_llm_layers(
+            input_text, active_config, llm_trace
+        ):
+            yield post_trace
+
+    def _build_streaming_error_trace(self, exc: Exception) -> LayerTrace:
+        """Construye la traza de error emitida si falla el streaming."""
+        return LayerTrace(
+            layer_name="StreamingError",
+            layer_type=LayerType.ORCHESTRATOR,
+            status="error",
+            error=str(exc),
+        )
+
     async def process_stream(
         self, input_text: str, config: FactoryConfig | None = None
     ) -> AsyncGenerator[LayerTrace, None]:
-        """Ejecuta el pipeline en modo streaming, yield por capa.
-
-        Permite a los consumidores recibir resultados parciales a
-        medida que cada capa se completa, ideal para UI en tiempo real
-        o dashboards de monitoreo.
-
-        Args:
-            input_text: Texto de entrada a procesar.
-            config: Configuracion opcional para esta ejecucion.
-
-        Yields:
-            LayerTrace por cada capa completada, en orden de ejecucion.
-
-        Raises:
-            ValueError: Si input_text esta vacio.
-        """
+        """Ejecuta el pipeline en modo streaming, yield por capa."""
         if not input_text or not input_text.strip():
             error_msg = (
                 "[AIFactory] Input vacio en process_stream: "
@@ -323,90 +397,21 @@ class _LayerExecutorMixin:
             )
             logger.error(error_msg)
             raise ValueError(error_msg)
-
         active_config = config or self._config
         pipeline_id = uuid.uuid4().hex[:12]
         self._status = FactoryStatus.PROCESSING
         self._lock.acquire()
-
         try:
-            # Capa 1: Guardrail Input
-            if active_config.guardrails_enabled:
-                self._status = FactoryStatus.GUARDRAIL_BLOCKED
-                trace, blocked = self._execute_guardrail_input(input_text)
+            async for trace in self._stream_execution_layers(
+                input_text, active_config
+            ):
                 yield trace
-                if blocked:
-                    self._status = FactoryStatus.GUARDRAIL_BLOCKED
-                    self._metrics["blocked"] += 1
-                    return
-            else:
-                yield LayerTrace(
-                    layer_name="GuardrailInput",
-                    layer_type=LayerType.GUARDRAIL_INPUT,
-                    status="skipped",
-                )
-
-            # Capa 2: LLM
-            self._status = FactoryStatus.LLM_CALL
-            llm_trace = self._execute_llm(input_text, active_config.default_model)
-            yield llm_trace
-
-            # Capa 3: RAG
-            self._status = FactoryStatus.RAG_RETRIEVAL
-            rag_trace = self._execute_rag(input_text)
-            yield rag_trace
-
-            # Capa 4: Agent
-            self._status = FactoryStatus.AGENT_EXECUTION
-            agent_trace = self._execute_agent(input_text, {"docs": [], "tools": []})
-            yield agent_trace
-
-            # Capa 5: MCP
-            self._status = FactoryStatus.MCP_CALL
-            mcp_trace = self._execute_mcp(input_text, {})
-            yield mcp_trace
-
-            # Capa 6: Guardrail Output
-            if active_config.guardrails_enabled and llm_trace.output:
-                output_trace, _ = self._execute_guardrail_output(
-                    llm_trace.output
-                )
-                yield output_trace
-            else:
-                yield LayerTrace(
-                    layer_name="GuardrailOutput",
-                    layer_type=LayerType.GUARDRAIL_OUTPUT,
-                    status="skipped",
-                )
-
-            # Capa 7: Evals
-            if active_config.evals_enabled and llm_trace.output:
-                eval_trace, _ = self._execute_evals(
-                    input_text, llm_trace.output, []
-                )
-                yield eval_trace
-            else:
-                yield LayerTrace(
-                    layer_name="Evals",
-                    layer_type=LayerType.EVALS,
-                    status="skipped",
-                )
-
-            self._status = FactoryStatus.COMPLETED
-            self._metrics["completed"] += 1
-
         except Exception as exc:
             logger.exception(
                 "[AIFactory] Error en streaming | id=%s", pipeline_id,
             )
             self._status = FactoryStatus.FAILED
-            yield LayerTrace(
-                layer_name="StreamingError",
-                layer_type=LayerType.ORCHESTRATOR,
-                status="error",
-                error=str(exc),
-            )
-
+            yield self._build_streaming_error_trace(exc)
         finally:
             self._lock.release()
             self._metrics["total_pipelines"] += 1

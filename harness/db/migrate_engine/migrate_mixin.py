@@ -32,31 +32,9 @@ class _MigrateMixin:
     # Public API
     # ------------------------------------------------------------------
 
-    def migrate(
-        self,
-        import_path: str,
-        target_path: str | None = None,
-    ) -> dict[str, Any]:
-        """
-        Migra una base de datos desde import_path hacia target_path.
-
-        Pipeline:
-          1. Backup automatico del import a _backup_<timestamp>/
-          2. Conecta BD origen y destino
-          3. Para cada coleccion compartida -> lee datos, transforma, inserta
-          4. Colecciones nuevas -> creadas vacias
-          5. Colecciones obsoletas -> archivadas a JSON
-
-        Args:
-            import_path: Ruta a la BD legacy.
-            target_path: Ruta destino (default: harness/db/lancedb/).
-
-        Returns:
-            Dict con: migrated_collections[], skipped[], errors[], created[],
-            backup_path.
-        """
-        target = target_path or self.target_dir
-        result: dict[str, Any] = {
+    def _new_migration_result(self) -> dict[str, Any]:
+        """Inicializa el diccionario de resultado de una migracion."""
+        return {
             "migrated_collections": [],
             "skipped": [],
             "errors": [],
@@ -64,12 +42,10 @@ class _MigrateMixin:
             "backup_path": None,
         }
 
-        lancedb = self._import_lancedb()
-        if lancedb is None:
-            result["errors"].append("LanceDB no esta instalado. pip install lancedb")
-            return result
-
-        # 1. Backup automatico
+    def _backup_before_migration(
+        self, import_path: str, result: dict[str, Any]
+    ) -> None:
+        """Crea el backup automatico y registra la ruta en el resultado."""
         backup_path = self._backup_import(import_path)
         if backup_path:
             result["backup_path"] = backup_path
@@ -77,28 +53,26 @@ class _MigrateMixin:
         else:
             logger.warning("No se pudo crear backup automatico")
 
-        current = _get_current_collections()
-
-        # 2. Conectar origen
+    def _connect_source_db(
+        self, lancedb: Any, import_path: str, result: dict[str, Any]
+    ) -> Any | None:
+        """Conecta la BD origen; en error registra en result y retorna None."""
         try:
-            old_db = lancedb.connect(import_path)
+            return lancedb.connect(import_path)
         except Exception as exc:  # noqa: BLE001
-            result["errors"].append(f"No se pudo abrir BD origen '{import_path}': {exc}")
-            return result
+            result["errors"].append(
+                f"No se pudo abrir BD origen '{import_path}': {exc}"
+            )
+            return None
 
-        old_tables = set(old_db.list_tables().tables)
-        new_tables = set(current.keys())
-
-        # Abrir el store destino (LanceVectorStore crea colecciones al vuelo)
-        from harness.memory_rag.lance_vector_store import LanceVectorStore
-
-        target_store = LanceVectorStore(target)
-
-        # --- 3. Migrar colecciones compartidas ---
-        shared = old_tables & new_tables
-        if not shared:
-            logger.info("No hay colecciones compartidas entre origen y destino.")
-
+    def _migrate_shared_collections(
+        self,
+        old_db: Any,
+        target_store: Any,
+        shared: set[str],
+        result: dict[str, Any],
+    ) -> None:
+        """Migra cada coleccion compartida registrando resultados y errores."""
         for name in sorted(shared):
             try:
                 count = self._migrate_collection(
@@ -109,12 +83,14 @@ class _MigrateMixin:
                 result["migrated_collections"].append(f"{name} ({count} registros)")
                 logger.info("Migrada '%s': %d registros", name, count)
             except Exception as exc:
-                err_msg = f"{name}: {exc}"
-                result["errors"].append(err_msg)
+                result["errors"].append(f"{name}: {exc}")
                 logger.exception("Error migrando '%s'", name)
 
-        # --- 4. Crear colecciones nuevas ---
-        for name in sorted(new_tables - old_tables):
+    def _create_new_collections(
+        self, target_store: Any, new_names: set[str], result: dict[str, Any]
+    ) -> None:
+        """Crea las colecciones nuevas del schema actual."""
+        for name in sorted(new_names):
             try:
                 target_store.create_collection(name)
                 result["created"].append(name)
@@ -122,19 +98,48 @@ class _MigrateMixin:
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append(f"Error creando '{name}': {exc}")
 
-        # --- 5. Archivar colecciones obsoletas ---
-        for name in sorted(old_tables - new_tables):
+    def _archive_obsolete_collections(
+        self, old_db: Any, obsolete: set[str], result: dict[str, Any]
+    ) -> None:
+        """Archiva las colecciones obsoletas que ya no existen en el schema."""
+        for name in sorted(obsolete):
             try:
                 archive_path = self._archive_old_collection(old_db, name)
                 result["skipped"].append(f"{name} -> archivada")
                 logger.warning(
                     "Coleccion '%s' archivada en %s (ya no existe en schema nuevo)",
-                    name,
-                    archive_path,
+                    name, archive_path,
                 )
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append(f"Error archivando '{name}': {exc}")
 
+    def migrate(
+        self,
+        import_path: str,
+        target_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Migra una base de datos desde import_path hacia target_path."""
+        target = target_path or self.target_dir
+        result = self._new_migration_result()
+        lancedb = self._import_lancedb()
+        if lancedb is None:
+            result["errors"].append("LanceDB no esta instalado. pip install lancedb")
+            return result
+        self._backup_before_migration(import_path, result)
+        current = _get_current_collections()
+        old_db = self._connect_source_db(lancedb, import_path, result)
+        if old_db is None:
+            return result
+        old_tables = set(old_db.list_tables().tables)
+        new_tables = set(current.keys())
+        from harness.memory_rag.lance_vector_store import LanceVectorStore
+        target_store = LanceVectorStore(target)
+        shared = old_tables & new_tables
+        if not shared:
+            logger.info("No hay colecciones compartidas entre origen y destino.")
+        self._migrate_shared_collections(old_db, target_store, shared, result)
+        self._create_new_collections(target_store, new_tables - old_tables, result)
+        self._archive_obsolete_collections(old_db, old_tables - new_tables, result)
         return result
 
     def rollback(self, backup_path: str) -> bool:

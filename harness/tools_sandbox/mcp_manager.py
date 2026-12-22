@@ -591,8 +591,10 @@ class MCPManager:
         if server_name in self._clients:
             try:
                 self._clients[server_name].disconnect()
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "mcp_manager: disconnect de '%s' fallo: %s", server_name, exc
+                )
             del self._clients[server_name]
         self._invalidate_index()
         if cfg.is_stdio():
@@ -670,11 +672,17 @@ class MCPManager:
         if config_path is not None:
             try:
                 m.load_servers(str(config_path))
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "mcp_manager: no se pudo cargar config %s: %s",
+                    config_path,
+                    exc,
+                )
         try:
             from .mcp_project_bridge import register_project_bridge
             register_project_bridge(m, base_dir=base_dir)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "mcp_manager: bridge inter-proyecto no cableado: %s", exc
+            )
         return m

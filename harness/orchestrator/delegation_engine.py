@@ -332,8 +332,11 @@ class DelegationEngine:
             try:
                 from opencode.core import router_v2  # type: ignore
                 self._router_v2 = router_v2
-            except ImportError:
-                pass
+            except ImportError as exc:
+                logger.debug(
+                    "delegation_engine: router_v2 no importable (%s); se usa router interno",
+                    exc,
+                )
 
     def delegate(self, task: Any) -> str:
         """Assign a task to the most appropriate agent based on its content.

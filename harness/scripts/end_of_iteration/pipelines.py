@@ -251,60 +251,47 @@ def run_auto_pipeline() -> dict[str, Any]:
 # =============================================================================
 
 
-def _run_pre_commit_pipeline(skip_security: bool = False) -> int:
-    """Fast, silent, non-interactive pipeline for pre-commit hooks.
-
-    Args:
-        skip_security: If True, skip the security scan phase (--quick mode).
-
-    Returns:
-        0 = clean, 1 = critical issues, 2 = warnings only
-    """
+def _get_staged_files() -> list[str]:
+    """Obtiene la lista de archivos staged en el indice de git."""
     import subprocess as _subprocess
-
-    start = time.time()
-    has_warnings = False
-
     try:
         result = _subprocess.run(
             ["git", "diff", "--cached", "--name-only"],
             capture_output=True, text=True, timeout=15, cwd=str(PROJECT_ROOT), check=False,
         )
-        staged = [f.strip() for f in result.stdout.split("\n") if f.strip()]
+        return [f.strip() for f in result.stdout.split("\n") if f.strip()]
     except Exception:  # noqa: BLE001
-        staged = []
+        return []
 
-    if not staged:
-        _safe_print("    No staged files to check.")
-        return 0
 
+def _filter_precommit_scope(staged: list[str]) -> list[str]:
+    """Filtra archivos staged relevantes dentro de harness/ y .opencode/."""
     scope_files = [f for f in staged if f.startswith(("harness/", ".opencode/"))]
-    scope_files = [
+    return [
         f for f in scope_files
         if not f.startswith("harness/db/") and "__pycache__" not in f and ".git/" not in f
     ]
 
-    if not scope_files:
-        _safe_print("    No relevant files in scope (harness/ or .opencode/).")
-        return 0
 
+def _print_precommit_scope(scope_files: list[str]) -> None:
+    """Imprime el resumen de archivos staged dentro de scope."""
     _safe_print(f"  Scoping {len(scope_files)} staged file(s) in scope...")
     for f in scope_files[:10]:
         _safe_print(f"    {f}")
     if len(scope_files) > 10:
         _safe_print(f"    ... and {len(scope_files) - 10} more")
 
-    _safe_print(f"  {_bold('[Bug hunting]')}...")
-    bugs = scan_for_bugs(directory=".", changed_files=scope_files)
-    bugs = auto_fix_bugs(bugs, dry_run=True)
+
+def _report_precommit_bugs(bugs: list[Any]) -> tuple[bool, bool]:
+    """Reporta bugs encontrados; retorna (hay_criticos, hay_warnings)."""
     critical_bugs = [b for b in bugs if b.severity == "critical"]
     major_bugs = [b for b in bugs if b.severity == "major"]
     minor_bugs = [b for b in bugs if b.severity == "minor"]
-
     if critical_bugs:
         _safe_print(f"    {_err(f'[CRITICAL] {len(critical_bugs)} bug(s) critico(s)')}")
         for b in critical_bugs[:5]:
             _safe_print(f"    {_err('[BUG]')} {b.file}:{b.line} - {b.message}")
+    has_warnings = False
     if major_bugs:
         _safe_print(f"    {_warn(f'[MAJOR] {len(major_bugs)} bug(s) major')}")
         has_warnings = True
@@ -313,40 +300,49 @@ def _run_pre_commit_pipeline(skip_security: bool = False) -> int:
         has_warnings = True
     if not critical_bugs and not major_bugs and not minor_bugs:
         _safe_print(f"    {_ok('0 issues')}")
+    return bool(critical_bugs), has_warnings
 
-    sec_critical_found = False
-    if not skip_security:
-        _safe_print(f"  {_bold('[Security scan]')}...")
-        sec_findings = security_scan(directory=".", changed_files=scope_files)
-        critical_sec = [s for s in sec_findings if s.severity == "critical"]
-        major_sec = [s for s in sec_findings if s.severity == "major"]
-        minor_sec = [s for s in sec_findings if s.severity == "minor"]
 
-        if critical_sec:
-            _safe_print(f"    {_err(f'[CRITICAL] {len(critical_sec)} secreto(s) encontrado(s)')}")
-            for s in critical_sec[:5]:
-                _safe_print(f"    {_err('[SECRET]')} {s.file}:{s.line} - {s.message}")
-            sec_critical_found = True
-        if major_sec:
-            _safe_print(f"    {_warn(f'[MAJOR] {len(major_sec)} issue(s) de seguridad')}")
-            has_warnings = True
-        if minor_sec:
-            _safe_print(f"    {len(minor_sec)} issue(s) de seguridad menores")
-            has_warnings = True
-        if not critical_sec and not major_sec and not minor_sec:
-            _safe_print(f"    {_ok('0 issues')}")
-    else:
-        _safe_print(f"  {_bold('[Security scan]')}...")
+def _report_precommit_security(sec_findings: list[Any]) -> tuple[bool, bool]:
+    """Reporta hallazgos de seguridad; retorna (hay_criticos, hay_warnings)."""
+    critical_sec = [s for s in sec_findings if s.severity == "critical"]
+    major_sec = [s for s in sec_findings if s.severity == "major"]
+    minor_sec = [s for s in sec_findings if s.severity == "minor"]
+    if critical_sec:
+        _safe_print(f"    {_err(f'[CRITICAL] {len(critical_sec)} secreto(s) encontrado(s)')}")
+        for s in critical_sec[:5]:
+            _safe_print(f"    {_err('[SECRET]')} {s.file}:{s.line} - {s.message}")
+    has_warnings = False
+    if major_sec:
+        _safe_print(f"    {_warn(f'[MAJOR] {len(major_sec)} issue(s) de seguridad')}")
+        has_warnings = True
+    if minor_sec:
+        _safe_print(f"    {len(minor_sec)} issue(s) de seguridad menores")
+        has_warnings = True
+    if not critical_sec and not major_sec and not minor_sec:
+        _safe_print(f"    {_ok('0 issues')}")
+    return bool(critical_sec), has_warnings
+
+
+def _report_precommit_security_phase(
+    skip_security: bool,
+    scope_files: list[str],
+) -> tuple[bool, bool]:
+    """Ejecuta y reporta el scan de seguridad del pre-commit."""
+    _safe_print(f"  {_bold('[Security scan]')}...")
+    if skip_security:
         _safe_print(f"    {_warn('[SKIP]')} Security scan omitido (modo rapido).")
+        return False, False
+    sec_findings = security_scan(directory=".", changed_files=scope_files)
+    return _report_precommit_security(sec_findings)
 
-    _safe_print(f"  {_bold('[Token report]')}...")
-    from .phase4_tokens import _estimate_tokens_from_git
-    token_rep = _estimate_tokens_from_git()
-    _safe_print(f"    Input: ~{token_rep.tokens_input_total:,} tokens / Output: ~{token_rep.tokens_output_total:,} tokens")
 
-    elapsed = time.time() - start
-    _safe_print(f"  Completed in {elapsed:.2f}s")
-
+def _precommit_exit_code(
+    critical_bugs: bool,
+    sec_critical_found: bool,
+    has_warnings: bool,
+) -> int:
+    """Imprime el veredicto final y retorna el codigo de salida."""
     if critical_bugs or sec_critical_found:
         _safe_print(f"\n  {_err('[ABORT]')} Critical issues found. Commit blocked.")
         _safe_print("  Fix issues or use `git commit --no-verify` to skip.")
@@ -356,6 +352,38 @@ def _run_pre_commit_pipeline(skip_security: bool = False) -> int:
         return 2
     _safe_print(f"\n  {_ok('[OK]')} All checks passed.")
     return 0
+
+
+def _run_pre_commit_pipeline(skip_security: bool = False) -> int:
+    """Pipeline rapido, silencioso y no interactivo para hooks pre-commit."""
+    start = time.time()
+    staged = _get_staged_files()
+    if not staged:
+        _safe_print("    No staged files to check.")
+        return 0
+    scope_files = _filter_precommit_scope(staged)
+    if not scope_files:
+        _safe_print("    No relevant files in scope (harness/ or .opencode/).")
+        return 0
+    _print_precommit_scope(scope_files)
+    _safe_print(f"  {_bold('[Bug hunting]')}...")
+    bugs = scan_for_bugs(directory=".", changed_files=scope_files)
+    bugs = auto_fix_bugs(bugs, dry_run=True)
+    critical_bugs, has_warnings = _report_precommit_bugs(bugs)
+    sec_critical, sec_warnings = _report_precommit_security_phase(
+        skip_security, scope_files
+    )
+    has_warnings = has_warnings or sec_warnings
+    _safe_print(f"  {_bold('[Token report]')}...")
+    from .phase4_tokens import _estimate_tokens_from_git
+    token_rep = _estimate_tokens_from_git()
+    _safe_print(
+        f"    Input: ~{token_rep.tokens_input_total:,} tokens / "
+        f"Output: ~{token_rep.tokens_output_total:,} tokens"
+    )
+    elapsed = time.time() - start
+    _safe_print(f"  Completed in {elapsed:.2f}s")
+    return _precommit_exit_code(critical_bugs, sec_critical, has_warnings)
 
 
 def _run_watch_pipeline() -> int:

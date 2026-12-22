@@ -464,8 +464,12 @@ def show_status() -> None:
         try:
             dt = datetime.fromisoformat(last_status_update)
             _print(f"  Instalado: {dt.strftime('%Y-%m-%d %H:%M:%S')}")
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            logger.debug(
+                "install_hooks: timestamp de estado invalido %r (%s)",
+                last_status_update,
+                exc,
+            )
 
     _print()
     _print("  Comandos:")

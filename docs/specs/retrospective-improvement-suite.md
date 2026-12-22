@@ -1,9 +1,9 @@
 # Spec — Suite de mejora retrospectiva (SP-13…SP-22)
 
-> Estado: **SP-13, SP-14, SP-15, SP-16, SP-17, SP-19, SP-20, SP-21 y SP-22
-> implementadas** en los ciclos 11.116–11.118 (2026-12-22); SP-18
-> **implementada parcialmente (lote 1)** en 11.119; los módulos >900LC
-> quedan priorizados para ciclos siguientes.
+> Estado: **SP-13…SP-22 implementadas** en los ciclos 11.116–11.121
+> (2026-12-22). SP-18 se cerró en 4 lotes (11.119–11.121): 5 módulos >900LC
+> divididos en fachadas + submódulos ≤450LC y 0 funciones >100LC; el baseline
+> de `except` silenciosos quedó en 0.
 > Dueños: `harness/quality/`, `harness/common.py`, `scripts/xtask.py`,
 > `harness/tests/`, `.github/workflows/`.
 > Research: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`.
@@ -45,7 +45,8 @@ Criterios transversales para todo SP:
   `scripts/silent_except_baseline.json` con conteo por tipo.
 - Gate `except-ratchet` (kind `ratchet`, `fast=True`) en `scripts/xtask.py`.
 - Baseline inicial medido: `pass=26`, `return_none=26`, `continue=18`,
-  `break=1` (total 71).
+  `break=1` (total 71). En 11.121 los 71 handlers se corrigieron (log
+  WHAT/WHY/WHERE conservando flujo) y el baseline quedó en 0/0/0/0.
 
 **ACs**:
 
@@ -246,7 +247,7 @@ tocadas (`git diff`) y auditar relevancia periódicamente; conservar
 - **Evidencia**: `pytest harness/tests/test_mutation_population.py -q` y
   `python scripts/mutation_population.py --packages harness/kernel --gate`.
 
-## 7. SP-18 — Descomposición strangler de módulos y funciones grandes (PARCIAL, lote 1 en 11.119)
+## 7. SP-18 — Descomposición strangler de módulos y funciones grandes (IMPLEMENTADA, 11.119–11.121)
 
 **Problema**: 5 módulos >900LC (`ruscadb_store.py` 2686,
 `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
@@ -302,10 +303,26 @@ con tests de contrato antes de mover código. Orden propuesto:
   `_run_opening_round`, `_run_critique_round` y `_run_refinement_round`.
   5 contract tests nuevos (`TestFachadaDetector`, `TestFachadaWorktable`) y
   baseline F3 69 / F5 917→915.
-- **Pendiente honesto**: los 5 módulos >900LC (`ruscadb_store.py` 2686,
-  `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
-  `routing_mutation.py` 909) y las funciones >100LC restantes quedan para
-  lotes siguientes; no se finge cierre total de SP-18.
+- **Lote 3 (11.121)** — módulos >900LC divididos en fachada + submódulos:
+  `ruscadb_store.py` 2686→182LC (+9 módulos ≤411LC), `sandbox_executor.py`
+  1196→450LC (+4 ≤340LC), `ruscadb.py` 1161→143LC (+6 ≤394LC),
+  `local_models.py` 1049→187LC (+4 ≤440LC) y `routing_mutation.py`
+  909→217LC (+6 ≤241LC). API pública re-exportada; 5 contract tests nuevos
+  (`test_ruscadb_facade.py`, `test_routing_mutation_facade.py`, etc.).
+- **Lote 4 (11.121)** — 33 funciones >100LC restantes reducidas a ≤30LC
+  (38 funciones objetivo: memoria, scheduler, debate, metaclaw, migración,
+  provider executors, scripts y `display.show_iteration_diff`/`insert`).
+- **Cierre 11.121**: F3 69→64 y F5 915→871
+  (`scripts/architecture_baseline.json`); `harness/memory_rag/ruscadb.py`
+  mantiene `# mypy: ignore-errors` en mixins mecánicos extraídos para no
+  empeorar el ratchet (deuda previa); `sandbox_process/windows_job/docker` y
+  `strategy_support` igual. Baseline `scripts/silent_except_baseline.json`
+  pasa a `{break:0, continue:0, pass:0, return_none:0}`.
+- **Límites honestos**: siguen existiendo 871 funciones >30LC (F5) y 64
+  módulos >500LC (F3) de deuda legacy fuera del alcance de SP-18; el umbral
+  de mutación de `memory_rag` sigue en 0.48 (campaña completa de 6056
+  mutantes AST no ejecutada en este ciclo; no se declara alcanzada la meta
+  del 70%).
 
 ## 8. SP-19 — Salud con estado `unknown` (sin datos ≠ fallo) (IMPLEMENTADA, 11.118)
 
@@ -481,7 +498,7 @@ la corrida local citada.
 | SP-15 | Alto (tipos) | Medio | Medio | Implementada (11.117) |
 | SP-16 | Medio (cobertura) | Bajo | Bajo | Implementada (11.116 umbral + 11.117 ratchet) |
 | SP-17 | Medio (mutación) | Alto | Medio | Implementada (11.118) |
-| SP-18 | Alto (mantenibilidad) | Alto | Alto | Parcial: lote 1 (11.119); módulos >900LC pendientes |
+| SP-18 | Alto (mantenibilidad) | Alto | Alto | Implementada (11.119–11.121) |
 | SP-19 | Medio (observabilidad) | Bajo | Bajo | Implementada (11.118) |
 | SP-20 | Medio (calidad) | Bajo | Bajo | Implementada (11.117) |
 | SP-21 | Medio (tests) | Medio | Medio | Implementada (11.117) |

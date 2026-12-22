@@ -324,8 +324,10 @@ def _get_files_to_watch(harness_root: Path) -> dict:
             try:
                 st = fpath.stat()
                 snapshots[str(fpath)] = st.st_mtime
-            except (FileNotFoundError, OSError):
-                pass
+            except (FileNotFoundError, OSError) as exc:
+                _rc.logger.debug(
+                    "handlers_extra: stat fallo en %s, omitido: %s", fpath, exc
+                )
     return snapshots
 
 

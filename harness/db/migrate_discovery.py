@@ -48,7 +48,12 @@ def _try_import_lancedb():
     try:
         import lancedb  # type: ignore[import-untyped]
         return lancedb
-    except ImportError:
+    except ImportError as exc:
+        logger.debug(
+            "migrate_discovery: WHAT=lancedb no disponible; WHY=%s; "
+            "WHERE=_try_import_lancedb",
+            exc,
+        )
         return None
 
 
@@ -157,7 +162,13 @@ def probe_db(path: str) -> dict[str, Any] | None:
             "estimated_size": size,
             "estimated_size_human": _human_size(size),
         }
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "migrate_discovery: WHAT=no se pudo inspeccionar la BD; WHY=%s; "
+            "WHERE=probe_db; path=%s",
+            exc,
+            path,
+        )
         return None
 
 

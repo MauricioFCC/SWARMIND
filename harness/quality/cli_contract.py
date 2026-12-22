@@ -16,11 +16,14 @@ Coste: O(L) por archivo con regex lineales; sin dependencias.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: Extensiones auditadas.
 SCAN_SUFFIXES = (".py",)
@@ -135,7 +138,8 @@ def audit_paths(paths: Iterable[Path | str]) -> list[CliIssue]:
     for script in _iter_scripts(Path(path) for path in paths):
         try:
             text = script.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            logger.debug("cli_contract: no se pudo leer %s: %s", script, exc)
             continue
         issues.extend(audit_text(script.as_posix(), text))
     return sorted(issues, key=lambda item: (item.path, item.rule))

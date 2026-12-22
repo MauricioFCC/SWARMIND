@@ -16,9 +16,12 @@ Coste: O(1) por escritura, O(R) al resumir (R = registros).
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: Ruta por defecto (repo-local, fuera de la memoria central).
 DEFAULT_STORE = Path(__file__).resolve().parent.parent / "db" / "canary.jsonl"
@@ -123,7 +126,12 @@ class CanaryStore:
                         timestamp=str(data.get("timestamp", "")),
                     )
                 )
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.warning(
+                    "canary_store: linea invalida en %s, omitida: %s",
+                    self._path,
+                    exc,
+                )
                 continue
 
     def record(
