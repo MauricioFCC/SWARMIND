@@ -15,6 +15,9 @@ import pytest
 
 from harness.memory_rag.optimization_pipeline.core import OptimizationPipeline
 from harness.memory_rag.optimization_pipeline.models import OptimizationResult
+from harness.orchestrator.worktable.core import Worktable
+from harness.orchestrator.worktable.models import Compendium
+from harness.qa.detector import AnomalyReport, VisualAnomalyDetector
 from harness.qa.orchestrator import (
     OrchestrationReport,
     PipelineStatus,
@@ -141,3 +144,47 @@ class TestFachadaPbtStage:
         """Codigo que no parsea no genera hypotheses."""
         assert _infer_pbt_hypotheses("def broken(:", ["devuelve"], 10) == []
         assert pbt_stage._extract_docstring_invariants("def broken(:") == []
+
+
+class TestFachadaDetector:
+    """Contrato publico de ``VisualAnomalyDetector.scan`` (lote 2)."""
+
+    def test_firma_publica_intacta(self) -> None:
+        """scan conserva parametros y defaults."""
+        params = inspect.signature(VisualAnomalyDetector.scan).parameters
+        assert list(params) == ["self", "resultados", "linea_base"]
+        assert params["linea_base"].default is None
+
+    def test_scan_devuelve_reporte(self) -> None:
+        """scan valida y devuelve AnomalyReport con total_checks."""
+        report = VisualAnomalyDetector().scan({"check_a": 0.95, "check_b": 0.4})
+        assert isinstance(report, AnomalyReport)
+        assert report.total_checks == 2
+        assert 0.0 <= report.anomaly_rate <= 1.0
+
+    def test_resultados_invalidos_lanzan_errores(self) -> None:
+        """El contrato de tipos y no vacio se conserva."""
+        with pytest.raises(TypeError):
+            VisualAnomalyDetector().scan([])  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            VisualAnomalyDetector().scan({})
+
+
+class TestFachadaWorktable:
+    """Contrato publico de ``Worktable.debate`` (lote 2)."""
+
+    def test_firma_publica_intacta(self) -> None:
+        """debate conserva parametros y defaults."""
+        params = inspect.signature(Worktable.debate).parameters
+        assert list(params) == [
+            "self", "topic", "agents", "rounds", "use_bundler", "creative_mode",
+        ]
+        assert params["rounds"].default == 3
+        assert params["creative_mode"].default is False
+
+    def test_debate_una_ronda_devuelve_compendio(self) -> None:
+        """debate con rounds=1 devuelve Compendium con participantes."""
+        result = Worktable().debate("Tema de prueba", rounds=1)
+        assert isinstance(result, Compendium)
+        assert result.rounds == 1
+        assert result.participants

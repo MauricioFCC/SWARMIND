@@ -21,6 +21,13 @@ from .profiles import AGENT_PROFILES
 logger = logging.getLogger(__name__)
 
 
+def _resolve_participants(agents: list[str] | None) -> list[str]:
+    """Devuelve los agentes validos (todos si ``agents`` es ``None``)."""
+    if agents is None:
+        return list(AGENT_PROFILES.keys())
+    return [a for a in agents if a in AGENT_PROFILES]
+
+
 class Worktable:
     """
     Mesa de Trabajo — Debate multi-agente sobre calidad de software.
@@ -113,6 +120,73 @@ class Worktable:
 
         return profiles
 
+    def _resolve_bundler_agents(
+        self, topic: str, agents: list[str] | None
+    ) -> list[str] | None:
+        """Compone agentes con SkillBundler y registra perfiles faltantes."""
+        bundle_agents = self.compose_agents(topic, agents)
+        valid_agents = [
+            a["agent_name"] for a in bundle_agents if a["agent_name"] in AGENT_PROFILES
+        ]
+        for ba in bundle_agents:
+            aname = ba["agent_name"]
+            if aname not in AGENT_PROFILES:
+                AGENT_PROFILES[aname] = {
+                    "name": ba.get("name", aname),
+                    "abbr": ba.get("abbr", aname[:4].upper()),
+                    "description": ba.get("description", ""),
+                    "bias": ba.get("bias", ""),
+                    "questions": ba.get("questions", []),
+                }
+        return valid_agents or agents
+
+    def _run_opening_round(self, topic: str, agents: list[str]) -> None:
+        """Ejecuta la ronda 1 (postura inicial) de cada agente."""
+        self._round = 1
+        logger.info(f"--- Ronda {self._round}: Postura Inicial ---")
+        for agent in agents:
+            response = self._dispatch(
+                agent=agent, topic=topic, round_type=DebateRound.OPENING,
+                profile=AGENT_PROFILES[agent], positions=self._positions,
+            )
+            self._positions[agent].arguments = response.get("arguments", [])
+            self._positions[agent].stance = response.get("stance", "neutral")
+            self._log.append({
+                "round": 1, "agent": agent, "type": "opening", "content": response,
+            })
+
+    def _run_critique_round(self, topic: str, agents: list[str]) -> None:
+        """Ejecuta la ronda 2 (critica cruzada) de cada agente."""
+        self._round = 2
+        logger.info(f"--- Ronda {self._round}: Critica Cruzada ---")
+        for agent in agents:
+            other_agents = [a for a in agents if a != agent]
+            response = self._dispatch(
+                agent=agent, topic=topic, round_type=DebateRound.CRITIQUE,
+                profile=AGENT_PROFILES[agent], positions=self._positions,
+                other_agents=other_agents,
+            )
+            self._positions[agent].concerns = response.get("concerns", [])
+            self._log.append({
+                "round": 2, "agent": agent, "type": "critique", "content": response,
+            })
+
+    def _run_refinement_round(self, topic: str, agents: list[str]) -> None:
+        """Ejecuta la ronda 3 (refinamiento y voto) de cada agente."""
+        self._round = 3
+        logger.info(f"--- Ronda {self._round}: Refinamiento ---")
+        for agent in agents:
+            response = self._dispatch(
+                agent=agent, topic=topic, round_type=DebateRound.REFINEMENT,
+                profile=AGENT_PROFILES[agent], positions=self._positions,
+            )
+            pos = self._positions[agent]
+            pos.arguments = response.get("arguments", pos.arguments)
+            pos.vote = response.get("vote", "abstencion")
+            self._log.append({
+                "round": 3, "agent": agent, "type": "refinement", "content": response,
+            })
+
     def debate(
         self,
         topic: str,
@@ -121,123 +195,26 @@ class Worktable:
         use_bundler: bool = False,
         creative_mode: bool = False,
     ) -> Compendium:
-        """
-        Ejecutar un debate completo sobre un tema.
-
-        Args:
-            topic: Tema a debatir (ej: "Disenar API REST para pagos").
-            agents: Lista de agentes participantes. Si es None, usa todos.
-            rounds: Numero de rondas (1-3, default 3).
-            use_bundler: Usar SkillBundler para componer agentes dinamicamente.
-            creative_mode: Usar pipeline divergente→convergente (ReDNA).
-
-        Returns:
-            Compendium con el resultado del debate.
-        """
+        """Ejecutar un debate completo sobre un tema."""
         if creative_mode:
             return self._creative_debate(topic, agents)
-
-        # Componer agentes desde SkillBundler si se solicita
         if use_bundler:
-            # Obtener perfiles desde SkillBundler
-            bundle_agents = self.compose_agents(topic, agents)
-            # Mapear a nombres de agentes (usar los que existen en AGENT_PROFILES)
-            valid_agents = [a["agent_name"] for a in bundle_agents if a["agent_name"] in AGENT_PROFILES]
-            # Agregar agentes del bundler que no estan en AGENT_PROFILES
-            for ba in bundle_agents:
-                aname = ba["agent_name"]
-                if aname not in AGENT_PROFILES:
-                    # Crear perfil temporal
-                    AGENT_PROFILES[aname] = {
-                        "name": ba.get("name", aname),
-                        "abbr": ba.get("abbr", aname[:4].upper()),
-                        "description": ba.get("description", ""),
-                        "bias": ba.get("bias", ""),
-                        "questions": ba.get("questions", []),
-                    }
-            if valid_agents:
-                agents = valid_agents
-
-        if agents is None:
-            agents = list(AGENT_PROFILES.keys())
-        else:
-            agents = [a for a in agents if a in AGENT_PROFILES]
-
+            agents = self._resolve_bundler_agents(topic, agents)
+        agents = _resolve_participants(agents)
         if not agents:
             logger.warning("No valid agents provided")
             return Compendium()
-
         logger.info(f"Worktable debate iniciado: {topic}")
         logger.info(f"Participantes: {', '.join(agents)}")
-
-        # Inicializar posiciones
         self._positions = {a: AgentPosition(agent_name=a) for a in agents}
         self._log = []
         self._round = 0
-
-        # Ronda 1: Postura inicial
-        self._round = 1
-        logger.info(f"--- Ronda {self._round}: Postura Inicial ---")
-        for agent in agents:
-            profile = AGENT_PROFILES[agent]
-            response = self._dispatch(
-                agent=agent,
-                topic=topic,
-                round_type=DebateRound.OPENING,
-                profile=profile,
-                positions=self._positions,
-            )
-            self._positions[agent].arguments = response.get("arguments", [])
-            self._positions[agent].stance = response.get("stance", "neutral")
-            self._log.append({
-                "round": 1, "agent": agent, "type": "opening",
-                "content": response,
-            })
-
-        # Ronda 2: Critica (si rounds >= 2)
+        self._run_opening_round(topic, agents)
         if rounds >= 2:
-            self._round = 2
-            logger.info(f"--- Ronda {self._round}: Critica Cruzada ---")
-            for agent in agents:
-                profile = AGENT_PROFILES[agent]
-                other_agents = [a for a in agents if a != agent]
-                response = self._dispatch(
-                    agent=agent,
-                    topic=topic,
-                    round_type=DebateRound.CRITIQUE,
-                    profile=profile,
-                    positions=self._positions,
-                    other_agents=other_agents,
-                )
-                self._positions[agent].concerns = response.get("concerns", [])
-                self._log.append({
-                    "round": 2, "agent": agent, "type": "critique",
-                    "content": response,
-                })
-
-        # Ronda 3: Refinamiento (si rounds >= 3)
+            self._run_critique_round(topic, agents)
         if rounds >= 3:
-            self._round = 3
-            logger.info(f"--- Ronda {self._round}: Refinamiento ---")
-            for agent in agents:
-                profile = AGENT_PROFILES[agent]
-                response = self._dispatch(
-                    agent=agent,
-                    topic=topic,
-                    round_type=DebateRound.REFINEMENT,
-                    profile=profile,
-                    positions=self._positions,
-                )
-                self._positions[agent].arguments = response.get("arguments", self._positions[agent].arguments)
-                self._positions[agent].vote = response.get("vote", "abstencion")
-                self._log.append({
-                    "round": 3, "agent": agent, "type": "refinement",
-                    "content": response,
-                })
-
-        # Generar compendio
-        compendium = self._generate_compendium(topic, agents)
-        return compendium
+            self._run_refinement_round(topic, agents)
+        return self._generate_compendium(topic, agents)
 
     def _generate_compendium(
         self,

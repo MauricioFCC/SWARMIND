@@ -376,4 +376,23 @@ presupuesto de duración y split/paralelismo.
 - **Pendiente honesto**: los 5 módulos >900LC (`ruscadb_store.py`,
   `sandbox_executor.py`, `ruscadb.py`, `local_models.py`,
   `routing_mutation.py`) y funciones >100LC restantes quedan para lotes
-  posteriores; el baseline F5 sigue en 917.
+  posteriores; el baseline F5 baja a 915 en 11.120.
+
+## 9. Ciclo 11.120 — Strangler lote 2 (SP-18)
+
+- `harness/qa/detector.py:scan` 132→22LC (helpers `_validar_resultados`,
+  `_detectar_caidas`, `_hallazgo_caida`, `_finding_drop`,
+  `_detectar_correlacion`, `_finding_correlacion`, `_compactar_hallazgos`);
+  módulo 359→375LC.
+- `harness/orchestrator/worktable/core.py:debate` 125→25LC (helpers
+  `_resolve_bundler_agents`, `_resolve_participants`, `_run_opening_round`,
+  `_run_critique_round`, `_run_refinement_round`); módulo 387→364LC.
+- Baseline `scripts/architecture_baseline.json`: F3 69, F5 917→915.
+- Contract tests: `TestFachadaDetector` y `TestFachadaWorktable` (5 casos
+  nuevos, 16 en `test_strangler_contracts.py`).
+- Evidencia: `pytest harness/tests/test_qa_pipeline.py
+  harness/tests/test_worktable.py harness/tests/test_creative_worktable.py
+  harness/tests/test_strangler_contracts.py -q` (138 passed); mypy-ratchet,
+  ruff-ratchet y except-ratchet verdes.
+- **Pendiente honesto**: los 5 módulos >900LC y las funciones >100LC
+  restantes siguen fuera de este lote.

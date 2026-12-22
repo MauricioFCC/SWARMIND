@@ -199,134 +199,138 @@ class VisualAnomalyDetector:
                 )
         return hallazgos
 
+    def _validar_resultados(self, resultados: dict[str, float]) -> None:
+        """Valida tipo y no vacuidad de ``resultados`` (WHAT/WHY/WHERE)."""
+        if not isinstance(resultados, dict):
+            raise TypeError(
+                f"[L2][VisualAnomalyDetector] 'resultados' debe ser dict, "
+                f"recibido {type(resultados).__name__}. "
+                f"WHY: contrato de tipos estricto. WHERE: scan."
+            )
+        if not resultados:
+            raise ValueError(
+                "[L2][VisualAnomalyDetector] 'resultados' vacio. "
+                "WHY: no hay datos para analizar. WHERE: scan."
+            )
+
+    def _detectar_caidas(
+        self, resultados: dict[str, float], linea_base: dict[str, float] | None
+    ) -> list[AnomalyFinding]:
+        """Detecta caidas de tasa de aprobacion contra linea base o umbral."""
+        hallazgos: list[AnomalyFinding] = []
+        for ident, valor in resultados.items():
+            hallazgo = self._hallazgo_caida(ident, valor, linea_base)
+            if hallazgo is not None:
+                hallazgos.append(hallazgo)
+        return hallazgos
+
+    def _hallazgo_caida(
+        self, ident: str, valor: float, linea_base: dict[str, float] | None
+    ) -> AnomalyFinding | None:
+        """Construye el hallazgo APPROVAL_DROP del identificador o ``None``."""
+        if linea_base and ident in linea_base:
+            esperado = linea_base[ident]
+            delta = esperado - valor
+            if delta <= (1.0 - _TASA_MINIMA_ESPERADA):
+                return None
+            severidad = min(1.0, delta / esperado) if esperado > 0 else 0.5
+            descripcion = (
+                f"Caida en {ident}: observado={valor:.4f}, "
+                f"esperado={esperado:.4f}, delta={delta:.4f}"
+            )
+            return self._finding_drop(ident, valor, esperado, severidad, descripcion)
+        if valor < _TASA_MINIMA_ESPERADA:
+            descripcion = (
+                f"Valor por debajo de umbral minimo en {ident}: "
+                f"{valor:.4f} < {_TASA_MINIMA_ESPERADA}"
+            )
+            return self._finding_drop(
+                ident, valor, _TASA_MINIMA_ESPERADA, 1.0 - valor, descripcion
+            )
+        return None
+
+    def _finding_drop(
+        self,
+        ident: str,
+        valor: float,
+        esperado: float,
+        severidad: float,
+        descripcion: str,
+    ) -> AnomalyFinding:
+        """Construye un ``AnomalyFinding`` de tipo APPROVAL_DROP."""
+        return AnomalyFinding(
+            tipo=AnomalyType.APPROVAL_DROP,
+            severidad=severidad,
+            descripcion=descripcion,
+            ubicacion=ident,
+            valor_observado=valor,
+            valor_esperado=esperado,
+            metadata=self._metadata,
+        )
+
+    def _detectar_correlacion(
+        self, valores: list[float], identificadores: list[str]
+    ) -> list[AnomalyFinding]:
+        """Detecta fallos correlacionados con el criterio Q1 - 1.5*IQR."""
+        hallazgos: list[AnomalyFinding] = []
+        try:
+            ordenados = sorted(valores)
+            q1 = statistics.median_low(ordenados)
+            iqr = statistics.median_high(ordenados) - q1
+            for idx, valor in enumerate(valores):
+                if iqr > 0 and valor < (q1 - 1.5 * iqr):
+                    hallazgos.append(
+                        self._finding_correlacion(identificadores[idx], valor, q1, iqr)
+                    )
+        except (statistics.StatisticsError, IndexError) as exc:
+            logger.debug(
+                f"[L2][VisualAnomalyDetector] IQR no disponible: {exc}. "
+                f"WHERE: scan->correlacion."
+            )
+        return hallazgos
+
+    def _finding_correlacion(
+        self, ubicacion: str, valor: float, q1: float, iqr: float
+    ) -> AnomalyFinding:
+        """Construye el hallazgo CORRELATED_FAILURE de un valor bajo el IQR."""
+        return AnomalyFinding(
+            tipo=AnomalyType.CORRELATED_FAILURE,
+            severidad=min(1.0, (q1 - valor) / iqr),
+            descripcion=(
+                f"Fallo correlacionado en {ubicacion}: "
+                f"valor={valor:.4f} debajo de Q1-1.5*IQR"
+            ),
+            ubicacion=ubicacion,
+            valor_observado=valor,
+            valor_esperado=q1,
+            metadata=self._metadata,
+        )
+
     def scan(
         self,
         resultados: dict[str, float],
         linea_base: dict[str, float] | None = None,
     ) -> AnomalyReport:
-        """Ejecuta escaneo completo de anomalias sobre resultados.
-
-        Args:
-            resultados: Diccionario {identificador: metrica} con valores observados.
-            linea_base: Diccionario opcional con valores de referencia esperados.
-
-        Returns:
-            AnomalyReport con todos los hallazgos del escaneo.
-
-        Raises:
-            ValueError: Si resultados esta vacio.
-            TypeError: Si resultados no es un diccionario.
-        """
-        if not isinstance(resultados, dict):
-            raise TypeError(
-                f"[L2][VisualAnomalyDetector] 'resultados' debe ser dict, "
-                f"recibido {type(resultados).__name__}. "
-                f"WHY: contrato de tipos estricto. "
-                f"WHERE: scan."
-            )
-        if not resultados:
-            raise ValueError(
-                "[L2][VisualAnomalyDetector] 'resultados' vacio. "
-                "WHY: no hay datos para analizar. "
-                "WHERE: scan."
-            )
-
-        hallazgos: list[AnomalyFinding] = []
+        """Ejecuta escaneo completo de anomalias sobre resultados."""
+        self._validar_resultados(resultados)
         valores = list(resultados.values())
         identificadores = list(resultados.keys())
-
-        # 1. Deteccion de outliers por Z-score
-        outliers = self._detectar_outliers_zscore(valores, "resultados")
-        hallazgos.extend(outliers)
-
-        # 2. Deteccion de caidas en tasa de aprobacion
-        for ident, valor in resultados.items():
-            if linea_base and ident in linea_base:
-                esperado = linea_base[ident]
-                delta = esperado - valor
-                if delta > (1.0 - _TASA_MINIMA_ESPERADA):
-                    severidad = min(1.0, delta / esperado) if esperado > 0 else 0.5
-                    hallazgos.append(
-                        AnomalyFinding(
-                            tipo=AnomalyType.APPROVAL_DROP,
-                            severidad=severidad,
-                            descripcion=(
-                                f"Caida en {ident}: observado={valor:.4f}, "
-                                f"esperado={esperado:.4f}, delta={delta:.4f}"
-                            ),
-                            ubicacion=ident,
-                            valor_observado=valor,
-                            valor_esperado=esperado,
-                            metadata=self._metadata,
-                        )
-                    )
-            elif valor < _TASA_MINIMA_ESPERADA:
-                # Sin linea base, pero por debajo del umbral minimo
-                hallazgos.append(
-                    AnomalyFinding(
-                        tipo=AnomalyType.APPROVAL_DROP,
-                        severidad=1.0 - valor,
-                        descripcion=(
-                            f"Valor por debajo de umbral minimo en {ident}: "
-                            f"{valor:.4f} < {_TASA_MINIMA_ESPERADA}"
-                        ),
-                        ubicacion=ident,
-                        valor_observado=valor,
-                        valor_esperado=_TASA_MINIMA_ESPERADA,
-                        metadata=self._metadata,
-                    )
-                )
-
-        # 3. Deteccion de correlacion de fallos (modo comun)
+        hallazgos: list[AnomalyFinding] = []
+        hallazgos.extend(self._detectar_outliers_zscore(valores, "resultados"))
+        hallazgos.extend(self._detectar_caidas(resultados, linea_base))
         if len(valores) >= _VENTANA_MINIMA:
-            try:
-                q1 = statistics.median_low(sorted(valores))
-                q3 = statistics.median_high(sorted(valores))
-                iqr = q3 - q1
-                for idx, valor in enumerate(valores):
-                    if iqr > 0 and valor < (q1 - 1.5 * iqr):
-                        hallazgos.append(
-                            AnomalyFinding(
-                                tipo=AnomalyType.CORRELATED_FAILURE,
-                                severidad=min(1.0, (q1 - valor) / iqr),
-                                descripcion=(
-                                    f"Fallo correlacionado en {identificadores[idx]}: "
-                                    f"valor={valor:.4f} debajo de Q1-1.5*IQR"
-                                ),
-                                ubicacion=identificadores[idx],
-                                valor_observado=valor,
-                                valor_esperado=q1,
-                                metadata=self._metadata,
-                            )
-                        )
-            except (statistics.StatisticsError, IndexError) as exc:
-                logger.debug(
-                    f"[L2][VisualAnomalyDetector] IQR no disponible: {exc}. "
-                    f"WHERE: scan->correlacion."
-                )
-
-        # 4. Compactacion de hallazgos duplicados por ubicacion+tipo
-        vistos: set[tuple[str, str]] = set()
-        hallazgos_unicos: list[AnomalyFinding] = []
-        for h in hallazgos:
-            clave = (h.ubicacion, h.tipo.name)
-            if clave not in vistos:
-                vistos.add(clave)
-                hallazgos_unicos.append(h)
-
+            hallazgos.extend(self._detectar_correlacion(valores, identificadores))
+        unicos = _compactar_hallazgos(hallazgos)
         total = len(resultados)
-        tasa_anomalias = len(hallazgos_unicos) / total if total > 0 else 0.0
-
+        tasa_anomalias = len(unicos) / total if total > 0 else 0.0
         logger.info(
             f"[L2][VisualAnomalyDetector] Scan completado: "
-            f"{len(hallazgos_unicos)} anomalias en {total} checks "
+            f"{len(unicos)} anomalias en {total} checks "
             f"(tasa={tasa_anomalias:.2%}). "
-            f"WHY: finalizacion de analisis L2. "
-            f"WHERE: scan."
+            f"WHY: finalizacion de analisis L2. WHERE: scan."
         )
-
         return AnomalyReport(
-            anomalies=tuple(hallazgos_unicos),
+            anomalies=tuple(unicos),
             total_checks=total,
             anomaly_rate=tasa_anomalias,
             scan_id=uuid4().hex[:12],
@@ -357,3 +361,15 @@ class VisualAnomalyDetector:
             logger.info("[L2][VisualAnomalyDetector] No hay trazas no vacias para analizar.")
             return AnomalyReport(anomalies=(), total_checks=0, anomaly_rate=0.0)
         return self.scan(metricas)
+
+
+def _compactar_hallazgos(hallazgos: list[AnomalyFinding]) -> list[AnomalyFinding]:
+    """Elimina hallazgos duplicados por ubicacion+tipo conservando el orden."""
+    vistos: set[tuple[str, str]] = set()
+    unicos: list[AnomalyFinding] = []
+    for hallazgo in hallazgos:
+        clave = (hallazgo.ubicacion, hallazgo.tipo.name)
+        if clave not in vistos:
+            vistos.add(clave)
+            unicos.append(hallazgo)
+    return unicos

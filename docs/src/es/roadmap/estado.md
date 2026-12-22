@@ -7,6 +7,14 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.120 — Strangler lote 2, SP-18 parcial)
+
+- **SP-18 lote 2**: `VisualAnomalyDetector.scan` 132→≤30LC y
+  `Worktable.debate` 125→≤30LC con helpers ≤30LC; 5 contract tests nuevos
+  (16 en total). Baseline arquitectura F3 69 / F5 915.
+- **Pendiente**: 5 módulos >900LC, funciones >100LC restantes y los 71
+  `except` silenciosos.
+
 ### Estado 2026-12-22 (Ciclo 11.119 — Strangler lote 1, SP-18 parcial)
 
 - **SP-18 lote 1**: `QAOrchestrator.execute` (174→≤30LC),

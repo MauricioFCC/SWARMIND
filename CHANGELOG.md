@@ -1,3 +1,20 @@
+## [11.120] - 2026-12-22
+
+### Changed
+- **SP-18 strangler lote 2**: `harness/qa/detector.py:scan` (132→≤30LC) y
+  `harness/orchestrator/worktable/core.py:debate` (125→≤30LC) extraen
+  helpers por responsabilidad manteniendo la API pública intacta.
+- Baseline `scripts/architecture_baseline.json`: F3 69, F5 917→915.
+- Contract tests nuevos en `harness/tests/test_strangler_contracts.py`
+  (`TestFachadaDetector`, `TestFachadaWorktable`; 16 casos en total).
+- Versión `11.120.0`.
+
+### Not applied (honest)
+- SP-18 sigue parcial: los 5 módulos >900LC (`ruscadb_store.py`,
+  `sandbox_executor.py`, `ruscadb.py`, `local_models.py`,
+  `routing_mutation.py`) y las funciones >100LC restantes quedan para lotes
+  siguientes. Los 71 `except` silenciosos siguen en baseline.
+
 ## [11.119] - 2026-12-22
 
 ### Changed

@@ -294,6 +294,14 @@ con tests de contrato antes de mover código. Orden propuesto:
   (ningún módulo nuevo >500LC). Benchmark de import (mediana de 15 corridas
   emparejadas HEAD vs árbol): `qa.orchestrator` +0.3%, `optimization core`
   +1.4% (media recortada -2%), `pbt_stage` -1.7% (<5%).
+- **Lote 2 (11.120)**: `harness/qa/detector.py:scan` (132→22LC) extrae
+  `_validar_resultados`, `_detectar_caidas`, `_hallazgo_caida`,
+  `_finding_drop`, `_detectar_correlacion`, `_finding_correlacion` y
+  `_compactar_hallazgos`; `harness/orchestrator/worktable/core.py:debate`
+  (125→25LC) extrae `_resolve_bundler_agents`, `_resolve_participants`,
+  `_run_opening_round`, `_run_critique_round` y `_run_refinement_round`.
+  5 contract tests nuevos (`TestFachadaDetector`, `TestFachadaWorktable`) y
+  baseline F3 69 / F5 917→915.
 - **Pendiente honesto**: los 5 módulos >900LC (`ruscadb_store.py` 2686,
   `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
   `routing_mutation.py` 909) y las funciones >100LC restantes quedan para
