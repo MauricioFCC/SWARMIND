@@ -1,9 +1,8 @@
 # Spec — Suite de mejora retrospectiva (SP-13…SP-22)
 
-> Estado: **SP-13 y SP-14 implementadas** en el ciclo 11.116 (2026-12-22);
-> **SP-16 implementada parcialmente** (umbral y comentario medido; ratchet
-> por paquete pendiente); SP-15 y SP-17…SP-22 **especificadas** para ciclos
-> siguientes.
+> Estado: **SP-13, SP-14, SP-15, SP-16, SP-20, SP-21 y SP-22 implementadas**
+> en los ciclos 11.116–11.117 (2026-12-22); SP-17, SP-18 y SP-19
+> **especificadas** para los ciclos siguientes.
 > Dueños: `harness/quality/`, `harness/common.py`, `scripts/xtask.py`,
 > `harness/tests/`, `.github/workflows/`.
 > Research: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`.
@@ -99,7 +98,7 @@ vacío divergentes.
   `test_library_drift.py`, `test_local_first.py`,
   `test_harness_health.py`).
 
-## 4. SP-15 — Ratchet de deuda de tipos mypy por paquete (ESPECIFICADA)
+## 4. SP-15 — Ratchet de deuda de tipos mypy por paquete (IMPLEMENTADA, 11.117)
 
 **Problema**: 1447 errores mypy en 276 archivos no-test; CI lo ejecuta como
 informativo (`|| true`), sin baseline ni tendencia.
@@ -127,7 +126,33 @@ Fijar en CI el mismo comando con `--gate`.
 - **Riesgo**: medio (duración mypy); mitigar con `--follow-imports=silent` y
   cache incremental.
 
-## 5. SP-16 — Umbral de cobertura honesto y ratchet (IMPLEMENTADA PARCIAL)
+**Implementación (11.117)**: `harness/quality/mypy_ratchet.py`,
+`harness/quality/ratchet.py` (baseline decrease-only reutilizable),
+`scripts/check_mypy_ratchet.py` (`--gate`, `--write-baseline`, `--json`,
+`--input`, `--baseline`), baseline `scripts/mypy_baseline.json` (2.3.1, 27
+paquetes, 1447 errores; dos corridas consecutivas dieron los mismos conteos)
+y gate `mypy-ratchet` en `xtask` (`kind="ratchet"`, `fast=False`). CI
+`type-check` ejecuta `uv run python scripts/check_mypy_ratchet.py --gate`
+(sin `|| true`) con la versión fijada en `uv.lock` (2.3.1); coste local ~14 s
+en frío y ~3 s con caché.
+
+**Plan AC-MYPY5** (orden por coste/beneficio, sin bajar el baseline hasta
+cerrar cada paquete):
+1. `harness/kernel` y `harness/domain`: ya en 0 (strict bloqueante en CI).
+2. Paquetes pequeños ≤10 errores: `harness/context` (10),
+   `harness/scheduler` (10), `harness/security` (3), `harness/alpha_mining`
+   (2), `harness/harness2` (2), `harness/federation` (4), `harness/self_update`
+   (4), `harness/qa` (5), `harness/quality` (0 al generar el baseline).
+3. Paquetes medios: `model_router` (118), `guardrails` (51), `aifactory` (46),
+   `scripts` (43), `_root` (34), `validation` (31), `run_commands` (28),
+   `tools_sandbox` (24), `db`/`evals` (17).
+4. Mayores: `memory_rag` (477) y `orchestrator` (461) por módulo, ligados a
+   cada feature que los toque.
+
+**Evidencia**: `pytest harness/tests/test_ratchets.py -q` (incluye PBT) y
+`python scripts/xtask.py check --only mypy-ratchet`.
+
+## 5. SP-16 — Umbral de cobertura honesto y ratchet (IMPLEMENTADA, 11.116–11.117)
 
 **Problema**: `pyproject.toml` tiene `fail_under = 62` con comentario
 obsoleto ("Ago 2026: 75.70% (4465 passed)"); la medición real del
@@ -153,6 +178,21 @@ análisis incremental inspirado en Wang et al. (arXiv:2410.21798).
   baseline; reducciones se aceptan.
 - **AC-COV4**: se documenta que refactors que eliminan código cubierto pueden
   bajar la métrica global (no se usa como castigo automático en ese caso).
+
+**Implementación fase 2 (11.117)**: `harness/quality/coverage_ratchet.py` y
+`scripts/check_coverage_ratchet.py` (`--report`, `--baseline`, `--gate`,
+`--write-baseline`, `--json`). Baseline `scripts/coverage_baseline.json`
+(32 paquetes; global 87.14%, 40 121/46 041 sentencias, 8529 passed tras los
+tests nuevos; el baseline inicial en HEAD fue 86.38% con 8483 passed).
+Un descenso estricto o un paquete nuevo sin baseline fallan; las
+mejoras y los paquetes desaparecidos se aceptan. CI `coverage` genera
+`coverage.json`, ejecuta el ratchet y sube `coverage.xml` + `coverage.json`
+como artifact (AC-COV2). El gate vive en el job CI donde existe el reporte de
+suite completa; en local se ejecuta
+`pytest harness/tests --cov=harness --cov-report=json:coverage.json` y luego
+el script (no se añade a `xtask` para no imponer ~6 min a cada corrida local).
+
+**Evidencia**: `pytest harness/tests/test_ratchets.py -q`.
 
 ## 6. SP-17 — Mutación long-standing con caché (ESPECIFICADA)
 
@@ -225,7 +265,7 @@ sin datos y `degraded` solo cuando hay datos y no cumplen el umbral
 - **AC-HLT4**: tests existentes de `test_harness_health.py` se actualizan
   solo donde el contrato cambia (documentado en CHANGELOG).
 
-## 9. SP-20 — Cablear `review_rules`, `cli_audit` y `quality_audit` como ratchets (ESPECIFICADA)
+## 9. SP-20 — Cablear `review_rules`, `cli_audit` y `quality_audit` como ratchets (IMPLEMENTADA, 11.117)
 
 **Problema**: 243 hallazgos de `review_rules` (RR002 113, RR006 81,
 RR001 35, RR003 9, RR004 4, RR005 1), 110 WARN de `cli_audit` y 14 WARN de
@@ -248,7 +288,23 @@ regla; excluir de `quality_audit` los falsos positivos documentados
 - **AC-RR4**: falsos positivos de `quality_audit` están excluidos por test
   unitario, no por lista negra manual sin cobertura.
 
-## 10. SP-21 — Cobertura de tests basada en imports (ESPECIFICADA)
+**Implementación (11.117)**: `harness/quality/review_ratchet.py` +
+`scripts/check_review_rules_ratchet.py` con baseline
+`scripts/review_rules_baseline.json` por `rule_id` (RR001 37, RR002 113,
+RR003 9, RR004 4, RR005 1, RR006 81 = 246 hallazgos, reproducibles; ~1.9 s <
+5 s) y gate `review-rules`. `cli_audit` gana `--gate`/`--write-baseline`/
+`--baseline` con baseline `scripts/cli_audit_baseline.json` de WARN por
+regla (110 WARN, 0 ERROR); cualquier ERROR o WARN nuevo por regla falla y se
+versiona el gate `cli-contract`. `harness/quality/audit_patterns.py`
+(`is_except_pass_line`) ignora comentarios y está cubierto por
+`harness/tests/test_quality_audit_patterns.py` (incluye PBT), eliminando los
+2 falsos positivos de `governance_guard` sin listas negras.
+
+**Evidencia**: `pytest harness/tests/test_ratchets.py
+harness/tests/test_quality_audit_patterns.py harness/tests/test_cli_contract.py -q`
+y `python scripts/xtask.py check --only review-rules,cli-contract`.
+
+## 10. SP-21 — Cobertura de tests basada en imports (IMPLEMENTADA, 11.117)
 
 **Problema**: 67 módulos no-test no tienen stem referenciado en tests
 (`cli_common.py`, `evals/builtin_evals.py`, `colbert_rerank.py`,
@@ -275,7 +331,25 @@ integración) en módulos nuevos; priorizar por riesgo y baja cobertura medida:
 - **AC-MTM3**: primer lote de ≥5 módulos con test nuevo y cobertura de
   caminos feliz/error.
 
-## 11. SP-22 — Presupuesto de tiempo de suite y CI (ESPECIFICADA)
+**Implementación (11.117)**: `harness/quality/module_test_map.py` (AST,
+resuelve imports absolutos/relativos/paquetes y padres; `tests_directos`,
+`tests_por_import`, `sin_cobertura`), CLI `scripts/module_test_map.py` y
+baseline `scripts/module_test_map_baseline.json`. Medición inicial: 685
+módulos, 636 cubiertos, 49 sin cobertura; tras el primer lote quedan 34
+(651 cubiertos). Gate informativo/bloqueante para nuevos: `module-test-map`
+en `xtask` falla solo si aparece un módulo sin test fuera del baseline.
+Primer lote ≥5 (todos con caminos feliz/error):
+`context/example_spec_module.py`, `memory_rag/static_embeddings.py`,
+`orchestrator/health/models.py`, `orchestrator/health/cognitive.py`,
+`aifactory/factory_types.py` en `harness/tests/test_module_coverage_batch1.py`.
+Coste del mapa ~8–17 s; el gate se registró con `fast=True` y timeout de
+300 s (la duración medida se documenta en research).
+
+**Evidencia**: `pytest harness/tests/test_module_test_map.py
+harness/tests/test_module_coverage_batch1.py -q` y
+`python scripts/xtask.py check --only module-test-map`.
+
+## 11. SP-22 — Presupuesto de tiempo de suite y CI (IMPLEMENTADA, 11.117)
 
 **Problema**: suite local ~10 min secuenciales; CI T1 `pytest --cov` con
 timeout 10 min; sin medición de duración por test ni presupuesto.
@@ -295,17 +369,37 @@ presupuesto (p. ej. T1 informativo ≤600 s) sin ocultar fallos.
   seguidas sin flakiness ni archivos trackeados modificados.
 - **AC-TIME4**: ningún test pierde cobertura ni se `skip` sin justificación.
 
+**Implementación (11.117)**: CI job `test` ejecuta `--durations=25
+--durations-min=0.5` y sube `pytest-durations.log` junto a `test-results.xml`
+(artifact); jobs `coverage` y `regression` también reportan duraciones
+(logs). Medición local con coverage (`pytest harness/tests --cov=harness
+--cov-report=json:... --durations=25`, Windows/Python 3.14): en HEAD 8483
+passed en 383.34 s; con los tests nuevos 8529 passed, 13 skipped, 1 xfailed
+en 388.07 s (~6:28); tests más lentos ~8.72 s en `test_self_update.py`
+(`test_allow_downgrade_sin_justificacion_rechaza` y
+`test_allow_downgrade_con_justificacion_lo_aplica`), seguidos de setups de
+`test_self_update.py` (~3.3 s) y `test_pbt_stage.py` (~3.5 s). No se
+introduce `pytest-xdist` ni paralelización en este ciclo: el estado
+compartido `.opencode/federated/*.json` y el orden de tests no están
+aislados, por lo que AC-TIME3 no aplica (no hay paralelización que validar)
+y se documenta como trabajo futuro. No se pierde cobertura ni se añade
+`skip`; el presupuesto T1 ≤600 s queda informativo (medición local 383 s con
+coverage; CI T1 sin coverage y con `-x`).
+
+**Evidencia**: `scripts/check_workflows.py` (10 workflows válidos) y log de
+la corrida local citada.
+
 ## 12. Matriz de prioridad
 
 | SP | Impacto | Esfuerzo | Riesgo | Estado |
 |---|---|---|---|---|
 | SP-13 | Alto (ERR) | Bajo | Bajo | Implementada (11.116) |
 | SP-14 | Medio (DRY) | Bajo | Bajo | Implementada (11.116) |
-| SP-15 | Alto (tipos) | Medio | Medio | Especificada |
-| SP-16 | Medio (cobertura) | Bajo | Bajo | Implementada parcial (umbral); ratchet especificado |
+| SP-15 | Alto (tipos) | Medio | Medio | Implementada (11.117) |
+| SP-16 | Medio (cobertura) | Bajo | Bajo | Implementada (11.116 umbral + 11.117 ratchet) |
 | SP-17 | Medio (mutación) | Alto | Medio | Especificada |
 | SP-18 | Alto (mantenibilidad) | Alto | Alto | Especificada |
 | SP-19 | Medio (observabilidad) | Bajo | Bajo | Especificada |
-| SP-20 | Medio (calidad) | Bajo | Bajo | Especificada |
-| SP-21 | Medio (tests) | Medio | Medio | Especificada |
-| SP-22 | Medio (velocidad) | Medio | Medio | Especificada |
+| SP-20 | Medio (calidad) | Bajo | Bajo | Implementada (11.117) |
+| SP-21 | Medio (tests) | Medio | Medio | Implementada (11.117) |
+| SP-22 | Medio (velocidad) | Medio | Medio | Implementada (11.117) |

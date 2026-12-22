@@ -7,6 +7,28 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.117 — ratchets de tipos, cobertura, calidad y mapa de tests)
+
+- **SP-15 implementada**: ratchet mypy por paquete (`mypy_baseline.json`:
+  2.3.1, 27 paquetes, 1447 errores reproducibles), gate `mypy-ratchet` y CI
+  `type-check` sin `|| true`.
+- **SP-16 fase 2 implementada**: ratchet de cobertura por paquete
+  (`coverage_baseline.json`, 32 paquetes, 87.14% global con 8529 tests;
+  `harness/quality` 62.15% -> 92.47%), `coverage.json` como artifact y paso
+  de gate en CI `coverage`.
+- **SP-20 implementada**: baselines por `rule_id` (246 `review_rules`) y
+  WARN de `cli_audit` (110 WARN, 0 ERROR), gates `review-rules` y
+  `cli-contract`; `quality_audit` sin falsos positivos en comentarios.
+- **SP-21 implementada**: mapa módulo→tests por AST (685 módulos, 651
+  cubiertos, 34 sin cobertura), gate `module-test-map` y primer lote de 5
+  módulos con tests feliz/error.
+- **SP-22 implementada**: `--durations=25` en CI T1/T2/T3 + artifact de
+  duraciones; medición local 383.34 s con coverage; xdist no activado por
+  estado compartido.
+- **Pendiente (11.118–11.119)**: SP-17 (mutación long-standing/caché +
+  Windows real), SP-18 (strangler >900LC), SP-19 (`unknown` en health),
+  limpieza de 71 excepts silenciosos y verificación IST 2026.
+
 ### Estado 2026-12-22 (Ciclo 11.116 — retrospectiva, inventario y optimización)
 
 - **Inventario medido** (`docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`):

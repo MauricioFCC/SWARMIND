@@ -215,3 +215,82 @@ presupuesto de duración y split/paralelismo.
   usaron sus cifras.
 - No se benchmarkeó la mejora de velocidad de suite en este ciclo; SP-22
   queda como spec con medición previa obligatoria.
+
+## 6. Ciclo 11.117 — mediciones de los ratchets (SP-15, SP-16-f2, SP-20, SP-21, SP-22)
+
+### SP-15 — mypy por paquete
+
+- Comando: `python scripts/check_mypy_ratchet.py --write-baseline --json`
+  (mypy 2.3.1, flags fijos `-n 4 --exclude harness/tests
+  --ignore-missing-imports --follow-imports=silent --no-error-summary
+  --show-error-codes --no-pretty`).
+- Medición: 1447 errores en 27 paquetes (`memory_rag` 477, `orchestrator`
+  461, `model_router` 118, `guardrails` 51, `aifactory` 46, `scripts` 43,
+  `_root` 34, `validation` 31, ...; `quality` 0). Dos corridas consecutivas
+  dieron conteos idénticos y versión instalada == `uv.lock` (2.3.1).
+- Coste: ~14 s en frío y ~3 s con caché (`--gate` verde).
+- **Δquality**: deuda de tipos con dueno y gate decrease-only; **Δcost**:
+  mypy deja de ser informativo y bloquea regresiones (~3 s con caché).
+
+### SP-16 fase 2 — ratchet de cobertura por paquete
+
+- Reporte: `pytest harness/tests -q --cov=harness --cov-report=json:...`
+  (Windows/Python 3.14). Baseline inicial en HEAD (7c8351d): 8483 passed,
+  13 skipped, 1 xfailed, 383.34 s; global 86.38% (39 760/46 030 sentencias).
+  Reporte final con los tests nuevos: 8529 passed, 13 skipped, 1 xfailed,
+  388.07 s; global 87.14% (40 121/46 041 sentencias).
+- Baseline: 32 paquetes en `scripts/coverage_baseline.json`; focos rojos
+  siguen visibles (`harness/db` 18.93%, `harness/_root` 67.61%,
+  `guardrails` 69.32%), mientras `harness/quality` sube de 62.15% a 92.47%
+  con los tests nuevos de ratchets/mapa de tests.
+- Gate CI: `coverage.json` + `check_coverage_ratchet.py --report
+  coverage.json --gate`; artifact con XML+JSON.
+- **Δquality**: tendencia por paquete sin castigar mejoras; **Δcost**: 0 en
+  runtime de tests (unos ms de parseo JSON).
+
+### SP-20 — ratchets de review_rules y cli_audit + falsos positivos
+
+- `review_rules` sobre `harness scripts`: 246 hallazgos (RR002 113, RR006
+  81, RR001 37, RR003 9, RR004 4, RR005 1), mismo conteo en corridas
+  repetidas; ~1.9 s (<5 s).
+- `cli_audit --paths scripts`: 110 WARN (no-json 40, no-actionable 37,
+  no-exit 22, no-usage 9, no-dry-run 2), 0 ERROR; baseline versionado y
+  gate falla ante WARN/ERROR nuevo. Los 4 scripts nuevos de ratchet no
+  añaden WARN (docstring `Uso:`/`Exit:`/`WHAT:` y `--json`).
+- `quality_audit`: 2 falsos positivos sobre comentarios de
+  `governance_guard` corregidos con `is_except_pass_line` (helper puro con
+  tests de comentario/código + PBT); siguen los 12 FAIL históricos por
+  archivos >900LC (SP-18).
+- **Δquality**: 356 hallazgos existentes con baseline y gate; **Δcost**:
+  ~2 s `review-rules` + ~0.6 s `cli-contract` en `xtask`.
+
+### SP-21 — mapa módulo→tests por AST
+
+- Herramienta `scripts/module_test_map.py` (AST, resuelve imports
+  absolutos/relativos/de paquete y padres; no usa el stem).
+- Medición inicial: 685 módulos no-test, 636 cubiertos, 49 sin cobertura.
+- Primer lote (5 módulos, tests feliz/error en
+  `harness/tests/test_module_coverage_batch1.py`): `example_spec_module`,
+  `static_embeddings`, `health/models`, `health/cognitive`,
+  `aifactory/factory_types`; quedan 34 sin cobertura (651 cubiertos),
+  baseline `scripts/module_test_map_baseline.json`, gate `module-test-map`.
+- Coste: ~8 s en caliente / ~17 s en frío. **Δquality**: cobertura real por
+  imports + gate para módulos nuevos; **Δcost**: ~8–17 s en `xtask`.
+
+### SP-22 — duraciones y presupuesto
+
+- CI: `--durations=25 --durations-min=0.5` en `test`, `coverage` y
+  `regression`; artifact `pytest-durations.log` en `test`.
+- Medición antes/después: la corrida local con coverage en HEAD tardó
+  383.34 s (6:23); la corrida final con los tests nuevos tardó 388.07 s
+  (6:28). Top slow: ~8.7 s en `test_self_update.py`
+  (`test_allow_downgrade_sin_justificacion_rechaza` 8.72 s y
+  `test_allow_downgrade_con_justificacion_lo_aplica` 8.70 s), ~3.3 s setups
+  de `test_self_update.py`, ~3.5 s `test_pbt_stage.py`. Añadir `--durations`
+  no altera el tiempo de forma medible (solo reporte).
+- `pytest-xdist`: evaluado y **no aplicado** porque
+  `.opencode/federated/*.json` y el orden de tests son estado compartido no
+  aislado; AC-TIME3 no aplica sin paralelización. Presupuesto T1 ≤600 s
+  informativo; sin tests nuevos skipped ni pérdida de cobertura.
+- **Δquality**: visibilidad de tests lentos y artifact auditable; **Δcost**:
+  0 en runtime.

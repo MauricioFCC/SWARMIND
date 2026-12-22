@@ -161,3 +161,33 @@ def test_p2_adding_input_adds_one_error(n: int) -> None:
     before = [i for i in audit_text("scripts/p.py", base) if i.rule == "interactive"]
     after = [i for i in audit_text("scripts/p.py", base + "v = input('x')\n") if i.rule == "interactive"]
     assert len(after) == len(before) + 1
+
+
+def test_warning_counts_and_gate_rules() -> None:
+    """SP-20: baseline por regla de WARN; ERROR siempre falla."""
+    module = _load_cli()
+    warn_issues = audit_text("scripts/w.py", "x = 1\n")
+    counts = module.warning_counts(warn_issues)
+    assert counts == {"no-actionable": 1, "no-exit": 1, "no-json": 1, "no-usage": 1}
+    assert module.evaluate_gate(warn_issues, counts) == []
+    assert module.evaluate_gate(warn_issues, {}) != []
+    error_issue = CliIssue("interactive", Severity.ERROR, "scripts/e.py", "prompt")
+    failures = module.evaluate_gate([error_issue], {})
+    assert any("ERROR interactive" in item for item in failures)
+
+
+def test_cli_gate_and_write_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SP-20: --write-baseline + --gate verde; WARN nuevo devuelve 1."""
+    dirty = tmp_path / "dirty.py"
+    dirty.write_text("x = 1\n", encoding="utf-8")
+    base = tmp_path / "cli_base.json"
+    module = _load_cli()
+    common = ["cli_audit.py", "--paths", str(tmp_path), "--baseline", str(base)]
+    monkeypatch.setattr(sys, "argv", [*common, "--write-baseline"])
+    assert module.main() == 0
+    monkeypatch.setattr(sys, "argv", [*common, "--gate"])
+    assert module.main() == 0
+    other = tmp_path / "other.py"
+    other.write_text("y = 2\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [*common, "--gate"])
+    assert module.main() == 1

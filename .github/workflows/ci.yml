@@ -93,8 +93,8 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # T1.2: Type check (mypy) — ~30s
-  # allow_failure: 92 errores de tipo en 32 archivos (ADR-0037).
-  # Se arregla progresivamente; por ahora es informativo.
+  # Gate SP-15: baseline por paquete (scripts/mypy_baseline.json) decrease-only
+  # y version de mypy contra uv.lock. Sin `|| true`.
   # ---------------------------------------------------------------------------
   type-check:
     name: type-check
@@ -126,10 +126,10 @@ jobs:
         # `--follow-imports=silent` evita reportar la deuda del resto del repo.
         run: uv run mypy -p harness.kernel -p harness.domain --follow-imports=silent
 
-      - name: MyPy type check (global, informativo)
-        # TODO(ADR-0037): deuda global de tipos (tracking en roadmap > Deuda tecnica).
-        # `-n auto` paraleliza hasta 8 workers (mypy 2.x).
-        run: uv run mypy harness/ -n auto --ignore-missing-imports || true
+      - name: MyPy ratchet por paquete (gate SP-15)
+        # Flags fijos en harness/quality/mypy_ratchet.py; falla si un paquete
+        # sube respecto a scripts/mypy_baseline.json o si cambia la version.
+        run: uv run python scripts/check_mypy_ratchet.py --gate
 
   # ---------------------------------------------------------------------------
   # T1.3: Tests (pytest fail-fast) — ~60s
@@ -162,17 +162,21 @@ jobs:
         run: uv sync --group test
 
       - name: Ejecutar tests (fail-fast)
-        run: >
-          uv run python -m pytest harness/tests/
-          -x -q --tb=short
-          --junitxml=test-results.xml
+        run: |
+          set -o pipefail
+          uv run python -m pytest harness/tests/ \
+            -x -q --tb=short \
+            --junitxml=test-results.xml \
+            --durations=25 --durations-min=0.5 | tee pytest-durations.log
 
-      - name: Subir resultados JUnit
+      - name: Subir resultados JUnit y duraciones
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-results
-          path: test-results.xml
+          path: |
+            test-results.xml
+            pytest-durations.log
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------
@@ -639,15 +643,22 @@ jobs:
         run: >
           uv run python -m pytest harness/tests/
           -x -q --tb=short
-          --cov=harness --cov-report=xml --cov-report=term-missing
+          --cov=harness --cov-report=xml --cov-report=json:coverage.json
+          --cov-report=term-missing
           --cov-fail-under=80
+          --durations=25 --durations-min=0.5
 
-      - name: Subir coverage XML
+      - name: Ratchet de cobertura por paquete (SP-16)
+        run: uv run python scripts/check_coverage_ratchet.py --report coverage.json --gate
+
+      - name: Subir coverage XML y JSON
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
-          path: coverage.xml
+          path: |
+            coverage.xml
+            coverage.json
           if-no-files-found: warn
 
       - name: Upload coverage a Codecov
@@ -698,6 +709,7 @@ jobs:
           --junitxml=regression-results.xml
           --cov=harness --cov-report=xml --cov-report=term-missing
           -m "not slow"
+          --durations=25 --durations-min=0.5
 
       - name: Subir resultados de regresion
         if: always()

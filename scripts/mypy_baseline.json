@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "harness/_root": 34,
+    "harness/aifactory": 46,
+    "harness/alpha_mining": 2,
+    "harness/benchmarks": 8,
+    "harness/context": 10,
+    "harness/db": 17,
+    "harness/evals": 17,
+    "harness/evolve_loop": 14,
+    "harness/federation": 4,
+    "harness/guardrails": 51,
+    "harness/harness2": 2,
+    "harness/hooks": 7,
+    "harness/memory_rag": 477,
+    "harness/model_router": 118,
+    "harness/observability": 13,
+    "harness/orchestrator": 461,
+    "harness/parallel": 6,
+    "harness/plugins": 6,
+    "harness/qa": 5,
+    "harness/run_commands": 28,
+    "harness/scheduler": 10,
+    "harness/scripts": 43,
+    "harness/security": 3,
+    "harness/self_update": 4,
+    "harness/tools_sandbox": 24,
+    "harness/tutor": 6,
+    "harness/validation": 31
+  },
+  "mypy_version": "2.3.1"
+}

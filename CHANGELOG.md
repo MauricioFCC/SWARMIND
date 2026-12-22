@@ -1,3 +1,48 @@
+## [11.117] - 2026-12-22
+
+### Added
+- **SP-15 ratchet mypy por paquete**: `harness/quality/mypy_ratchet.py`,
+  `harness/quality/ratchet.py`, `scripts/check_mypy_ratchet.py` y baseline
+  `scripts/mypy_baseline.json` (mypy 2.3.1, 27 paquetes, 1447 errores;
+  reproducible en dos corridas). Flags fijos y gate `mypy-ratchet` en
+  `xtask`; CI `type-check` ejecuta `--gate` sin `|| true`.
+- **SP-16 fase 2 ratchet de cobertura**: `harness/quality/coverage_ratchet.py`,
+  `scripts/check_coverage_ratchet.py` y baseline
+  `scripts/coverage_baseline.json` (32 paquetes, 87.14% global medido tras
+  los tests nuevos; 86.38% en HEAD).
+  CI `coverage` genera `coverage.json`, ejecuta el ratchet por paquete y
+  publica XML+JSON como artifact.
+- **SP-20 ratchets de calidad**: `harness/quality/review_ratchet.py` +
+  `scripts/check_review_rules_ratchet.py` con baseline por `rule_id`
+  (`scripts/review_rules_baseline.json`, 246 hallazgos); `cli_audit`
+  `--gate/--write-baseline/--baseline` con baseline de WARN
+  (`scripts/cli_audit_baseline.json`, 110 WARN / 0 ERROR); gates
+  `review-rules` y `cli-contract`. `harness/quality/audit_patterns.py`
+  excluye comentarios de `quality_audit` con tests unitarios + PBT.
+- **SP-21 mapa módulo→tests por AST**: `harness/quality/module_test_map.py`,
+  `scripts/module_test_map.py`, baseline de 34 módulos sin cobertura y gate
+  `module-test-map`; primer lote de 5 módulos con tests feliz/error
+  (`harness/tests/test_module_coverage_batch1.py`).
+- **SP-22 duraciones de suite**: `--durations=25 --durations-min=0.5` en CI
+  `test`/`coverage`/`regression` y artifact `pytest-durations.log`; medición
+  local documentada (383.34 s con coverage; sin xdist por estado compartido).
+- Tests nuevos: `test_ratchets.py`, `test_module_test_map.py`,
+  `test_quality_audit_patterns.py`, `test_module_coverage_batch1.py` y casos
+  SP-20 en `test_cli_contract.py` (incluyen PBT).
+
+### Changed
+- Gates de `xtask`: 17 → 21 (`mypy-ratchet`, `review-rules`, `cli-contract`,
+  `module-test-map`); `test-xtask` sin conteos fijos.
+- Versión `11.117.0`.
+
+### Not applied (honest)
+- SP-17 (mutación long-standing/caché y campaña real Windows), SP-18
+  (strangler >900LC), SP-19 (`unknown` en `harness_health`) y verificación
+  de la referencia IST 2026 quedan para los ciclos 11.118–11.119. Los 71
+  handlers silenciosos históricos siguen en baseline; no se corrigieron en
+  este ciclo. `pytest-xdist` no se activó (estado compartido no aislado).
+  El ratchet de cobertura corre en CI (job `coverage`), no en `xtask`.
+
 ## [11.116] - 2026-12-22
 
 ### Added

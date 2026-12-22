@@ -3,6 +3,13 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
+
+_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from harness.quality.audit_patterns import is_except_pass_line
 
 print("=" * 60)
 print("  AUDITORIA DE MEMORIA Y PRINCIPIOS DE CALIDAD")
@@ -44,7 +51,7 @@ for root, dirs, files in os.walk("harness"):
         with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
             for i, line in enumerate(fh, 1):
                 stripped = line.strip()
-                if re.search(r"except\s*.*:\s*pass\s*(#.*)?$", stripped):
+                if is_except_pass_line(line):
                     rel = os.path.relpath(fpath).replace("\\", "/")
                     print(f"  [FAIL] {rel}:{i} - {stripped[:80]}")
                     exc_count += 1

@@ -91,6 +91,30 @@ POLICY: tuple[Gate, ...] = (
         "excepciones silenciosas (ERR) nunca suben sobre el baseline",
     ),
     Gate(
+        "mypy-ratchet", "ratchet",
+        (PY, "scripts/check_mypy_ratchet.py", "--gate"),
+        False, 1200,
+        "deuda mypy por paquete nunca sube sobre scripts/mypy_baseline.json",
+    ),
+    Gate(
+        "review-rules", "ratchet",
+        (PY, "scripts/check_review_rules_ratchet.py", "--gate"),
+        True, 300,
+        "hallazgos de review_rules por rule_id nunca suben sobre el baseline",
+    ),
+    Gate(
+        "cli-contract", "ratchet",
+        (PY, "scripts/cli_audit.py", "--paths", "scripts", "--gate"),
+        True, 300,
+        "CLI de scripts sin ERROR ni WARN nuevo por regla",
+    ),
+    Gate(
+        "module-test-map", "ratchet",
+        (PY, "scripts/module_test_map.py", "--gate"),
+        True, 300,
+        "modulos nuevos sin test directo ni por import bloqueados",
+    ),
+    Gate(
         "arquitectura", "ratchet",
         (PY, "scripts/check_architecture.py", "--gate", "--ratchet"),
         True, 600,
