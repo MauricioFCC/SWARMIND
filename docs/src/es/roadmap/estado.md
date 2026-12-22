@@ -7,6 +7,18 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.119 — Strangler lote 1, SP-18 parcial)
+
+- **SP-18 lote 1**: `QAOrchestrator.execute` (174→≤30LC),
+  `OptimizationPipeline.optimize` (172→≤30LC) y `_infer_pbt_hypotheses`
+  (150LC → `pbt_templates.py` con import perezoso); `run_pbt_stage` 106→30.
+  API pública intacta + 11 contract tests (`test_strangler_contracts.py`).
+- **Ratchet arquitectura**: F3 70→69, F5 929→917
+  (`scripts/architecture_baseline.json`); benchmark import <5%.
+- **Pendiente**: módulos >900LC (`ruscadb_store.py`, `sandbox_executor.py`,
+  `ruscadb.py`, `local_models.py`, `routing_mutation.py`), funciones >100LC
+  restantes y limpieza de 71 `except` silenciosos.
+
 ### Estado 2026-12-22 (Ciclo 11.118 — mutación long-standing y salud `unknown`)
 
 - **SP-17 implementada**: población long-standing `scripts/mutation_population.json`

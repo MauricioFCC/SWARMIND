@@ -168,50 +168,67 @@ class QAOrchestrator:
         args: tuple = (),
         kwargs: dict[str, Any] | None = None,
     ) -> LayerResult:
-        """Ejecuta una capa del pipeline con medicion y captura de errores.
-
-        Args:
-            layer: Identificador de la capa a ejecutar.
-            fn: Funcion o callable de la capa.
-            args: Argumentos posicionales.
-            kwargs: Argumentos nominales.
-
-        Returns:
-            LayerResult con el resultado o error de la capa.
-        """
+        """Ejecuta una capa del pipeline con medicion y captura de errores."""
         kwargs = kwargs or {}
         inicio = time.perf_counter()
-
         try:
             resultado = fn(*args, **kwargs)
-            duracion = (time.perf_counter() - inicio) * 1000.0
-            logger.info(
-                f"[L5][QAOrchestrator] Capa {layer.name} completada en "
-                f"{duracion:.1f}ms. "
-                f"WHY: ejecucion exitosa de capa. "
-                f"WHERE: _ejecutar_capa."
-            )
-            return LayerResult(
-                layer=layer,
-                exitoso=True,
-                duracion_ms=duracion,
-                datos=resultado,
-            )
         except Exception as exc:  # noqa: BLE001
-            duracion = (time.perf_counter() - inicio) * 1000.0
-            logger.error(
-                f"[L5][QAOrchestrator] Capa {layer.name} fallo tras "
-                f"{duracion:.1f}ms. "
-                f"WHAT: {exc}. "
-                f"WHY: error durante ejecucion de capa. "
-                f"WHERE: _ejecutar_capa -> {layer.name}."
+            return self._capa_fallida(layer, inicio, exc)
+        return self._capa_exitosa(layer, inicio, resultado)
+
+    def _capa_exitosa(
+        self, layer: QALayer, inicio: float, resultado: Any
+    ) -> LayerResult:
+        """Construye el ``LayerResult`` de una capa que completo sin error."""
+        duracion = (time.perf_counter() - inicio) * 1000.0
+        logger.info(
+            "[L5][QAOrchestrator] Capa %s completada en %.1fms. "
+            "WHY: ejecucion exitosa de capa. WHERE: _ejecutar_capa.",
+            layer.name,
+            duracion,
+        )
+        return LayerResult(
+            layer=layer, exitoso=True, duracion_ms=duracion, datos=resultado
+        )
+
+    def _capa_fallida(
+        self, layer: QALayer, inicio: float, exc: Exception
+    ) -> LayerResult:
+        """Construye el ``LayerResult`` de una capa que lanzo una excepcion."""
+        duracion = (time.perf_counter() - inicio) * 1000.0
+        logger.error(
+            "[L5][QAOrchestrator] Capa %s fallo tras %.1fms. WHAT: %s. "
+            "WHY: error durante ejecucion de capa. "
+            "WHERE: _ejecutar_capa -> %s.",
+            layer.name,
+            duracion,
+            exc,
+            layer.name,
+        )
+        return LayerResult(
+            layer=layer, exitoso=False, duracion_ms=duracion, error=str(exc)
+        )
+
+    def _validar_componente(self, componente: str, config: dict[str, Any] | None) -> None:
+        """Valida el componente, publica el ``QAContext`` y registra el inicio."""
+        if not componente or not componente.strip():
+            raise ValueError(
+                "[L5][QAOrchestrator] 'componente' es requerido y no puede estar vacio. "
+                "WHY: identificador obligatorio para el reporte. WHERE: execute."
             )
-            return LayerResult(
-                layer=layer,
-                exitoso=False,
-                duracion_ms=duracion,
-                error=str(exc),
-            )
+        QAContext(
+            target=componente,
+            config=config or {},
+            metadata=self._metadata,
+            tags={"orquestado", componente},
+        )
+        logger.info(
+            "[L5][QAOrchestrator] Iniciando pipeline para componente='%s'. "
+            "WHAT: ejecucion multi-capa. WHY: inicio de ciclo QA completo. "
+            "WHERE: execute.",
+            componente,
+        )
 
     def execute(
         self,
@@ -221,152 +238,124 @@ class QAOrchestrator:
         resultados_previos: dict[str, float] | None = None,
         config: dict[str, Any] | None = None,
     ) -> OrchestrationReport:
-        """Ejecuta el pipeline completo de calidad 5-capas.
-
-        Args:
-            componente: Nombre del componente o modulo a evaluar.
-            test_files: Lista de archivos de test a ejecutar.
-            especificacion: Especificacion para generacion de casos.
-            resultados_previos: Resultados historicos para deteccion.
-            config: Configuracion adicional del pipeline.
-
-        Returns:
-            OrchestrationReport con resultados consolidados.
-
-        Raises:
-            ValueError: Si componente esta vacio.
-        """
-        if not componente or not componente.strip():
-            raise ValueError(
-                "[L5][QAOrchestrator] 'componente' es requerido y no puede estar vacio. "
-                "WHY: identificador obligatorio para el reporte. "
-                "WHERE: execute."
-            )
-
-        QAContext(
-            target=componente,
-            config=config or {},
-            metadata=self._metadata,
-            tags={"orquestado", componente},
-        )
-        logger.info(
-            f"[L5][QAOrchestrator] Iniciando pipeline para componente='{componente}'. "
-            f"WHAT: ejecucion multi-capa. "
-            f"WHY: inicio de ciclo QA completo. "
-            f"WHERE: execute."
-        )
-
+        """Ejecuta el pipeline completo de calidad 5-capas."""
+        self._validar_componente(componente, config)
         layers: list[LayerResult] = []
-        risk_score: RiskScore | None = None
-        anomaly_report: AnomalyReport | None = None
-        test_suite: TestSuite | None = None
-        agent_result: AgentResult | None = None
+        res_l1, risk_score = self._ejecutar_l1(componente)
+        layers.append(res_l1)
+        res_l2, anomaly_report = self._ejecutar_l2(componente, resultados_previos)
+        layers.append(res_l2)
+        res_l3, test_suite = self._ejecutar_l3(componente, especificacion)
+        layers.append(res_l3)
+        res_l4, agent_result = self._ejecutar_l4(test_files, test_suite)
+        layers.append(res_l4)
+        calidad_global = self._calcular_calidad_global(
+            risk_score=risk_score, anomaly_report=anomaly_report,
+            test_suite=test_suite, agent_result=agent_result, layers=layers,
+        )
+        estado = self._determinar_estado(layers)
+        return self._construir_reporte(
+            componente, calidad_global, estado, layers,
+            risk_score, anomaly_report, test_suite, agent_result,
+        )
 
-        # ── L1: FailurePredictor ──────────────────────────────────────────
-        res_l1 = self._ejecutar_capa(
+    def _ejecutar_l1(self, componente: str) -> tuple[LayerResult, RiskScore | None]:
+        """Ejecuta L1 (FailurePredictor) y devuelve su resultado tipado."""
+        res = self._ejecutar_capa(
             QALayer.L1_PREDICTOR,
             self._predictor.predict,
             kwargs={"target": componente, "complexity": 0.3, "churn": 0.2, "coverage": 0.85},
         )
-        layers.append(res_l1)
-        if res_l1.exitoso and isinstance(res_l1.datos, RiskScore):
-            risk_score = res_l1.datos
+        return res, res.datos if res.exitoso and isinstance(res.datos, RiskScore) else None
 
-        # ── L2: VisualAnomalyDetector ─────────────────────────────────────
-        if resultados_previos:
-            res_l2 = self._ejecutar_capa(
-                QALayer.L2_DETECTOR,
-                self._detector.scan,
-                kwargs={"resultados": resultados_previos},
-            )
-        else:
-            # Sin datos previos, usar datos simulados de L1 como entrada
-            datos_ejemplo = {componente: 0.9}
-            res_l2 = self._ejecutar_capa(
-                QALayer.L2_DETECTOR,
-                self._detector.scan,
-                kwargs={"resultados": datos_ejemplo},
-            )
-        layers.append(res_l2)
-        if res_l2.exitoso and isinstance(res_l2.datos, AnomalyReport):
-            anomaly_report = res_l2.datos
+    def _ejecutar_l2(
+        self, componente: str, resultados_previos: dict[str, float] | None
+    ) -> tuple[LayerResult, AnomalyReport | None]:
+        """Ejecuta L2 (VisualAnomalyDetector) con datos previos o simulados."""
+        datos = resultados_previos or {componente: 0.9}
+        res = self._ejecutar_capa(
+            QALayer.L2_DETECTOR, self._detector.scan, kwargs={"resultados": datos}
+        )
+        reporte = res.datos if res.exitoso and isinstance(res.datos, AnomalyReport) else None
+        return res, reporte
 
-        # ── L3: TestCaseGenerator ─────────────────────────────────────────
+    def _ejecutar_l3(
+        self, componente: str, especificacion: str | None
+    ) -> tuple[LayerResult, TestSuite | None]:
+        """Ejecuta L3 (TestCaseGenerator) y devuelve su resultado tipado."""
         espec = especificacion or f"Tests para componente: {componente}"
-        res_l3 = self._ejecutar_capa(
+        res = self._ejecutar_capa(
             QALayer.L3_GENERATOR,
             self._generator.generate,
             kwargs={
-                "especificacion": espec,
-                "lenguaje": "python",
-                "framework": "pytest",
-                "cantidad": 3,
+                "especificacion": espec, "lenguaje": "python",
+                "framework": "pytest", "cantidad": 3,
             },
         )
-        layers.append(res_l3)
-        if res_l3.exitoso and isinstance(res_l3.datos, TestSuite):
-            test_suite = res_l3.datos
+        return res, res.datos if res.exitoso and isinstance(res.datos, TestSuite) else None
 
-        # ── L4: AutonomousTestAgent ───────────────────────────────────────
+    def _ejecutar_l4(
+        self, test_files: list[str] | None, test_suite: TestSuite | None
+    ) -> tuple[LayerResult, AgentResult | None]:
+        """Ejecuta L4 (AutonomousTestAgent) sobre los archivos disponibles."""
         files = test_files or (list(test_suite.casos_validos) if test_suite else [])
         if files:
-            res_l4 = self._ejecutar_capa(
-                QALayer.L4_AGENT,
-                self._agent.run,
-                kwargs={"test_files": files if isinstance(files[0], str) else []},
-            )
+            files = files if isinstance(files[0], str) else []
         else:
-            res_l4 = self._ejecutar_capa(
-                QALayer.L4_AGENT,
-                self._agent.run,
-                kwargs={"test_files": ["tests/placeholder_test.py"]},
-            )
-        layers.append(res_l4)
-        if res_l4.exitoso and isinstance(res_l4.datos, AgentResult):
-            agent_result = res_l4.datos
-
-        # ── Calculo de calidad global ─────────────────────────────────────
-        calidad_global = self._calcular_calidad_global(
-            risk_score=risk_score,
-            anomaly_report=anomaly_report,
-            test_suite=test_suite,
-            agent_result=agent_result,
-            layers=layers,
+            files = ["tests/placeholder_test.py"]
+        res = self._ejecutar_capa(
+            QALayer.L4_AGENT, self._agent.run, kwargs={"test_files": files}
         )
+        return res, res.datos if res.exitoso and isinstance(res.datos, AgentResult) else None
 
-        # ── Determinacion de estado final ─────────────────────────────────
+    def _determinar_estado(self, layers: list[LayerResult]) -> PipelineStatus:
+        """Deriva el estado final del pipeline a partir de las capas exitosas."""
         exitosas = sum(1 for layer in layers if layer.exitoso)
-        total_capas = len(layers)
-
-        if exitosas == total_capas:
-            estado = PipelineStatus.SUCCESS
-        elif exitosas >= 3:
-            estado = PipelineStatus.DEGRADED
+        total = len(layers)
+        if exitosas == total:
+            return PipelineStatus.SUCCESS
+        if exitosas >= 3:
             logger.warning(
-                f"[L5][QAOrchestrator] Pipeline degradado: {exitosas}/{total_capas} "
-                f"capas exitosas. "
-                f"WHY: fallo parcial en capas no criticas. "
-                f"WHERE: execute."
+                "[L5][QAOrchestrator] Pipeline degradado: %s/%s capas exitosas. "
+                "WHY: fallo parcial en capas no criticas. WHERE: execute.",
+                exitosas, total,
             )
-        elif exitosas > 0:
-            estado = PipelineStatus.COMPENSATED
+            return PipelineStatus.DEGRADED
+        if exitosas > 0:
             logger.warning(
-                f"[L5][QAOrchestrator] Pipeline compensado: {exitosas}/{total_capas} "
-                f"capas exitosas. "
-                f"WHAT: se aplicaron mecanismos de compensacion. "
-                f"WHY: fallo multiple en capas. "
-                f"WHERE: execute."
+                "[L5][QAOrchestrator] Pipeline compensado: %s/%s capas exitosas. "
+                "WHAT: se aplicaron mecanismos de compensacion. WHY: fallo multiple. "
+                "WHERE: execute.",
+                exitosas, total,
             )
-        else:
-            estado = PipelineStatus.FAILED
-            logger.error(
-                f"[L5][QAOrchestrator] Pipeline fallido: 0/{total_capas} "
-                f"capas exitosas. "
-                f"WHY: todas las capas fallaron. "
-                f"WHERE: execute."
-            )
+            return PipelineStatus.COMPENSATED
+        logger.error(
+            "[L5][QAOrchestrator] Pipeline fallido: 0/%s capas exitosas. "
+            "WHY: todas las capas fallaron. WHERE: execute.",
+            total,
+        )
+        return PipelineStatus.FAILED
 
-        reporte = OrchestrationReport(
+    def _construir_reporte(
+        self,
+        componente: str,
+        calidad_global: float,
+        estado: PipelineStatus,
+        layers: list[LayerResult],
+        risk_score: RiskScore | None,
+        anomaly_report: AnomalyReport | None,
+        test_suite: TestSuite | None,
+        agent_result: AgentResult | None,
+    ) -> OrchestrationReport:
+        """Construye el reporte final y registra el cierre del pipeline."""
+        exitosas = sum(1 for layer in layers if layer.exitoso)
+        logger.info(
+            "[L5][QAOrchestrator] Pipeline completado: componente=%s, "
+            "calidad=%.2f%%, estado=%s, capas=%s/%s. WHY: finalizacion de ciclo QA. "
+            "WHERE: execute.",
+            componente, calidad_global * 100, estado.name, exitosas, len(layers),
+        )
+        return OrchestrationReport(
             componente=componente,
             calidad_global=calidad_global,
             estado=estado,
@@ -378,16 +367,6 @@ class QAOrchestrator:
             execution_id=self._metadata.execution_id,
         )
 
-        logger.info(
-            f"[L5][QAOrchestrator] Pipeline completado: "
-            f"componente={componente}, calidad={calidad_global:.2%}, "
-            f"estado={estado.name}, capas={exitosas}/{total_capas}. "
-            f"WHY: finalizacion de ciclo QA. "
-            f"WHERE: execute."
-        )
-
-        return reporte
-
     def _calcular_calidad_global(
         self,
         risk_score: RiskScore | None,
@@ -396,58 +375,42 @@ class QAOrchestrator:
         agent_result: AgentResult | None,
         layers: list[LayerResult],
     ) -> float:
-        """Calcula la metrica compuesta de calidad global del pipeline.
-
-        Combina pesos de cada capa considerando disponibilidad de datos
-        y aplicando penalizacion por fallos en la ejecucion.
-
-        Args:
-            risk_score: Resultado de L1 o None.
-            anomaly_report: Resultado de L2 o None.
-            test_suite: Resultado de L3 o None.
-            agent_result: Resultado de L4 o None.
-            layers: Lista de resultados de ejecucion de cada capa.
-
-        Returns:
-            Valor de calidad global en rango [0, 1].
-        """
-        score = 0.0
-        peso_total = 0.0
-
-        # Penalizacion base por capas fallidas
-        penalizacion_fallo = 1.0 - (
+        """Calcula la metrica compuesta de calidad global del pipeline."""
+        penalizacion = 1.0 - (
             sum(1 for layer in layers if not layer.exitoso) / max(len(layers), 1)
         )
-
-        # Aporte L1: riesgo bajo = mejor calidad
-        if risk_score is not None:
-            score += _PESO_PREDICCION * (1.0 - risk_score.probability)
-            peso_total += _PESO_PREDICCION
-
-        # Aporte L2: baja tasa de anomalias = mejor calidad
-        if anomaly_report is not None:
-            score += _PESO_ANOMALIAS * (1.0 - anomaly_report.anomaly_rate)
-            peso_total += _PESO_ANOMALIAS
-
-        # Aporte L3: cobertura estimada de la suite
-        if test_suite is not None:
-            score += _PESO_GENERACION * test_suite.cobertura_estimada
-            peso_total += _PESO_GENERACION
-
-        # Aporte L4: tasa de aprobacion de ejecucion
-        if agent_result is not None:
-            score += _PESO_EJECUCION * agent_result.tasa_aprobacion
-            peso_total += _PESO_EJECUCION
-
-        # Si no hay datos de ninguna capa, retornar valor neutral
+        score, peso_total = self._aportes_calidad(
+            risk_score, anomaly_report, test_suite, agent_result
+        )
         if peso_total == 0.0:
             logger.info(
                 "[L5][QAOrchestrator] Sin datos para calcular calidad global, "
-                "retornando 0.5. "
-                "WHY: no hay capas con datos disponibles. "
+                "retornando 0.5. WHY: no hay capas con datos disponibles. "
                 "WHERE: _calcular_calidad_global."
             )
-            return 0.5 * penalizacion_fallo
+            return 0.5 * penalizacion
+        return max(0.0, min(1.0, (score / peso_total) * penalizacion))
 
-        calidad = (score / peso_total) * penalizacion_fallo
-        return max(0.0, min(1.0, calidad))
+    def _aportes_calidad(
+        self,
+        risk_score: RiskScore | None,
+        anomaly_report: AnomalyReport | None,
+        test_suite: TestSuite | None,
+        agent_result: AgentResult | None,
+    ) -> tuple[float, float]:
+        """Suma los aportes ponderados de las capas con datos y su peso total."""
+        score = 0.0
+        peso_total = 0.0
+        if risk_score is not None:
+            score += _PESO_PREDICCION * (1.0 - risk_score.probability)
+            peso_total += _PESO_PREDICCION
+        if anomaly_report is not None:
+            score += _PESO_ANOMALIAS * (1.0 - anomaly_report.anomaly_rate)
+            peso_total += _PESO_ANOMALIAS
+        if test_suite is not None:
+            score += _PESO_GENERACION * test_suite.cobertura_estimada
+            peso_total += _PESO_GENERACION
+        if agent_result is not None:
+            score += _PESO_EJECUCION * agent_result.tasa_aprobacion
+            peso_total += _PESO_EJECUCION
+        return score, peso_total

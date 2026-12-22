@@ -351,3 +351,29 @@ presupuesto de duración y split/paralelismo.
   resumen indexado confirman 12 root causes, 25 fix patterns y Unhandled
   Exception 50.64%. El PDF completo sigue sin leerse (403/PDF no soportado por
   el fetcher).
+
+## 8. Ciclo 11.119 — Strangler lote 1 (SP-18)
+
+- **Funciones extraídas** (todas ≤30LC, módulos ≤500LC):
+  - `harness/qa/orchestrator.py`: `execute` 174→30 (helpers L1..L4, estado y
+    reporte); `_ejecutar_capa` 51→13 y `_calcular_calidad_global` 63→20.
+    Módulo 453→416LC.
+  - `harness/memory_rag/optimization_pipeline/core.py`: `optimize` 172→30,
+    `__init__` 63→29, `record_response` 38→15, `get_stats` 33→18. Módulo
+    399→396LC.
+  - `harness/validation/pbt_stage.py`: `_infer_pbt_hypotheses` 150→movida a
+    `pbt_templates.py` (240LC, 0 funciones >30); `run_pbt_stage` 106→30,
+    `_run_hypothesis_in_subprocess` 37→22, `_build_script_with_present_tests`
+    31→30. Módulo 450→239LC (import perezoso de plantillas).
+- **Deuda F3/F5** (`scripts/architecture_baseline.json`): F3 70→69, F5
+  929→917 (ratchet decrease-only; ningún módulo nuevo >500LC).
+- **Benchmark import** (mediana de 15 corridas emparejadas contra HEAD
+  `b904835`, mismo intérprete): `harness.qa.orchestrator` 0.0921→0.0923 s
+  (+0.3%), `optimization_pipeline.core` 0.3186→0.3231 s (+1.4%; media
+  recortada -2%), `pbt_stage` 0.0836→0.0822 s (-1.7%). Todos <5% (AC-DEC4).
+- **Contract tests**: `harness/tests/test_strangler_contracts.py` (11 casos)
+  congelan firmas, retornos y validaciones de las 3 fachadas.
+- **Pendiente honesto**: los 5 módulos >900LC (`ruscadb_store.py`,
+  `sandbox_executor.py`, `ruscadb.py`, `local_models.py`,
+  `routing_mutation.py`) y funciones >100LC restantes quedan para lotes
+  posteriores; el baseline F5 sigue en 917.

@@ -1,3 +1,25 @@
+## [11.119] - 2026-12-22
+
+### Changed
+- **SP-18 strangler lote 1**: `harness/qa/orchestrator.py` (`execute`
+  174→≤30LC, `_ejecutar_capa`, `_calcular_calidad_global`),
+  `harness/memory_rag/optimization_pipeline/core.py` (`optimize` 172→≤30LC,
+  `__init__`, `record_response`, `get_stats`) y
+  `harness/validation/pbt_stage.py` (`_infer_pbt_hypotheses` movida a
+  `harness/validation/pbt_templates.py` con import perezoso; `run_pbt_stage`
+  106→≤30LC). API pública intacta; módulos ≤500LC.
+- Baseline `scripts/architecture_baseline.json`: F3 70→69 y F5 929→917
+  (ratchet decrease-only).
+- Tests nuevos: `harness/tests/test_strangler_contracts.py` (11 contract
+  tests de firmas, retornos, validaciones y paridad de plantillas).
+- Versión `11.119.0`.
+
+### Not applied (honest)
+- SP-18 no cierra: los 5 módulos >900LC (`ruscadb_store.py` 2686,
+  `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
+  `routing_mutation.py` 909) y las funciones >100LC restantes quedan para
+  lotes siguientes. Los 71 `except` silenciosos siguen en baseline.
+
 ## [11.118] - 2026-12-22
 
 ### Added

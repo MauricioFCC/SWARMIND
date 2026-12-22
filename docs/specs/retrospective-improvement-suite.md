@@ -2,7 +2,8 @@
 
 > Estado: **SP-13, SP-14, SP-15, SP-16, SP-17, SP-19, SP-20, SP-21 y SP-22
 > implementadas** en los ciclos 11.116–11.118 (2026-12-22); SP-18
-> **especificada** para los ciclos siguientes.
+> **implementada parcialmente (lote 1)** en 11.119; los módulos >900LC
+> quedan priorizados para ciclos siguientes.
 > Dueños: `harness/quality/`, `harness/common.py`, `scripts/xtask.py`,
 > `harness/tests/`, `.github/workflows/`.
 > Research: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`.
@@ -245,7 +246,7 @@ tocadas (`git diff`) y auditar relevancia periódicamente; conservar
 - **Evidencia**: `pytest harness/tests/test_mutation_population.py -q` y
   `python scripts/mutation_population.py --packages harness/kernel --gate`.
 
-## 7. SP-18 — Descomposición strangler de módulos y funciones grandes (ESPECIFICADA)
+## 7. SP-18 — Descomposición strangler de módulos y funciones grandes (PARCIAL, lote 1 en 11.119)
 
 **Problema**: 5 módulos >900LC (`ruscadb_store.py` 2686,
 `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
@@ -270,6 +271,33 @@ con tests de contrato antes de mover código. Orden propuesto:
   baseline con motivo.
 - **AC-DEC4**: sin cambios de comportamiento verificables: `pytest` completo
   verde y benchmark de import/arranque sin regresión >5%.
+
+**Implementación lote 1 (11.119)**:
+- `harness/qa/orchestrator.py`: `execute` (174→≤30LC) extrae
+  `_validar_componente`, `_ejecutar_l1..l4`, `_determinar_estado` y
+  `_construir_reporte`; `_ejecutar_capa` y `_calcular_calidad_global` también
+  quedan ≤30LC (`_capa_exitosa`, `_capa_fallida`, `_aportes_calidad`).
+- `harness/memory_rag/optimization_pipeline/core.py`: `optimize` (172→≤30LC)
+  y `__init__` extraen `_prepare_skills`, `_reservar_budget`, `_lookup_cache`,
+  `_ventana_optimizada`, `_construir_prompt`, `_aplicar_budget`,
+  `_store_cache`, `_finalizar_resultado`; `record_response` y `get_stats`
+  bajan también a ≤30LC. Módulo 396LC.
+- `harness/validation/pbt_stage.py`: `_infer_pbt_hypotheses` (150LC) se
+  mueve a `harness/validation/pbt_templates.py` (240LC, funciones ≤30) con
+  import perezoso para no penalizar el arranque; `run_pbt_stage` (106→≤30LC)
+  extrae `_prepare_hypotheses`, `_no_hypotheses_report` y
+  `_evaluate_hypotheses`. Se conservan `_infer_pbt_hypotheses` y
+  `_strategy_for_annotation` como fachada.
+- `harness/tests/test_strangler_contracts.py`: 11 contract tests de las tres
+  fachadas (firmas, retornos, validaciones, paridad de plantillas).
+- Baseline `scripts/architecture_baseline.json`: F3 70→69, F5 929→917
+  (ningún módulo nuevo >500LC). Benchmark de import (mediana de 15 corridas
+  emparejadas HEAD vs árbol): `qa.orchestrator` +0.3%, `optimization core`
+  +1.4% (media recortada -2%), `pbt_stage` -1.7% (<5%).
+- **Pendiente honesto**: los 5 módulos >900LC (`ruscadb_store.py` 2686,
+  `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
+  `routing_mutation.py` 909) y las funciones >100LC restantes quedan para
+  lotes siguientes; no se finge cierre total de SP-18.
 
 ## 8. SP-19 — Salud con estado `unknown` (sin datos ≠ fallo) (IMPLEMENTADA, 11.118)
 
@@ -445,7 +473,7 @@ la corrida local citada.
 | SP-15 | Alto (tipos) | Medio | Medio | Implementada (11.117) |
 | SP-16 | Medio (cobertura) | Bajo | Bajo | Implementada (11.116 umbral + 11.117 ratchet) |
 | SP-17 | Medio (mutación) | Alto | Medio | Implementada (11.118) |
-| SP-18 | Alto (mantenibilidad) | Alto | Alto | Especificada |
+| SP-18 | Alto (mantenibilidad) | Alto | Alto | Parcial: lote 1 (11.119); módulos >900LC pendientes |
 | SP-19 | Medio (observabilidad) | Bajo | Bajo | Implementada (11.118) |
 | SP-20 | Medio (calidad) | Bajo | Bajo | Implementada (11.117) |
 | SP-21 | Medio (tests) | Medio | Medio | Implementada (11.117) |
