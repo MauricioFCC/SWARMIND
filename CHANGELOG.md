@@ -1,3 +1,15 @@
+## [11.115] - 2026-12-22
+
+### Added
+- **Política CPL «compilar solo al final»** en `AGENTS.md` (canon + global):
+  escribir código y tests en su totalidad y compilar una sola vez al cerrar
+  la unidad de trabajo; prohibido compilar por archivo/paso; fase de
+  corrección = un error a la vez con `cargo check`. Research:
+  `docs/research/frontier-2026-12-22-compile-last-agents.md`; spec:
+  `docs/specs/compile-last-policy.md`. Propagado a los repos Rust con
+  doctrina propia (Baseline, CQE, Misellium, RuscaDB) y a
+  `de_0_a_Alfa/Libro_de_0_a_Alfa/rust-examples`.
+
 ## [11.114] - 2026-12-18
 
 ### Added

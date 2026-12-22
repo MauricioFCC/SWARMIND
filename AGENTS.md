@@ -21,6 +21,7 @@ ARQ: hexagonal + DI | KISS | DRY | type hints | pathlib
 SEG: 0 secrets | validate input | mask logs | parametriza SQL
 DOC: docstrings ES OBLIGATORIAS | 0 funciones sin docstring
 TST: core >=80% | pre-commit gates | 0 except silenciosos
+CPL: Compila al final | escribe codigo+tests completos y compila una vez al cerrar la unidad de trabajo | prohibido compilar por paso
 CMT: conventional commit type(scope): descripcion
 TKN: Cache-Shape | Structured Compact | Failure-Spend
 AGR: Guardrails | layers | type hints | tamano | imports prohibidos
@@ -79,6 +80,28 @@ nunca afirma, verifica**. Al completar cualquier cambio:
    `python scripts/validate_skills.py --strict` y muestra el resultado.
 5. **Checks de código**: tras tocar `harness/`, ejecuta los tests del módulo
    afectado (p. ej. `pytest harness/tests/test_<modulo>.py -q`) + ruff.
+
+## Compilación diferida (CPL — obligatoria en lenguajes compilados)
+
+Durante la fase de escritura NO se compila por archivo ni por paso: se
+escriben el código y los tests en su totalidad y se compila **una sola vez**
+al cerrar la unidad de trabajo (tarea/crate/PR). Al compilar, comando
+acotado: `cargo check -p <crate>` → `cargo clippy -p <crate> -- -D warnings`
+→ `cargo test -p <crate>`; nunca `build` ni `--all-features` de rutina.
+
+Por qué: cada compilación intermedia es un round-trip agéntico; en Rust el
+coste de compilación domina y los errores del compilador al final son una
+cola de trabajo, no un desastre (evidencia: migración Bun 2026,
+`docs/research/frontier-2026-12-22-compile-last-agents.md`).
+
+Excepciones:
+
+- Fase de corrección: un error a la vez, `cargo check` tras cada fix;
+  prohibido corregir en lote y recompilar una sola vez.
+- Lotes masivos/migraciones: escribir todo sin compilar, luego check por
+  crate con gates automatizables (escalera de fases).
+- Python y lenguajes interpretados: no compilan; el análogo es correr
+  tests/lint al final de la unidad (ya lo exigen TST/VER).
 
 ## Revisión ciega antes de pedir revisión (política)
 
