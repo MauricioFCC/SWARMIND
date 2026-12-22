@@ -1,8 +1,8 @@
 # Spec — Suite de mejora retrospectiva (SP-13…SP-22)
 
-> Estado: **SP-13, SP-14, SP-15, SP-16, SP-20, SP-21 y SP-22 implementadas**
-> en los ciclos 11.116–11.117 (2026-12-22); SP-17, SP-18 y SP-19
-> **especificadas** para los ciclos siguientes.
+> Estado: **SP-13, SP-14, SP-15, SP-16, SP-17, SP-19, SP-20, SP-21 y SP-22
+> implementadas** en los ciclos 11.116–11.118 (2026-12-22); SP-18
+> **especificada** para los ciclos siguientes.
 > Dueños: `harness/quality/`, `harness/common.py`, `scripts/xtask.py`,
 > `harness/tests/`, `.github/workflows/`.
 > Research: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`.
@@ -194,7 +194,7 @@ el script (no se añade a `xtask` para no imponer ~6 min a cada corrida local).
 
 **Evidencia**: `pytest harness/tests/test_ratchets.py -q`.
 
-## 6. SP-17 — Mutación long-standing con caché (ESPECIFICADA)
+## 6. SP-17 — Mutación long-standing con caché (IMPLEMENTADA, 11.118)
 
 **Problema**: `mutation.yml` recalcula mutantes por PR/release; Ojdanic et
 al. (arXiv:2212.11762) muestran 52% de degradación de relevancia y ~10×
@@ -215,6 +215,35 @@ tocadas (`git diff`) y auditar relevancia periódicamente; conservar
   cuentan en el score.
 - **AC-MUT4**: umbrales por paquete se mantienen (kernel 90%, domain 75%,
   memory_rag 70%, resto 40%) y el reporte incluye `reused`/`new`/`stale`.
+
+**Implementación (11.118)**:
+- `harness/quality/mutation_generator.py`: generador AST determinista
+  (comparaciones, binarias, booleanas, unarias, constantes, `AugAssign`,
+  `Return`) con id estable `archivo:linea:col:operador:hash` y hash del
+  fragmento original (detecta `stale`).
+- `harness/quality/mutation_population.py`: población JSON versionada
+  (`schema_version=1`), estados `killed`/`survived`/`stale`, invalidación por
+  archivo (id inexistente o hash de tests cambiado), `reused`/`new`/`stale`
+  en el reporte y `stale` excluido del score.
+- `harness/quality/mutation_runner.py`: runner sin `fork` (Windows nativo y
+  Linux) que inyecta un `sitecustomize.py` con `MetaPathFinder` y ejecuta
+  pytest dirigido en subproceso; timeout = `killed`; baseline rojo = error
+  accionable.
+- `harness/quality/mutation_campaign.py` + `scripts/mutation_population.py`
+  (`--packages`, `--all-core`, `--population`, `--max-workers`, `--timeout`,
+  `--gate`, `--json`). Población versionada en
+  `scripts/mutation_population.json`.
+- Campaña real en Windows (kernel, 4 workers, 2026-12-22): **77 mutantes,
+  73 killed, 4 survived, score 94.81% >= 90%**; segunda corrida con caché:
+  `reused=77 new=0 stale=0`, mismo score, ~12.8 s vs ~80.5 s.
+- **AC-MUT4 honesto**: `harness/kernel` 0.90, `harness/domain` 0.75 y
+  `memory_rag` 0.48 (baseline real medido de 48.4%; el 70% del spec sigue
+  siendo la meta de maduración y no se finge alcanzado), resto 0.40.
+- `scripts/mutation_scope.py` se conserva para `--dry-run`/config de mutmut
+  (CI Ubuntu y workflow semanal); `harness/domain` no tiene aún fuentes
+  mutables propias (solo Protocols), por lo que su umbral queda declarado.
+- **Evidencia**: `pytest harness/tests/test_mutation_population.py -q` y
+  `python scripts/mutation_population.py --packages harness/kernel --gate`.
 
 ## 7. SP-18 — Descomposición strangler de módulos y funciones grandes (ESPECIFICADA)
 
@@ -242,7 +271,7 @@ con tests de contrato antes de mover código. Orden propuesto:
 - **AC-DEC4**: sin cambios de comportamiento verificables: `pytest` completo
   verde y benchmark de import/arranque sin regresión >5%.
 
-## 8. SP-19 — Salud con estado `unknown` (sin datos ≠ fallo) (ESPECIFICADA)
+## 8. SP-19 — Salud con estado `unknown` (sin datos ≠ fallo) (IMPLEMENTADA, 11.118)
 
 **Problema**: `HarnessHealthReporter` con `telemetry=None` reporta
 `token_hit_rate=0.0` y `verdict: degraded`; `skills_total=0` por ausencia
@@ -264,6 +293,24 @@ sin datos y `degraded` solo cuando hay datos y no cumplen el umbral
   estable para consumidores.
 - **AC-HLT4**: tests existentes de `test_harness_health.py` se actualizan
   solo donde el contrato cambia (documentado en CHANGELOG).
+
+**Implementación (11.118)**:
+- `HealthVerdict = healthy | degraded | unhealthy | unknown` y
+  `GateStatus = pass | fail | unknown`; `gate_status` por gate en snapshot y
+  reporte JSON; `SCHEMA_VERSION` sube a 2.
+- `token_hit_rate`/`token_gate_ok` pasan a `float | None`/`bool | None` y
+  los conteos de drift a `int | None` (sin medidor = `None`, no 0). Un gate
+  `unknown` no entra en `failures`.
+- Veredicto: `unhealthy` si falla `harmful` o hay >= 2 fallos; `degraded` si
+  falla exactamente 1 gate con datos; `unknown` si no hay fallo y el gate
+  token carece de datos; `healthy` en otro caso.
+- Markdown y JSON muestran `unknown` explícito (`token_status`,
+  `harmful_status`, `consistency_status`, métricas `unknown`); CLI
+  `scripts/harness_health.py` mantiene exit 0 para `unknown`, exit 1 solo
+  para `unhealthy` y exit 2 para error de entrada.
+- Tests actualizados solo por cambio de contrato (documentado en CHANGELOG)
+  + `TestUnknownState` con AC-HLT1..4; `evolve_close_loop` sigue tratando
+  `unknown` como no bloqueante.
 
 ## 9. SP-20 — Cablear `review_rules`, `cli_audit` y `quality_audit` como ratchets (IMPLEMENTADA, 11.117)
 
@@ -397,9 +444,9 @@ la corrida local citada.
 | SP-14 | Medio (DRY) | Bajo | Bajo | Implementada (11.116) |
 | SP-15 | Alto (tipos) | Medio | Medio | Implementada (11.117) |
 | SP-16 | Medio (cobertura) | Bajo | Bajo | Implementada (11.116 umbral + 11.117 ratchet) |
-| SP-17 | Medio (mutación) | Alto | Medio | Especificada |
+| SP-17 | Medio (mutación) | Alto | Medio | Implementada (11.118) |
 | SP-18 | Alto (mantenibilidad) | Alto | Alto | Especificada |
-| SP-19 | Medio (observabilidad) | Bajo | Bajo | Especificada |
+| SP-19 | Medio (observabilidad) | Bajo | Bajo | Implementada (11.118) |
 | SP-20 | Medio (calidad) | Bajo | Bajo | Implementada (11.117) |
 | SP-21 | Medio (tests) | Medio | Medio | Implementada (11.117) |
 | SP-22 | Medio (velocidad) | Medio | Medio | Implementada (11.117) |

@@ -14,7 +14,8 @@ Diseno (hexagonal + DI):
     - ``HarnessHealthReporter`` recibe los medidores por DI (kw-only) y NUNCA
       los instancia: en tests se inyectan mocks/telemetrias temporales.
     - None-safe: un medidor ausente no rompe ``collect()``; su campo queda
-      ``None`` (consistency/lift) y NO cuenta como gate evaluado.
+      ``None`` (token/drift/consistency/lift) y su gate queda ``unknown``,
+      que NO cuenta como fallo (sin datos != valor 0).
     - Best-effort: la persistencia ante ``OSError`` loguea (WHAT+WHY+WHERE) y no
       propaga excepcion (0 except silenciosos).
 
@@ -23,8 +24,10 @@ Gates (3) y veredicto:
     - harmful: ``lift_harmful <= max_harmful_skills`` (default 0).
     - consistency: ``consistency_score >= min_consistency_score`` (0.9) si el
       medidor esta presente.
-    Veredicto: ``healthy`` si todos pasan; ``degraded`` si falla exactamente 1;
-    ``unhealthy`` si fallan >= 2 gates o si hay cualquier skill danina.
+    Veredicto: ``healthy`` si todos los gates con datos pasan; ``degraded``
+    si falla exactamente 1; ``unhealthy`` si fallan >= 2 gates o si hay
+    cualquier skill danina; ``unknown`` si no hay datos para el gate token y
+    no falla ningun gate con datos (sin datos != fallo).
 
 Uso:
     reporter = HarnessHealthReporter(telemetry=telemetry, drift=drift)
@@ -37,18 +40,30 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from harness.common import env_float, env_int
+from harness.observability.health_format import (
+    GateStatus,
+)
+from harness.observability.health_format import (
+    fmt_field as _fmt_field,
+)
+from harness.observability.health_format import (
+    fmt_rate as _fmt_rate,
+)
+from harness.observability.health_format import (
+    status_from_bool as _status_from_bool,
+)
 
 logger = logging.getLogger("harness.observability.harness_health")
 
-#: Version del esquema de persistencia JSON.
-SCHEMA_VERSION = 1
+#: Version del esquema de persistencia JSON (v2: campos opcionales + gates).
+SCHEMA_VERSION = 2
 
 #: Umbral minimo de acierto de cache exigido por el gate TKN (MAG: constante
 #: con nombre en vez de un literal repetido en firmas y pruebas).
@@ -66,7 +81,7 @@ ENV_MAX_HARMFUL_SKILLS = "SWARMIND_HEALTH_MAX_HARMFUL_SKILLS"
 ENV_MIN_CONSISTENCY_SCORE = "SWARMIND_HEALTH_MIN_CONSISTENCY_SCORE"
 
 #: Veredicto agregado del panel de salud.
-HealthVerdict = Literal["healthy", "degraded", "unhealthy"]
+HealthVerdict = Literal["healthy", "degraded", "unhealthy", "unknown"]
 
 #: Clave del reporte de consistencia (salida de ``ConsistencyEvaluator.report``).
 _CONSISTENCY_SCORE_KEY = "consistency_score"
@@ -140,26 +155,28 @@ class HarnessHealth:
     """Snapshot inmutable de la salud agregada del harness.
 
     Attributes:
-        token_hit_rate: Acierto de cache global (0.0 si no hay telemetria).
-        token_gate_ok: ``True`` si ``token_hit_rate`` alcanza el umbral.
-        skills_total: Skills rastreadas por el medidor de drift.
+        token_hit_rate: Acierto de cache global (``None`` sin telemetria).
+        token_gate_ok: ``True`` si alcanza el umbral; ``None`` sin datos.
+        skills_total: Skills rastreadas (``None`` sin medidor de drift).
         skills_retired: Skills retiradas por ``sweep`` (retiro por outcome).
         skills_at_risk: Skills por encima del cap activo (pasan a revision).
         consistency_score: Fraccion de tareas "stable" (``None`` sin medidor).
         lift_harmful: Skills con lift negativo (``None`` sin medidor).
         generated_at: Marca temporal ISO-8601 (UTC) del snapshot.
-        verdict: Veredicto agregado ``healthy`` | ``degraded`` | ``unhealthy``.
+        verdict: ``healthy`` | ``degraded`` | ``unhealthy`` | ``unknown``.
+        gate_status: Estado por gate (``pass`` | ``fail`` | ``unknown``).
     """
 
-    token_hit_rate: float
-    token_gate_ok: bool
-    skills_total: int
-    skills_retired: int
-    skills_at_risk: int
+    token_hit_rate: float | None
+    token_gate_ok: bool | None
+    skills_total: int | None
+    skills_retired: int | None
+    skills_at_risk: int | None
     consistency_score: float | None
     lift_harmful: int | None
     generated_at: str
     verdict: HealthVerdict
+    gate_status: Mapping[str, GateStatus]
 
 
 class HarnessHealthReporter:
@@ -186,9 +203,9 @@ class HarnessHealthReporter:
 
         Args:
             telemetry: Medidor con ``hit_rate() -> float`` (p. ej.
-                ``TokenTelemetry``). ``None`` => ``token_hit_rate`` 0.0.
+                ``TokenTelemetry``). ``None`` => ``token_hit_rate`` ``None``.
             drift: Medidor con ``report() -> dict`` (p. ej.
-                ``LibraryDriftManager``). ``None`` => conteos en 0.
+                ``LibraryDriftManager``). ``None`` => conteos ``None``.
             consistency: Reporte de ``ConsistencyEvaluator.report`` (mapping con
                 ``consistency_score``) o ``None``.
             lift_report: Reporte de ``SkillLiftEvaluator.report`` (mapping con
@@ -206,40 +223,34 @@ class HarnessHealthReporter:
     # ------------------------------------------------------------------
 
     def collect(self) -> HarnessHealth:
-        """Reune las metricas de cada medidor en un snapshot de salud.
-
-        WHAT: consulta cada medidor inyectado (None-safe) y calcula el veredicto
-        con los gates. WHY: un unico objeto agregado es la fuente de verdad del
-        panel (evita recomputar y divergir). WHERE: ``report``/``summary_markdown``.
-
-        Returns:
-            El ``HarnessHealth`` inmutable con el veredicto ya calculado.
-        """
+        """Reune las metricas de cada medidor y calcula el veredicto (None-safe)."""
         token_hit_rate, token_gate_ok = self._collect_token()
         skills_total, skills_retired, skills_at_risk = self._collect_drift()
-        consistency_score = self._collect_consistency()
-        lift_harmful = self._collect_lift()
-
         draft = HarnessHealth(
             token_hit_rate=token_hit_rate,
             token_gate_ok=token_gate_ok,
             skills_total=skills_total,
             skills_retired=skills_retired,
             skills_at_risk=skills_at_risk,
-            consistency_score=consistency_score,
-            lift_harmful=lift_harmful,
+            consistency_score=self._collect_consistency(),
+            lift_harmful=self._collect_lift(),
             generated_at=datetime.now(UTC).isoformat(),
             verdict="healthy",
+            gate_status={},
         )
-        return HarnessHealth(
-            **{**asdict(draft), "verdict": self._verdict_from(self._failures(draft))}
+        statuses = self._gate_statuses(draft)
+        failures = [name for name, status in statuses.items() if status == "fail"]
+        return replace(
+            draft,
+            gate_status=statuses,
+            verdict=self._verdict_from(failures, statuses),
         )
 
     def verdict(self) -> HealthVerdict:
         """Calcula y devuelve el veredicto agregado actual.
 
         Returns:
-            ``"healthy"``, ``"degraded"`` o ``"unhealthy"``.
+            ``"healthy"``, ``"degraded"``, ``"unhealthy"`` o ``"unknown"``.
         """
         return self.collect().verdict
 
@@ -293,25 +304,7 @@ class HarnessHealthReporter:
         health = self.collect()
         failures = self._failures(health)
         failures_text = ", ".join(failures) if failures else "ninguno"
-        consistency = (
-            f"{health.consistency_score:.2f}"
-            if health.consistency_score is not None
-            else "N/A"
-        )
-        lift_harmful = (
-            str(health.lift_harmful) if health.lift_harmful is not None else "N/A"
-        )
-        rows = [
-            ("token_hit_rate", f"{health.token_hit_rate:.2f}"),
-            ("token_gate_ok", str(health.token_gate_ok)),
-            ("skills_total", str(health.skills_total)),
-            ("skills_retired", str(health.skills_retired)),
-            ("skills_at_risk", str(health.skills_at_risk)),
-            ("consistency_score", consistency),
-            ("lift_harmful", lift_harmful),
-            ("generated_at", health.generated_at),
-            ("verdict", health.verdict),
-        ]
+        rows = self._markdown_rows(health)
         table = "\n".join(f"| {name} | {value} |" for name, value in rows)
         return (
             "# Harness Health\n\n"
@@ -321,29 +314,57 @@ class HarnessHealthReporter:
             f"{table}\n"
         )
 
+    def _markdown_rows(self, health: HarnessHealth) -> list[tuple[str, str]]:
+        """Construye las filas de la tabla Markdown con ``unknown`` explicito.
+
+        Args:
+            health: Snapshot recolectado.
+
+        Returns:
+            Lista ordenada de pares ``(metrica, valor)``.
+        """
+        statuses = health.gate_status
+        return [
+            ("token_hit_rate", _fmt_rate(health.token_hit_rate)),
+            ("token_gate_ok", _fmt_field(health.token_gate_ok)),
+            ("token_status", statuses.get("token", "unknown")),
+            ("skills_total", _fmt_field(health.skills_total)),
+            ("skills_retired", _fmt_field(health.skills_retired)),
+            ("skills_at_risk", _fmt_field(health.skills_at_risk)),
+            ("consistency_score", _fmt_rate(health.consistency_score)),
+            ("consistency_status", statuses.get("consistency", "unknown")),
+            ("lift_harmful", _fmt_field(health.lift_harmful)),
+            ("harmful_status", statuses.get("harmful", "unknown")),
+            ("generated_at", health.generated_at),
+            ("verdict", health.verdict),
+        ]
+
     # ------------------------------------------------------------------
     # Recoleccion None-safe
     # ------------------------------------------------------------------
 
-    def _collect_token(self) -> tuple[float, bool]:
+    def _collect_token(self) -> tuple[float | None, bool | None]:
         """Recolecta el acierto de cache y evalua el gate token.
 
         Returns:
-            Tupla ``(hit_rate, gate_ok)``; ``(0.0, False)`` sin telemetria.
+            Tupla ``(hit_rate, gate_ok)``; ``(None, None)`` sin telemetria.
         """
         if self._telemetry is None:
-            return 0.0, False
+            return None, None
         rate = float(self._telemetry.hit_rate())  # type: ignore[attr-defined]
         return rate, rate >= self._thresholds.min_token_hit_rate
 
-    def _collect_drift(self) -> tuple[int, int, int]:
+    def _collect_drift(
+        self,
+    ) -> tuple[int | None, int | None, int | None]:
         """Recolecta el resumen del medidor de drift.
 
         Returns:
-            Tupla ``(total, retired, at_risk)``; ceros sin medidor.
+            Tupla ``(total, retired, at_risk)``; ``(None, None, None)`` sin
+            medidor de drift (ausencia de datos != valor 0).
         """
         if self._drift is None:
-            return 0, 0, 0
+            return None, None, None
         summary = self._drift.report()  # type: ignore[attr-defined]
         total = int(summary.get("total", 0))
         retired = int(summary.get("retired", 0))
@@ -378,47 +399,71 @@ class HarnessHealthReporter:
     # Gates y veredicto
     # ------------------------------------------------------------------
 
-    def _failures(self, health: HarnessHealth) -> list[str]:
-        """Enumera los gates fallidos del snapshot.
+    def _gate_statuses(self, health: HarnessHealth) -> dict[str, GateStatus]:
+        """Calcula el estado ``pass``/``fail``/``unknown`` de cada gate.
 
-        WHAT: aplica los 3 gates (token, harmful, consistency). Un medidor
-        ausente (consistency/lift) NO se evalua y por tanto no falla. WHY:
-        centralizar la logica de gates evita divergencia entre ``report`` y
-        ``summary_markdown``. WHERE: ``collect``/``report``/``summary_markdown``.
+        WHAT: token/harmful/consistency solo se evaluan si hay datos. WHY:
+        separar "sin datos" de "valor 0" (patron Prometheus ``absent()`` vs 0);
+        un medidor ausente queda ``unknown`` y no se cuenta como fallo. WHERE:
+        ``collect``/``report``/``summary_markdown``.
+
+        Args:
+            health: Snapshot con las metricas recolectadas.
+
+        Returns:
+            Mapa nombre de gate -> ``pass`` | ``fail`` | ``unknown``.
+        """
+        harmful_ok = (
+            None
+            if health.lift_harmful is None
+            else health.lift_harmful <= self._thresholds.max_harmful_skills
+        )
+        consistency_ok = (
+            None
+            if health.consistency_score is None
+            else health.consistency_score >= self._thresholds.min_consistency_score
+        )
+        return {
+            "token": _status_from_bool(health.token_gate_ok),
+            "harmful": _status_from_bool(harmful_ok),
+            "consistency": _status_from_bool(consistency_ok),
+        }
+
+    def _failures(self, health: HarnessHealth) -> list[str]:
+        """Enumera los gates fallidos del snapshot (excluye ``unknown``).
 
         Args:
             health: Snapshot recolectado a evaluar.
 
         Returns:
-            Lista de nombres de gate fallidos (vacia si todos pasan).
+            Lista de nombres de gate con estado ``fail`` (vacia si ninguno).
         """
-        failures: list[str] = []
-        if not health.token_gate_ok:
-            failures.append("token")
-        harmful = health.lift_harmful or 0
-        if harmful > self._thresholds.max_harmful_skills:
-            failures.append("harmful")
-        if (
-            health.consistency_score is not None
-            and health.consistency_score < self._thresholds.min_consistency_score
-        ):
-            failures.append("consistency")
-        return failures
+        return [
+            name
+            for name, status in health.gate_status.items()
+            if status == "fail"
+        ]
 
-    def _verdict_from(self, failures: list[str]) -> HealthVerdict:
-        """Deriva el veredicto a partir de los gates fallidos.
+    def _verdict_from(
+        self, failures: list[str], statuses: Mapping[str, GateStatus]
+    ) -> HealthVerdict:
+        """Deriva el veredicto a partir de los fallos y estados de gate.
 
         Args:
-            failures: Nombres de gates fallidos.
+            failures: Nombres de gates con estado ``fail``.
+            statuses: Estado por gate (incluye ``unknown`` sin datos).
 
         Returns:
             ``"unhealthy"`` si falla ``harmful`` o hay >= 2 fallos;
-            ``"degraded"`` si falla exactamente 1; ``"healthy"`` si ninguno.
+            ``"degraded"`` si falla exactamente 1; ``"unknown"`` si el gate
+            token no tiene datos y no hay fallos; ``"healthy"`` en otro caso.
         """
         if "harmful" in failures or len(failures) >= 2:
             return "unhealthy"
         if len(failures) == 1:
             return "degraded"
+        if statuses.get("token") == "unknown":
+            return "unknown"
         return "healthy"
 
 
@@ -430,6 +475,7 @@ __all__ = [
     "MIN_CONSISTENCY_SCORE",
     "MIN_TOKEN_HIT_RATE",
     "SCHEMA_VERSION",
+    "GateStatus",
     "HarnessHealth",
     "HarnessHealthReporter",
     "HealthThresholds",

@@ -29,8 +29,8 @@ Uso:
     uv run python scripts/harness_health.py --json --output harness-health.json
     uv run python scripts/harness_health.py --telemetry harness/db/token_telemetry.json
 
-Exit codes: 0 = healthy/degraded; 1 = unhealthy (gate para CI); 2 = error de
-argumentos/entrada.
+Exit codes: 0 = healthy/degraded/unknown (unknown = sin datos, no fallo);
+1 = unhealthy (gate para CI); 2 = error de argumentos/entrada.
 """
 
 from __future__ import annotations
@@ -316,8 +316,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Argumentos de linea de comandos (``None`` usa ``sys.argv``).
 
     Returns:
-        Codigo de salida: 0 si healthy/degraded, 1 si unhealthy, 2 si hay error
-        de argumentos/entrada.
+        Codigo de salida: 0 si healthy/degraded/unknown (sin datos), 1 si
+        unhealthy, 2 si hay error de argumentos/entrada.
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = _build_parser().parse_args(argv)

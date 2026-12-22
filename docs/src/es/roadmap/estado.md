@@ -7,6 +7,21 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.118 — mutación long-standing y salud `unknown`)
+
+- **SP-17 implementada**: población long-standing `scripts/mutation_population.json`
+  (77 mutantes kernel; `killed`/`survived`/`stale`, caché por id + hash de
+  tests), generador AST y runner sin `fork` (Windows nativo). Campaña real:
+  73 killed / 4 survived = **94.81%** (umbral 90%), 80.5 s; segunda corrida
+  `reused=77 new=0` en 12.8 s.
+- **SP-19 implementada**: `unknown` explícito en `harness_health` (veredicto
+  y `gate_status` por gate, métricas `None` sin medidor, `SCHEMA_VERSION=2`);
+  CLI exit 0 para `unknown`, exit 1 solo `unhealthy`.
+- **IST 2026**: referencia verificada parcialmente por DOI, autores y resumen
+  indexado (12 root causes, 25 fix patterns, Unhandled Exception 50.64%).
+- **Pendiente (11.119)**: SP-18 (strangler >900LC) y limpieza de los 71
+  `except` silenciosos.
+
 ### Estado 2026-12-22 (Ciclo 11.117 — ratchets de tipos, cobertura, calidad y mapa de tests)
 
 - **SP-15 implementada**: ratchet mypy por paquete (`mypy_baseline.json`:

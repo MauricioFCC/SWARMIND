@@ -1,3 +1,51 @@
+## [11.118] - 2026-12-22
+
+### Added
+- **SP-17 mutación long-standing con caché (Windows nativo)**:
+  `harness/quality/mutation_generator.py` (mutantes AST deterministas con id
+  estable y hash del fragmento), `harness/quality/mutation_population.py`
+  (población JSON versionada, estados `killed`/`survived`/`stale`,
+  invalidación por id o hash de tests, `stale` fuera del score),
+  `harness/quality/mutation_runner.py` (subproceso con `sitecustomize.py` y
+  `MetaPathFinder`, sin `os.fork`), `harness/quality/mutation_campaign.py` y
+  `scripts/mutation_population.py` (`--packages`, `--all-core`,
+  `--population`, `--max-workers`, `--timeout`, `--gate`, `--json`).
+- Población versionada `scripts/mutation_population.json` (77 mutantes de
+  `harness/kernel`): campaña real en Windows 73 killed / 4 survived
+  (94.81%, umbral 90%); segunda corrida `reused=77 new=0 stale=0` en 12.8 s
+  (vs 80.5 s inicial).
+- **SP-19 salud con `unknown` explícito (sin datos != fallo)**:
+  `HealthVerdict` incluye `unknown`, `gate_status` por gate
+  (`pass`/`fail`/`unknown`), `token_hit_rate`/`token_gate_ok` y conteos de
+  drift pasan a `None` sin medidor, `SCHEMA_VERSION=2`; JSON/Markdown
+  muestran `unknown`; CLI con exit 0 para `unknown` y exit 1 solo para
+  `unhealthy`.
+- Tests nuevos: `harness/tests/test_mutation_population.py` (31 casos:
+  generador, población, refresco/caché, reporte, campaña, runner, CLI) y
+  `TestUnknownState` en `test_harness_health.py` (AC-HLT1..4).
+- Verificación de la referencia IST 2026 (`10.1016/j.infsof.2026.108264`):
+  `[VERIFIED]` parcial por metadatos/autores/resumen indexado (12 root causes,
+  25 fix patterns, Unhandled Exception 50.64%).
+
+### Changed
+- Tests de `test_harness_health.py` actualizados solo por cambio de contrato:
+  sin medidores el veredicto es `unknown` (antes `degraded` por
+  `token_hit_rate=0.0`), `skills_total` es `None` sin drift y
+  `test_degraded_devuelve_exit_0` pasa a
+  `test_sin_telemetria_da_unknown_exit_0`; `test_none_safe` verifica
+  `gate_status`.
+- `scripts/harness_health.py` y `.github/workflows/skills-quality.yml`
+  documentan exit 0 para `unknown`.
+- Versión `11.118.0`.
+
+### Not applied (honest)
+- SP-18 (strangler de módulos >900LC) y limpieza de los 71 `except`
+  silenciosos quedan para 11.119. `harness/domain` no tiene fuentes mutables
+  propias (solo Protocols), por lo que su umbral 75% queda declarado sin
+  campaña; `harness/memory_rag` mantiene 0.48 (baseline real 48.4%) y no el
+  70% del spec (sigue como meta). El PDF completo del estudio IST 2026 sigue
+  sin leerse (403/PDF no soportado); solo se usó el resumen indexado.
+
 ## [11.117] - 2026-12-22
 
 ### Added

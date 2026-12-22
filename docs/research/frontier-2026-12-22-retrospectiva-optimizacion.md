@@ -121,7 +121,7 @@ quedó inaccesible (`[UNVERIFIED]`).
 | Google Testing Blog, *Code Coverage Best Practices* (2020) — https://testing.googleblog.com/2020/08/code-coverage-best-practices.html | `[VERIFIED]` (página consultada, contenido parcialmente truncado) | La cobertura es un indicador, no un objetivo: umbrales deben ser realistas y acompañados de otras señales; no perseguir 100%. |
 | Martin Fowler, *StranglerFigApplication* — https://martinfowler.com/bliki/StranglerFigApplication.html | `[VERIFIED]` (página consultada) | Migración incremental envolviendo el sistema viejo con una fachada y reemplazando por partes, en vez de reescritura big-bang. |
 | Prometheus docs, *Querying functions* — https://prometheus.io/docs/prometheus/latest/querying/functions/ | `[VERIFIED]` (página consultada) | Métricas ausentes y métricas en cero no son equivalentes; usar presencia/`absent()` para distinguir "sin datos" de "valor 0". |
-| *Exception handling bugs in Python: An empirical study of root causes, fix patterns, and anti-patterns* (IST 2026, DOI 10.1016/j.infsof.2026.108264) — https://leopoldomt.github.io/assets/pdf/2026-ist.pdf | `[UNVERIFIED]` (403 en ScienceDirect; PDF no legible en esta sesión; solo snippet de búsqueda) | Estudia bugs de manejo de excepciones en Python y sus anti-patrones; se cita como motivación, sin usar cifras no verificadas. |
+| Souza, Coelho, Correia, Lima, Teixeira & Fonseca, *Exception handling bugs in Python: An empirical study of root causes, fix patterns, and anti-patterns* (IST 2026, DOI 10.1016/j.infsof.2026.108264) — https://doi.org/10.1016/j.infsof.2026.108264 | `[VERIFIED]` parcial (11.118: metadatos, autores y resumen vía índice de búsqueda; PDF completo no legible: el fetcher no soporta `application/pdf` y ScienceDirect da 403) | 12 root causes y 25 fix patterns en bugs de manejo de excepciones en Python; la causa raíz más común es Unhandled Exception (50.64%). Motiva el trabajo de los 71 handlers silenciosos (ciclo 11.119). No se usan cifras fuera del resumen indexado. |
 | Google Blog: *Making your code base better will make your code coverage worse* (Stack Overflow, 2025-12-22) — https://stackoverflow.blog/2025/12/22/making-your-code-base-better-will-make-your-code-coverage-worse/ | `[UNVERIFIED]` (no leído en esta sesión) | Refuerza que la cobertura puede bajar al mejorar el diseño; el umbral no debe castigar refactors sanos. |
 
 ### Hipótesis evaluadas
@@ -136,9 +136,9 @@ reproducibility (determinista en Windows/Linux).
 | H2 | Unificar `env_int`/`env_float` en `harness.common` con `partial` por módulo | Alta (misma semántica, 9 copias → 1) | 0 (import-time) | O(1) | Media-alta: PBT de paridad; conserva logger/contexto | Alta | **Implementar SP-14** |
 | H3 | Ratchet de mypy por paquete (baseline JSON) | Alta (mide errores reales) | Media (~1–2 min mypy incremental) | Buena por paquete | Alta si se fija versión y flags | Alta (mypy en lock) | Spec SP-15 (no implementar: tocar 276 archivos es riesgo alto) |
 | H4 | Subir `fail_under` al piso medido + ratchet de cobertura por paquete | Media (la global se puede maquillar con tests triviales) | Baja (ya se mide en CI T3) | Media | Media (refactors bajan cobertura) | Alta | Spec SP-16 + ajustar `fail_under` al piso medido si es seguro |
-| H5 | Mutación long-standing reutilizando población de mutantes | Alta (relevancia a largo plazo) | Alta si se corre completo; cache reduce | Media | Media (mutantes obsoletos) | Media (mutmut 3.x sin fork en Windows) | Spec SP-17 |
+| H5 | Mutación long-standing reutilizando población de mutantes | Alta (relevancia a largo plazo) | Alta si se corre completo; cache reduce | Media | Media (mutantes obsoletos) | Alta con runner AST+subproceso propio (sin fork) | **Implementada SP-17 (11.118)** |
 | H6 | Refactor strangler por módulo >900LC con fachada y tests de equivalencia | Alta en mantenibilidad | Coste de desarrollo alto | Alta | Alta con fachada + contract tests | Alta | Spec SP-18 |
-| H7 | Distinguir `unknown` (sin telemetría) de fallo en `harness_health` | Alta (elimina falso degradado) | Baja | Alta | Alta | Alta | Spec SP-19 |
+| H7 | Distinguir `unknown` (sin telemetría) de fallo en `harness_health` | Alta (elimina falso degradado) | Baja | Alta | Alta | Alta | **Implementada SP-19 (11.118)** |
 | H8 | Cablear `review_rules` y `cli_audit` como ratchets con baseline | Alta (243 + 110 hallazgos medibles) | Baja (~1 s cada uno) | Lineal | Media (algunas reglas son heurísticas) | Alta | Spec SP-20 |
 | H9 | Mapa módulo→test por imports + exigir test en módulos nuevos | Media (los stems no capturan imports dinámicos) | Baja (AST) | Lineal | Media | Alta | Spec SP-21 |
 | H10 | Presupuesto de tiempo de suite: `--durations`, markers, split/paralelo | Media | Baja la latencia de CI | Alta | Media (paralelo con estado compartido) | Media | Spec SP-22 |
@@ -211,8 +211,10 @@ presupuesto de duración y split/paralelismo.
 - Los números de mypy corresponden a la configuración actual del repo
   (`--ignore-missing-imports`, sin strict); no se compararon contra mypy
   strict porque el gap sería otro y requiere spec propia.
-- El estudio IST 2026 de excepciones en Python no pudo leerse (403); no se
-  usaron sus cifras.
+- El estudio IST 2026 de excepciones en Python no pudo leerse completo (403
+  en ScienceDirect y el fetcher no soporta PDF); en 11.118 se verificaron
+  metadatos/autores y el resumen indexado (12 root causes, 25 fix patterns,
+  Unhandled Exception 50.64%), sin usar cifras fuera del resumen.
 - No se benchmarkeó la mejora de velocidad de suite en este ciclo; SP-22
   queda como spec con medición previa obligatoria.
 
@@ -294,3 +296,58 @@ presupuesto de duración y split/paralelismo.
   informativo; sin tests nuevos skipped ni pérdida de cobertura.
 - **Δquality**: visibilidad de tests lentos y artifact auditable; **Δcost**:
   0 en runtime.
+
+## 7. Ciclo 11.118 — mutación long-standing en Windows (SP-17) y `unknown` (SP-19)
+
+### SP-17 — población de mutantes con caché y runner sin `fork`
+
+- **Limitación confirmada**: `mutmut 3.8.1` no corre en Windows nativo
+  (`os.fork`); se implementó un runner propio AST + subproceso con
+  `sitecustomize.py`/`MetaPathFinder` que inyecta el módulo mutado sin tocar
+  el árbol de trabajo (`harness/quality/mutation_runner.py`). `mutmut` sigue
+  vigente en CI Ubuntu y `scripts/mutation_scope.py --dry-run` en Windows.
+- **Población**: `scripts/mutation_population.json` (`schema_version=1`,
+  34 KB) con 77 registros de `harness/kernel`; cada registro guarda
+  archivo/línea/columna/operador/hash del fragmento/estado/hash de tests.
+- **Campaña real (Windows, Python 3.14, 2026-12-22)**:
+  `python scripts/mutation_population.py --packages harness/kernel
+  --max-workers 4 --timeout 40 --json` → **77 mutantes, 73 killed, 4 survived,
+  score 94.81% (umbral 90%), 80.5 s**; `new=77 reused=0 stale=0`. Los 4
+  sobrevivientes: `envelope.py:17` (`constant:True->False` x2),
+  `loop.py:137` (`compare:Is->IsNot`), `loop.py:140`
+  (`return:value->None`).
+- **Segunda corrida (AC-MUT1/MUT2)**: `--gate --json` → `reused=77 new=0
+  stale=0`, mismo score 94.81%, exit 0, **12.8 s** (solo baseline de tests).
+- **`harness/domain`**: 0 fuentes mutables propias (solo Protocols filtrados
+  por `is_mutable_source`); su umbral 0.75 queda declarado sin campaña.
+- **Umbral `memory_rag`**: se mantiene 0.48 (baseline real medido 48.4%),
+  no el 70% del texto del spec; el 70% sigue como meta de maduración.
+- **Coste**: O(mutantes) por primera corrida; O(1) por mutante en
+  re-ejecuciones si el hash de tests y el id no cambian.
+- **Δquality**: población reproducible y multiplataforma, `stale` fuera del
+  score; **Δcost**: 0 en `xtask` (la campaña corre bajo demanda/CI Ubuntu) y
+  ~80 s la primera campaña kernel.
+
+### SP-19 — `unknown` explícito en el panel de salud
+
+- **Antes**: sin telemetría `token_hit_rate=0.0` y `verdict=degraded`;
+  `skills_total=0` por ausencia de drift; `failures=["token"]`.
+- **Después**: `token_hit_rate`/`token_gate_ok`/conteos de drift `None` sin
+  medidor; `gate_status` por gate (`pass`/`fail`/`unknown`); JSON
+  `SCHEMA_VERSION=2`; Markdown muestra `unknown` en métricas y estados;
+  `verdict=unknown` si no falla ningún gate con datos y token no tiene datos;
+  CLI exit 0 para `unknown`, exit 1 solo `unhealthy`. `evolve_close_loop`
+  sigue tratando `unknown` como no bloqueante.
+- **Evidencia**: `pytest harness/tests/test_harness_health.py -q` (AC-HLT1..4
+  en `TestUnknownState`) y `python scripts/harness_health.py --json` sin
+  telemetría → `"verdict": "unknown"`, `"token_hit_rate": null`,
+  `"failures": []`, exit 0.
+- **Δquality**: elimina falso degradado en entornos nuevos; **Δcost**: 0.
+
+### Verificación de la referencia IST 2026
+
+- `[UNVERIFIED]` → `[VERIFIED]` parcial: DOI, autores (Jairo Souza, Eric
+  Coelho, João Correia, Rodrigo Lima, Leopoldo Teixeira, Baldoino Fonseca) y
+  resumen indexado confirman 12 root causes, 25 fix patterns y Unhandled
+  Exception 50.64%. El PDF completo sigue sin leerse (403/PDF no soportado por
+  el fetcher).
