@@ -1,11 +1,10 @@
-# mypy: ignore-errors
-"""Cache semantico persistente de RuscaDBStore (mixin SP-18)."""
+﻿"""Cache semantico persistente de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
 import datetime as _dt
 import json
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb import RuscadbError, execute
 from .ruscadb_store_shared import _JSON_COMPACT, _escape_literal, logger
@@ -13,6 +12,19 @@ from .ruscadb_store_shared import _JSON_COMPACT, _escape_literal, logger
 
 class _SemanticCacheMixin:
     """Cache semantico persistente de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _age_days: Any
+    _unwrap_scalar: Any
+    _insert_row: Any
+    _commit: Any
+    _parse_rows: Any
+    _cache_hits: Any
+    _cache_misses: Any
+    _cache_expired: Any
+    _cache_sets: Any
+    invalidate_cache: Any
+    delete: Any
 
     def semantic_cache_get(self, key: str) -> Any:
         """Consulta el cache semantico persistente de RuscaDB.
@@ -272,13 +284,13 @@ class _SemanticCacheMixin:
         except RuscadbError as exc:
             logger.debug("semantic_cache_entries fallo: %s", exc)
             return []
-        return self._parse_rows(rows)
+        return cast(list[dict[str, Any]], self._parse_rows(rows))
 
     def semantic_cache_purge_expired(self, default_ttl: float | None = None) -> int:
         """Purga entradas expiradas del cache semantico persistente.
 
         Un solo escaneo; despues borra en lote (sin re-escanear la tabla por
-        cada expirada, que hacia la purga O(n²)).
+        cada expirada, que hacia la purga O(nÂ²)).
 
         Args:
             default_ttl: TTL a aplicar cuando la entrada no lo declara.

@@ -17,106 +17,38 @@ El resultado de cada validacion es un :class:`SkillReport` inmutable con
 errors y warnings separados: los errors invalidan el skill; los warnings
 señalan mejoras recomendadas sin romper la validez.
 """
-
 from __future__ import annotations
 
 import logging
-import re
-from dataclasses import dataclass
+import re  # noqa: F401
+from dataclasses import dataclass  # noqa: F401
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Constantes (UPPER_SNAKE_CASE) — sin magic numbers
-# ---------------------------------------------------------------------------
-
-# Regex del nombre valido: letra/digito inicial, luego lowercase-hyphen.
-SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-
-# Prefijo SDO (Skill Discovery Optimization, patron obra/superpowers 2026):
-# la description debe empezar con la condicion de disparo ("Usar cuando") y
-# NO resumir el workflow del skill (el agente sigue la description y salta
-# el cuerpo). Warning L1: mejora recomendada, no invalida (la spec no exige).
-SDO_PREFIX = "usar cuando"
-
-# Verbos accionables en espanol que deben aparecer en la description.
-ACTION_VERBS: frozenset[str] = frozenset(
-    {
-        "analiza",
-        "genera",
-        "implementa",
-        "revisa",
-        "investiga",
-        "optimiza",
-        "audita",
-        "construye",
-        "traduce",
-        "resume",
-        "valida",
-        "diseña",
-        "parsea",
-        "extrae",
-    }
+from .skill_frontmatter_report import _SkillFrontmatterReportMixin
+from .skill_frontmatter_types import (
+    ACTION_VERBS,
+    FRONTMATTER_DELIM,
+    MAX_DESCRIPTION_LEN,
+    MAX_NAME_LEN,
+    MIN_DESCRIPTION_LEN,
+    OPTIONAL_SKILL_DIRS,
+    SDO_PREFIX,
+    SKILL_MD_FILENAME,
+    SKILL_NAME_RE,
+    SkillReport,
 )
 
-MIN_DESCRIPTION_LEN = 10
-MAX_DESCRIPTION_LEN = 1024
-MAX_NAME_LEN = 64
-FRONTMATTER_DELIM = "---"
-SKILL_MD_FILENAME = "SKILL.md"
-
-# Directorios opcionales recomendados por el estandar (warning si faltan).
-OPTIONAL_SKILL_DIRS: tuple[str, ...] = ("references", "scripts", "assets")
-
-
-# ---------------------------------------------------------------------------
-# Modelo de reporte
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class SkillReport:
-    """Resultado inmutable de la validacion de un skill.
-
-    Attributes:
-        skill_name: Nombre declarado en el frontmatter (o dirname si falta).
-        path: Ruta al archivo SKILL.md validado.
-        valid: True si no hay errores (puede haber warnings).
-        errors: Tupla de mensajes WHAT+WHY+WHERE que invalidan el skill.
-        warnings: Tupla de mejoras recomendadas que no invalidan.
-        frontmatter: Dict YAML parseado, o None si no fue posible.
-    """
-
-    skill_name: str
-    path: str
-    valid: bool
-    errors: tuple[str, ...]
-    warnings: tuple[str, ...]
-    frontmatter: dict[str, Any] | None
-
-    def summary(self) -> str:
-        """Devuelve una linea legible con el estado del skill.
-
-        Returns:
-            Linea del estilo ``[valid] nombre (ruta) errors=N warnings=M``.
-        """
-        estado = "valid" if self.valid else "invalid"
-        return (
-            f"[{estado}] {self.skill_name} ({self.path}) "
-            f"errors={len(self.errors)} warnings={len(self.warnings)}"
-        )
-
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Validador
 # ---------------------------------------------------------------------------
 
 
-class SkillFrontmatterValidator:
+class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
     """Valida archivos y directorios de skills contra agentskills.io L1.
 
     Uso:
@@ -199,7 +131,12 @@ class SkillFrontmatterValidator:
         for optional_dir in OPTIONAL_SKILL_DIRS:
             if not (directory / optional_dir).is_dir():
                 warnings.append(
-                    self._error_msg(f"{optional_dir}_ausente", "directorio_opcional", skill_md, where="validate_directory")
+                    self._error_msg(
+                        f"{optional_dir}_ausente",
+                        "directorio_opcional",
+                        skill_md,
+                        where="validate_directory",
+                    )
                 )
         return SkillReport(
             skill_name=report.skill_name,
@@ -320,7 +257,13 @@ class SkillFrontmatterValidator:
 
         if name != dirname:
             if SKILL_NAME_RE.match(dirname):
-                errors.append(self._error_msg("name_no_coincide_con_directorio", f"name={name}_dirname={dirname}", path))
+                errors.append(
+                    self._error_msg(
+                        "name_no_coincide_con_directorio",
+                        f"name={name}_dirname={dirname}",
+                        path,
+                    )
+                )
             else:
                 warnings.append(self._error_msg("directorio_nombre_no_estandar", f"dirname={dirname!r}", path))
         return errors, warnings
@@ -337,17 +280,11 @@ class SkillFrontmatterValidator:
         """
         errors: list[str] = []
         warnings: list[str] = []
-
         if not isinstance(description, str) or not description.strip():
             errors.append(self._error_msg("description_ausente", "description_requerida", path))
             return errors, warnings
-
         desc = description.strip()
-        if len(desc) > MAX_DESCRIPTION_LEN:
-            errors.append(self._error_msg("description_demasiado_larga", f"len={len(desc)}_max={MAX_DESCRIPTION_LEN}", path))
-        elif len(desc) < MIN_DESCRIPTION_LEN:
-            warnings.append(self._error_msg("description_corta", f"len={len(desc)}_min={MIN_DESCRIPTION_LEN}", path))
-
+        self._check_description_length(desc, errors, warnings, path)
         if not self._has_sdo_prefix(desc):
             warnings.append(
                 self._error_msg("description_sin_sdo", f"debe_empezar_con_{SDO_PREFIX!r}", path)
@@ -355,6 +292,30 @@ class SkillFrontmatterValidator:
         if not self._has_action_verb(desc):
             warnings.append(self._error_msg("description_sin_verbo", "sin_verbo_accionable", path))
         return errors, warnings
+
+    def _check_description_length(
+        self, desc: str, errors: list[str], warnings: list[str], path: Path
+    ) -> None:
+        """Valida longitud de ``description`` y agrega error o warning.
+
+        Args:
+            desc: Descripcion ya recortada.
+            errors: Lista de errores mutable.
+            warnings: Lista de warnings mutable.
+            path: Ruta del archivo para los mensajes.
+        """
+        if len(desc) > MAX_DESCRIPTION_LEN:
+            errors.append(
+                self._error_msg(
+                    "description_demasiado_larga",
+                    f"len={len(desc)}_max={MAX_DESCRIPTION_LEN}",
+                    path,
+                )
+            )
+        elif len(desc) < MIN_DESCRIPTION_LEN:
+            warnings.append(
+                self._error_msg("description_corta", f"len={len(desc)}_min={MIN_DESCRIPTION_LEN}", path)
+            )
 
     def _validate_optional_fields(self, frontmatter: dict[str, Any], path: Path) -> tuple[list[str], list[str]]:
         """Valida campos opcionales: license, compatibility, metadata, allowed-tools.
@@ -368,24 +329,48 @@ class SkillFrontmatterValidator:
         """
         errors: list[str] = []
         warnings: list[str] = []
-
         if "license" not in frontmatter:
             warnings.append(self._error_msg("license_ausente", "campo_opcional_recomendado", path))
+        self._validate_optional_compatibility(frontmatter, errors, warnings, path)
+        self._validate_optional_metadata(frontmatter, errors, warnings, path)
+        allowed = frontmatter.get("allowed-tools")
+        if "allowed-tools" in frontmatter and not self._valid_allowed_tools(allowed):
+            self._append_type_error(errors, "allowed_tools_tipo_invalido", allowed, path)
+        return errors, warnings
 
+    def _validate_optional_compatibility(
+        self,
+        frontmatter: dict[str, Any],
+        errors: list[str],
+        warnings: list[str],
+        path: Path,
+    ) -> None:
+        """Valida ``compatibility`` (ausencia = warning, tipo invalido = error)."""
         if "compatibility" not in frontmatter:
             warnings.append(self._error_msg("compatibility_ausente", "campo_opcional_recomendado", path))
         elif not self._valid_compatibility(frontmatter["compatibility"]):
-            errors.append(self._error_msg("compatibility_tipo_invalido", f"tipo={type(frontmatter['compatibility']).__name__}", path))
+            self._append_type_error(
+                errors, "compatibility_tipo_invalido", frontmatter["compatibility"], path
+            )
 
+    def _validate_optional_metadata(
+        self,
+        frontmatter: dict[str, Any],
+        errors: list[str],
+        warnings: list[str],
+        path: Path,
+    ) -> None:
+        """Valida ``metadata`` y la presencia de ``version``."""
         if "metadata" in frontmatter and not isinstance(frontmatter["metadata"], dict):
-            errors.append(self._error_msg("metadata_tipo_invalido", f"tipo={type(frontmatter['metadata']).__name__}", path))
+            self._append_type_error(errors, "metadata_tipo_invalido", frontmatter["metadata"], path)
         elif not self._has_version(frontmatter):
             warnings.append(self._error_msg("version_ausente", "sin_version_en_metadata_ni_frontmatter", path))
 
-        if "allowed-tools" in frontmatter and not self._valid_allowed_tools(frontmatter["allowed-tools"]):
-            errors.append(self._error_msg("allowed_tools_tipo_invalido", f"tipo={type(frontmatter['allowed-tools']).__name__}", path))
-
-        return errors, warnings
+    def _append_type_error(
+        self, errors: list[str], what: str, value: Any, path: Path
+    ) -> None:
+        """Agrega un error de tipo invalido para un campo opcional."""
+        errors.append(self._error_msg(what, f"tipo={type(value).__name__}", path))
 
     # ------------------------------------------------------------------
     # Helpers estaticos
@@ -456,61 +441,3 @@ class SkillFrontmatterValidator:
             return True
         metadata = frontmatter.get("metadata")
         return isinstance(metadata, dict) and "version" in metadata
-
-    # ------------------------------------------------------------------
-    # Construccion de mensajes y reportes
-    # ------------------------------------------------------------------
-
-    def _error_msg(
-        self,
-        what: str,
-        why: str,
-        path: Path,
-        where: str = "validate_file",
-        detail: str | None = None,
-    ) -> str:
-        """Construye un mensaje de error legible con formato WHAT+WHY+WHERE.
-
-        Args:
-            what: Codigo corto de lo que fallo (ej. ``name_invalido``).
-            why: Causa con contexto (ej. ``yaml_roto_en_<path>``).
-            path: Ruta del archivo implicado.
-            where: Metodo donde ocurrio (default ``validate_file``).
-            detail: Detalle adicional opcional (ej. excepcion YAML).
-
-        Returns:
-            Mensaje listo para almacenar en errors/warnings.
-        """
-        message = f"SkillFrontmatterValidator.{where} | WHAT={what} | WHY={why} | WHERE={where}"
-        if detail is not None:
-            message += f" | detalle={detail}"
-        return message
-
-    def _report_failure(
-        self,
-        skill_name: str,
-        path: Path,
-        what: str,
-        why: str,
-        where: str = "validate_file",
-    ) -> SkillReport:
-        """Crea un SkillReport de fallo con un unico error WHAT+WHY+WHERE.
-
-        Args:
-            skill_name: Nombre del skill (puede estar vacio si no se conoce).
-            path: Ruta del archivo implicado.
-            what: Codigo corto de lo que fallo.
-            why: Causa con contexto.
-            where: Metodo donde ocurrio.
-
-        Returns:
-            SkillReport con valid=False y un unico error.
-        """
-        return SkillReport(
-            skill_name=skill_name,
-            path=str(path),
-            valid=False,
-            errors=(self._error_msg(what, why, path, where=where),),
-            warnings=(),
-            frontmatter=None,
-        )

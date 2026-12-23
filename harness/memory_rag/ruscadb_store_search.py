@@ -1,10 +1,9 @@
-# mypy: ignore-errors
-"""Busquedas densas y binarias de RuscaDBStore (mixin SP-18)."""
+﻿"""Busquedas densas y binarias de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -14,6 +13,24 @@ from .ruscadb_store_shared import _safe_ident, _vector_literal, logger
 
 class _SearchMixin:
     """Busquedas densas y binarias de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _caps: Any
+    _cached_rows: Any
+    _record_latency: Any
+    _parse_rows: Any
+    _matches_filters: Any
+    _apply_trust_and_recency: Any
+    _retrieval_options: Any
+    _oversample_tuner: Any
+    _record_to_item: Any
+    _calibrate_bq: Any
+    _calibration_rate: Any
+    get_record: Any
+    resolve_rid: Any
+    _find_rid: Any
+    _binary_queries: Any
+    _binary_calibrations: Any
 
     def search(self, collection: str, query_vector: Any, top_k: int = 5, **kwargs: Any) -> list[dict[str, Any]]:
         """Busqueda densa KNN (HNSW) con gobernanza de confianza/recencia.
@@ -44,13 +61,13 @@ class _SearchMixin:
             item["score"] = 1.0 / (rank + 1)
         result = self._apply_trust_and_recency(out, top_k, **self._retrieval_options(kwargs, collection))
         self._record_latency("search", started)
-        return result
+        return cast(list[dict[str, Any]], result)
 
     def _binary_factor(self, collection: str, oversample: int | None) -> int:
         """Oversample efectivo: explicito o el ajustado por el tuner."""
         if oversample is not None:
             return int(oversample)
-        return self._oversample_tuner.value_for(collection)
+        return cast(int, self._oversample_tuner.value_for(collection))
 
     def _run_binary(
         self,
@@ -102,7 +119,7 @@ class _SearchMixin:
             return None
         record = self.get_record(collection, rid)
         if record:
-            return record
+            return cast(dict[str, Any], record)
         resolved = self.resolve_rid(collection, rid)
         return self.get_record(collection, resolved) if resolved else None
 
@@ -156,13 +173,13 @@ class _SearchMixin:
         items = self._binary_items(collection, hits, factor)
         if self._should_calibrate(calibrate):
             self._calibrate_oversample(collection, query, top_k, items)
-        return self._apply_trust_and_recency(items, top_k, **options)
+        return cast(list[dict[str, Any]], self._apply_trust_and_recency(items, top_k, **options))
 
     def search_quantized(self, collection: str, query_vector: Any, top_k: int = 10) -> list[dict[str, Any]]:
         """KNN cuantizado (RaBitQ en dos etapas) con fallback binario/exacto.
 
         Aprovecha ``ruscadb_search_quantized`` (SPEC-0181) cuando la DLL lo
-        exporta; si no, usa el KNN binario y, en último caso, el exacto.
+        exporta; si no, usa el KNN binario y, en Ãºltimo caso, el exacto.
         """
         if not self._caps.get("ruscadb_search_quantized"):
             return self.search_binary(collection, query_vector, top_k=top_k)
@@ -183,7 +200,7 @@ class _SearchMixin:
     ) -> list[dict[str, Any]]:
         """KNN filtrado (ACORN) restringido a ``allowed_ids`` (RecordId).
 
-        Si la DLL no exporta el símbolo, degrada al KNN exacto y filtra en
+        Si la DLL no exporta el sÃ­mbolo, degrada al KNN exacto y filtra en
         Python por id; nunca devuelve registros fuera del conjunto permitido.
         """
         allowed = {str(item) for item in allowed_ids}
@@ -212,11 +229,11 @@ class _SearchMixin:
         allowed_ids: list[str] | None = None,
         oversample: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Selecciona la estrategia de búsqueda por política explícita.
+        """Selecciona la estrategia de bÃºsqueda por polÃ­tica explÃ­cita.
 
         ``strategy``: ``exact``, ``binary``, ``quantized`` o ``filtered``.
         ``filtered`` exige ``allowed_ids``; el caller decide con el benchmark
-        ``scripts/bench_ruscadb_search.py`` (recall/latencia) qué estrategia usar.
+        ``scripts/bench_ruscadb_search.py`` (recall/latencia) quÃ© estrategia usar.
         """
         selected = "filtered" if allowed_ids else strategy
         if selected == "filtered":

@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Adaptador RuscaDB: usa el potencial completo del motor (multi-modelo).
+﻿"""Adaptador RuscaDB: usa el potencial completo del motor (multi-modelo).
 
 Cubre las capacidades del motor expuestas por el C-ABI extendido:
 
@@ -41,7 +40,6 @@ from harness.observability.latency import LatencyWindow
 from .ruscadb import (
     RC_DOMAIN_ERROR,
     RuscadbError,
-    alter_table_add_column,
     capabilities,
     close,
     commit,
@@ -70,6 +68,7 @@ from .ruscadb import (
 from .ruscadb import (
     open_with_options as rdb_open_opts,
 )
+from .ruscadb_operations import alter_table_add_column
 from .ruscadb_store_advanced import _AdvancedMixin
 from .ruscadb_store_core import _CoreMixin
 from .ruscadb_store_ops import _OpsMixin

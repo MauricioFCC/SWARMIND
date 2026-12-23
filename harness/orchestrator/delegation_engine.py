@@ -16,18 +16,17 @@ descubrimiento recursivo de agentes desde .opencode/agents/*.md.
 Ver agent_discovery.py para el patrón recursivo aplicado.
 """
 
+
 from __future__ import annotations
 
 import difflib
-import hashlib
+import hashlib  # noqa: F401
 import logging
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-# Importar descubrimiento recursivo de agentes
-# (reemplaza _DEFAULT_CAPABILITIES, _DEFAULT_INTENT_AGENTS, _DEFAULT_DOMAIN_MAP)
 from harness.orchestrator.agent_discovery import (
     build_intent_map,
     discover_agents_recursive,
@@ -47,189 +46,34 @@ from harness.orchestrator.decision_trace import (
     DecisionTrace,
     default_trace,
 )
+from harness.orchestrator.delegation_engine_support import (  # noqa: F401
+    _GUARDIAN_SPLIT_WORDS,
+    _NEGATION_RE,
+    _PHRASE_TRIGGERS,
+    _ROLE_PREFIXES,
+    _WORD_TRIGGERS,
+    HAS_YAML,
+    _find_routing_rules_path,
+    _is_negated,
+    _is_whole_word,
+    _load_yaml_rules,
+    _sanitize_message,
+    _strip_role_lines,
+    _task_id,
+)
+from harness.orchestrator.delegation_plan_mixin import _DelegationPlanMixin
 from harness.orchestrator.keyword_match import contains_word
-from harness.orchestrator.prompt_sanitizer import sanitize_task
+from harness.orchestrator.prompt_sanitizer import sanitize_task  # noqa: F401
 from harness.orchestrator.task_manager import TaskManager
-from harness.orchestrator.task_planner import TaskPlan
+from harness.orchestrator.task_planner import TaskPlan  # noqa: F401
+
+if HAS_YAML:
+    import yaml  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-#: Prefijos que suplantan un rol del sistema (misma semantica que
-#: ``prompt_sanitizer._ROLE_LINE_RE``).
-_ROLE_PREFIXES: tuple[str, ...] = ("system:", "assistant:", "developer:", "tool:")
 
-#: Patrones multipalabra por agente (peso = len(patron) * 2).
-_PHRASE_TRIGGERS: dict[str, tuple[str, ...]] = {
-    "evolve": (
-        "!evolve", "asi-evolve", "self-improve", "auto-improve",
-        "skill improvement", "cognition store", "evolve loop",
-        "mejora continua", "auto-mejora", "mejora el sistema",
-        "mejora el rendimiento", "optimiza el skill",
-    ),
-    "scientist": (
-        "research paper", "scientific paper", "literature review",
-        "machine learning", "deep learning", "train model",
-        "experiment design", "statistical validation",
-        "causal inference", "system design",
-        "investigacion", "investiga", "experimento",
-        "patrones de diseno", "patron de diseno",
-        "analisis de datos", "arquitectura del sistema",
-        "arquitectura hexagonal", "trade-off",
-        "algorithm design", "survey paper", "capacity planning",
-        "papers sobre", "articulos sobre", "investiga papers",
-    ),
-    "guardian": (
-        "security audit", "threat model", "code review",
-        "quality gate", "mutation test", "adversarial test",
-        "performance test", "load test", "fuzz test",
-        "hardening", "compliance", "observability",
-        "documentacion tecnica", "technical writing",
-        "auditoria de seguridad", "audita la seguridad",
-        "pruebas de rendimiento", "cobertura de tests",
-        "revision de codigo", "haz una auditoria",
-    ),
-    "builder": (
-        "implementa una", "crea un modulo", "crea un frontend",
-        "desarrolla un", "implementa una api", "rest api",
-        "graphql api", "microservicio", "microservice",
-        "database schema", "deploy service",
-        "docker container", "kubernetes deployment",
-        "trading strategy", "market making",
-        "cli tool", "api endpoint", "funcion de ordenamiento",
-        "modulo de autenticacion", "api rest",
-    ),
-}
-
-#: Palabras individuales por agente (frontera de palabra, peso = len(w)).
-_WORD_TRIGGERS: dict[str, tuple[str, ...]] = {
-    "builder": (
-        "implement", "create", "build", "code", "api",
-        "rust", "golang", "python", "frontend", "backend",
-        "database", "docker", "deploy", "app",
-        "endpoint", "rest", "microservicio", "servicio",
-    ),
-    "scientist": (
-        "research", "paper", "architecture", "pattern",
-        "study", "survey", "analyse", "investiga",
-    ),
-}
-
-#: Palabras de guardian con match por token (peso = len(w)).
-_GUARDIAN_SPLIT_WORDS: tuple[str, ...] = (
-    "testing", "security", "audit", "risk", "documentation",
-    "hardening", "coverage", "seguridad", "auditoria",
-    "calidad", "documentacion", "pruebas", "cobertura",
-)
-
-
-def _is_whole_word(text: str, word: str) -> bool:
-    """Indica si ``word`` aparece como palabra completa en ``text``.
-
-    Args:
-        text: Texto donde buscar (normalmente en minusculas).
-        word: Palabra a buscar.
-
-    Returns:
-        True si ``word`` aparece delimitada por espacios.
-    """
-    return " " + word + " " in " " + text + " "
-
-
-#: Negacion seguida de hasta 5 palabras antes del trigger.
-_NEGATION_RE = re.compile(r"\b(no|sin|nunca|ni)\b(?:\s+\w+){0,5}\s+$")
-
-
-def _is_negated(text: str, word: str) -> bool:
-    """True si la primera aparicion de ``word`` esta negada cerca.
-
-    Args:
-        text: Texto normalizado.
-        word: Trigger a comprobar.
-
-    Returns:
-        True si hay una negacion en las 5 palabras previas.
-    """
-    match = re.search(rf"\b{re.escape(word)}\b", text)
-    return bool(match and _NEGATION_RE.search(text[: match.start()]))
-
-
-def _strip_role_lines(text: str) -> str:
-    """Elimina lineas que suplantan un rol del sistema preservando el resto.
-
-    Args:
-        text: Texto crudo.
-
-    Returns:
-        Texto sin las lineas que empiezan con un rol del sistema.
-    """
-    kept = [
-        line
-        for line in text.splitlines()
-        if not line.lstrip().lower().startswith(_ROLE_PREFIXES)
-    ]
-    return "\n".join(kept).strip()
-
-
-def _sanitize_message(message: str) -> str:
-    """Sanea inyeccion de prompt preservando la tarea legitima.
-
-    Aplica ``sanitize_task`` (elimina lineas de rol del sistema y frases de
-    override). Si el sanea agresivo vacia un mensaje no vacio (frase de
-    override embebida en la misma linea que la tarea), cae a un sanea
-    conservador que solo elimina lineas de rol, de modo que la tarea de la
-    linea no se pierda.
-
-    Args:
-        message: Mensaje crudo del usuario.
-
-    Returns:
-        Mensaje saneado (puede ser "" si todo era inyeccion).
-    """
-    clean = sanitize_task(message)
-    if clean or not message.strip():
-        return clean
-    return _strip_role_lines(message)
-
-
-def _task_id(message: str) -> str:
-    """Calcula un id estable del mensaje para trazabilidad.
-
-    Args:
-        message: Mensaje original del usuario.
-
-    Returns:
-        Hash sha256 truncado a 16 caracteres hex.
-    """
-    return hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
-
-
-try:
-    import yaml
-    HAS_YAML = True
-except ImportError:
-    HAS_YAML = False
-
-
-def _find_routing_rules_path() -> str:
-    base = Path(__file__).resolve().parent.parent.parent
-    candidate = base / ".opencode" / "config" / "routing_rules.yaml"
-    if candidate.is_file():
-        return str(candidate)
-    return ""
-
-
-def _load_yaml_rules(path: str) -> dict[str, Any]:
-    if not HAS_YAML:
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        return data
-    except (FileNotFoundError, yaml.YAMLError):
-        return {}
-
-
-class DelegationEngine:
+class DelegationEngine(_DelegationPlanMixin):
     """Maps tasks and messages to the appropriate agent role.
 
     Loads routing rules from .opencode/config/routing_rules.yaml and
@@ -325,12 +169,12 @@ class DelegationEngine:
 
     def _try_import_router_v2(self) -> None:
         try:
-            from opencode.core import router_v2  # type: ignore
+            from opencode.core import router_v2
             self._router_v2 = router_v2
         except ImportError:
             sys.path.insert(1, str(Path(__file__).resolve().parent.parent.parent))
             try:
-                from opencode.core import router_v2  # type: ignore
+                from opencode.core import router_v2
                 self._router_v2 = router_v2
             except ImportError as exc:
                 logger.debug(
@@ -385,7 +229,7 @@ class DelegationEngine:
                 weight = len(keyword) / max(len(clean), 1)
                 scores[agent] = scores.get(agent, 0.0) + weight
         if scores:
-            return max(scores, key=scores.get)
+            return max(scores, key=lambda name: scores[name])
         return ""
 
     def _score_message(self, text: str) -> dict[str, float]:
@@ -481,7 +325,7 @@ class DelegationEngine:
         """
         text = _sanitize_message(message).lower()
         scores = self._score_message(text)
-        best = max(scores, key=scores.get)
+        best = max(scores, key=lambda name: scores[name])
         agent = best if scores[best] > 0 else "coordinator"
         self._record_decision(agent, float(scores.get(agent, 0.0)), message)
         return agent
@@ -514,7 +358,7 @@ class DelegationEngine:
             try:
                 result = self._router_v2.route_message(message)
                 if isinstance(result, dict):
-                    return result.get("agent", "coordinator")
+                    return cast(str, result.get("agent", "coordinator"))
                 if isinstance(result, str) and result:
                     return result
             except Exception as _exc:  # noqa: BLE001
@@ -546,81 +390,3 @@ class DelegationEngine:
     def set_task_manager(self, task_manager: TaskManager) -> None:
         """Attach a TaskManager instance after construction."""
         self._task_manager = task_manager
-
-    # ------------------------------------------------------------------
-    # Plan-and-Execute integration
-    # ------------------------------------------------------------------
-
-    def plan_task(self, message: str) -> TaskPlan:
-        """
-        Decompose a user message into a structured execution plan.
-
-        Uses TaskPlanner to produce a DAG of subtasks with dependencies,
-        agent assignments, and expected outputs.
-
-        Args:
-            message: The user's request.
-
-        Returns:
-            A TaskPlan with subtasks organized by dependency level.
-        """
-        from harness.orchestrator.task_planner import TaskPlanner
-        planner = TaskPlanner()
-        return planner.decompose(message)
-
-    def route_with_plan(self, message: str) -> dict:
-        """
-        Route a message AND return a structured execution plan.
-
-        This is the main entry point for Plan-and-Execute. Instead of just
-        returning an agent name, it returns:
-          - target_agent: primary agent for this dispatch
-          - plan: full TaskPlan with subtasks and DAG levels
-          - current_level: subtasks ready for immediate execution
-          - plan_summary: human-readable plan overview
-
-        Args:
-            message: The user's message.
-
-        Returns:
-            Dict with routing + plan information.
-        """
-        from harness.orchestrator.task_planner import TaskPlanner
-        planner = TaskPlanner()
-        plan = planner.decompose(message)
-        next_level = plan.get_next_level()
-
-        target_agent = self.auto_route(message)
-
-        current_level = []
-        for st in next_level:
-            current_level.append({
-                "id": st.id,
-                "agent": st.agent,
-                "description": st.description,
-                "expected_output": st.expected_output,
-                "dependencies": st.dependencies,
-            })
-
-        return {
-            "target_agent": target_agent,
-            "plan": plan,
-            "current_level": current_level,
-            "plan_summary": plan.get_summary(),
-            "session_id": plan.session_id,
-        }
-
-    def get_plan_summary(self, message: str) -> str:
-        """
-        Get a human-readable plan summary without executing anything.
-
-        Useful for showing the user what the system plans to do.
-
-        Args:
-            message: The user's request.
-
-        Returns:
-            Formatted string with the execution plan.
-        """
-        plan = self.plan_task(message)
-        return plan.get_summary()

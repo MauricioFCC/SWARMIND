@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Actualizacion, borrado y resolucion de registros de RuscaDBStore (mixin SP-18)."""
+﻿"""Actualizacion, borrado y resolucion de registros de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
@@ -20,6 +19,15 @@ from .ruscadb_store_shared import _JSON_COMPACT, _escape_literal, _safe_ident, l
 
 class _RecordsMixin:
     """Actualizacion, borrado y resolucion de registros de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _caps: Any
+    _strict_guard: Any
+    _commit: Any
+    invalidate_cache: Any
+    _derive_text: Any
+    _record_metadata: Any
+    _unwrap_scalar: Any
 
     def _map_rid(self, collection: str, logical_id: str, rid_rusca: str) -> None:
         """Registra el mapeo id logico -> ULID fisico en ``_rid_map``.
@@ -248,6 +256,7 @@ class _RecordsMixin:
                 logical_id,
             )
             return None
+        return None
 
     def get_record(self, collection: str, rid: str) -> dict[str, Any] | None:
         """Devuelve el registro completo del motor por ULID.

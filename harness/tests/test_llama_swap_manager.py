@@ -73,7 +73,7 @@ def test_resolve_config_defaults_to_11434(monkeypatch: pytest.MonkeyPatch) -> No
     assert cfg.base_url.endswith(":11434")
 
 
-def test_llama_swap_config_alias_is_backend_config() -> None:
+def testllama_swap_config_alias_is_backend_config() -> None:
     """``LlamaSwapConfig`` es un alias retrocompatible de ``BackendConfig``."""
     assert m.LlamaSwapConfig is m.BackendConfig
 

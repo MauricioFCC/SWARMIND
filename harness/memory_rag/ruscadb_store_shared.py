@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Constantes y helpers compartidos por los mixins de ``RuscaDBStore``.
+﻿"""Constantes y helpers compartidos por los mixins de ``RuscaDBStore``.
 
 WHAT: define el esquema base, pesos de confianza, patrones de validacion RQL y
 utilidades puras usadas por los mixins extraidos en SP-18.

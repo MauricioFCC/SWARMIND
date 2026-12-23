@@ -7,6 +7,14 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.122 — SP-18 lote 5 y mypy sin ignore-errors)
+
+- **SP-18 lote 5**: 20 módulos core >500LC divididos en fachada + submódulos
+  ≤450LC; F3 64→44 (solo módulos de test >500LC); 0 `# mypy: ignore-errors`;
+  mypy 1303≤1447; suite 8595 passed.
+- **Pendiente honesto**: 44 módulos de test >500LC, 871 funciones >30LC y
+  umbral mutación `memory_rag` 0.48.
+
 ### Estado 2026-12-22 (Ciclo 11.121 — SP-18 cerrado, 71 excepts y IST completo)
 
 - **SP-18 cerrado**: 5 módulos >900LC divididos en fachada + submódulos

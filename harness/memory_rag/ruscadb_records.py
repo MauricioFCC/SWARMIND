@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""CRUD MVCC y blob store sobre el C-ABI de RuscaDB.
+﻿"""CRUD MVCC y blob store sobre el C-ABI de RuscaDB.
 
 Submodulo extraido de ``harness.memory_rag.ruscadb`` (SP-18, strangler):
 agrupa ``update_record``, ``delete_record``, ``get_record`` y las

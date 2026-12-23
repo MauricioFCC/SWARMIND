@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """sandbox_docker.py — Backend docker efimero endurecido y sus helpers.
 
 WHAT: Deteccion de daemon/imagen, montaje read-only del site-packages,
@@ -13,6 +12,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import sysconfig
+from collections.abc import Callable
 from pathlib import Path
 
 from harness.validation.sandbox_config import (
@@ -248,6 +248,9 @@ def _run_docker_process(
 
 class DockerBackendMixin:
     """Metodo del backend docker sobre `SandboxExecutor`."""
+
+    _image: str
+    _site_packages_mount: Callable[[dict[str, str]], list[str]]
 
     def _docker_command(
         self,

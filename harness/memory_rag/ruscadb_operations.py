@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Operaciones operacionales y DDL del C-ABI de RuscaDB.
+﻿"""Operaciones operacionales y DDL del C-ABI de RuscaDB.
 
 Submodulo extraido de ``harness.memory_rag.ruscadb`` (SP-18, strangler):
 agrupa indices, evolucion de esquema, integridad, backup, EXPLAIN,
@@ -13,7 +12,7 @@ import ctypes
 import json as _json
 import os
 from ctypes import c_int, c_size_t, c_uint32, c_uint64, c_void_p
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb_loading import _check, _lib, _require
 
@@ -34,7 +33,7 @@ def create_index(handle: c_void_p, table: str, column: str) -> None:
 
 
 def alter_table_add_column(
-    handle, table: str, column: str, type_code: int = 2
+    handle: c_void_p, table: str, column: str, type_code: int = 2
 ) -> None:
     """Agrega una columna a una tabla existente (ALTER TABLE ADD COLUMN).
 
@@ -88,7 +87,7 @@ def integrity_check(handle: c_void_p) -> dict[str, Any]:
     _require("ruscadb_integrity_check")
     buffer = ctypes.create_string_buffer(65536)
     _check(_lib().ruscadb_integrity_check(handle, buffer, c_size_t(len(buffer))))
-    return _json.loads(buffer.value.decode("utf-8", errors="replace"))
+    return cast(dict[str, Any], _json.loads(buffer.value.decode("utf-8", errors="replace")))
 
 
 def backup(handle: c_void_p, destination: str | os.PathLike[str]) -> int:
@@ -127,7 +126,7 @@ def explain(handle: c_void_p, sql: str) -> list[str]:
             handle, query.encode("utf-8"), buffer, c_size_t(len(buffer))
         )
     )
-    return _json.loads(buffer.value.decode("utf-8", errors="replace"))
+    return cast(list[str], _json.loads(buffer.value.decode("utf-8", errors="replace")))
 
 
 def execute_at(handle: c_void_p, sql: str, snapshot_tx_id: int = 0) -> list[Any]:
@@ -148,7 +147,7 @@ def execute_at(handle: c_void_p, sql: str, snapshot_tx_id: int = 0) -> list[Any]
             handle, sql.encode("utf-8"), c_uint64(snapshot_tx_id), buffer, c_size_t(len(buffer))
         )
     )
-    return _json.loads(buffer.value.decode("utf-8", errors="replace"))
+    return cast(list[Any], _json.loads(buffer.value.decode("utf-8", errors="replace")))
 
 
 def open_encrypted(

@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Ruta de escritura de RuscaDBStore: insert y gobernanza de columnas (mixin SP-18)."""
+﻿"""Ruta de escritura de RuscaDBStore: insert y gobernanza de columnas (mixin SP-18)."""
 
 from __future__ import annotations
 
@@ -14,10 +13,10 @@ import numpy as np
 from .ruscadb import (
     RC_DOMAIN_ERROR,
     RuscadbError,
-    alter_table_add_column,
     insert_record,
     last_inserted_id,
 )
+from .ruscadb_operations import alter_table_add_column
 from .ruscadb_store_shared import (
     _GOVERNANCE_COLUMNS,
     _JSON_COMPACT,
@@ -29,6 +28,24 @@ from .ruscadb_store_shared import (
 
 class _WriteMixin:
     """Ruta de escritura de RuscaDBStore: insert y gobernanza de columnas (mixin SP-18)."""
+
+    _handle: Any
+    _caps: Any
+    _governance_ready: Any
+    _legacy_tables: Any
+    _index_governance: Any
+    _apply_write_gate: Any
+    _looks_like_ulid: Any
+    _find_rid: Any
+    _map_rid: Any
+    list_collections: Any
+    create_collection: Any
+    _text_column: Any
+    _commit: Any
+    invalidate_cache: Any
+    _maybe_reconcile: Any
+    _record_latency: Any
+    _index: Any
 
     @staticmethod
     def _derive_text(metadata: dict[str, Any]) -> str:

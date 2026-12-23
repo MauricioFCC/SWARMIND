@@ -443,3 +443,17 @@ eliminando el import `TYPE_CHECKING` de la fachada en el mixin.
   +196 anti-patrones introducidos por fixes.
 - Evidencia código: suite completa `8595 passed, 13 skipped, 1 xfailed` en
   375.86 s; `xtask` y ratchets verdes; sha de commit en el historial.
+
+## 11. Ciclo 11.122 — SP-18 lote 5 y retirada de `mypy: ignore-errors`
+
+- 20 módulos core >500LC restantes divididos en fachadas + submódulos
+  <=450LC (F3 64→44; quedan 44 módulos de test >500LC). Submódulos
+  renombrados a snake_case sin guion bajo inicial.
+- Eliminados los 20 `# mypy: ignore-errors`; mixins tipados con `Any`,
+  `cast`, anotaciones y `# type: ignore[code]` puntuales. Mypy global 1303
+  errores <= baseline 1447; todos los paquetes <= baseline.
+- Seeds SWE-bench preservados en `ollama_client.py`/`local_executor.py`.
+- Gate final: `xtask` 20/20 PASS; suite `8595 passed, 13 skipped,
+  1 xfailed` en 484.31 s; RUF001 corregido en `run_flows.py`.
+- Pendiente honesto: F5 871 funciones >30LC, F3 44 módulos de test >500LC y
+  umbral mutación `memory_rag` 0.48 (meta 70% no alcanzada).

@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """sandbox_windows_job.py — Backend Windows Job Object via ctypes/kernel32.
 
 WHAT: Carga perezosa de kernel32, structs ctypes del Job Object, limites de
@@ -15,7 +14,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, cast
 
 from harness.validation.sandbox_config import (
     BACKEND_JOB_OBJECT,
@@ -33,11 +32,11 @@ logger = logging.getLogger("harness.validation.sandbox_executor")
 
 #: Cache del modulo kernel32 (None si no aplica/falla); `_KERNEL32_LOADED`
 #: evita reintentar la carga en cada llamada.
-_KERNEL32: object | None = None
+_KERNEL32: Any = None
 _KERNEL32_LOADED = False
 
 
-def _load_kernel32() -> object | None:
+def _load_kernel32() -> Any:
     """Carga `kernel32` de forma perezosa SOLO en Windows.
 
     Returns:
@@ -68,7 +67,7 @@ def _load_kernel32() -> object | None:
 _JOB_STRUCTS: dict[str, type] | None = None
 
 
-def _define_io_counters(ctypes_module: object) -> type:
+def _define_io_counters(ctypes_module: Any) -> type:
     """Define la struct ctypes `IO_COUNTERS` del Job Object.
 
     Args:
@@ -78,7 +77,7 @@ def _define_io_counters(ctypes_module: object) -> type:
         Clase `ctypes.Structure` con los contadores de I/O.
     """
 
-    class _IO_COUNTERS(ctypes_module.Structure):
+    class _IO_COUNTERS(ctypes_module.Structure):  # type: ignore[misc]
         """Contadores de I/O del job (`IO_COUNTERS`)."""
 
         _fields_: ClassVar[list[tuple[str, object]]] = [
@@ -93,7 +92,7 @@ def _define_io_counters(ctypes_module: object) -> type:
     return _IO_COUNTERS
 
 
-def _define_basic_limit(ctypes_module: object, wintypes: object) -> type:
+def _define_basic_limit(ctypes_module: Any, wintypes: Any) -> type:
     """Define la struct ctypes `JOBOBJECT_BASIC_LIMIT_INFORMATION`.
 
     Args:
@@ -104,7 +103,7 @@ def _define_basic_limit(ctypes_module: object, wintypes: object) -> type:
         Clase `ctypes.Structure` con los limites basicos.
     """
 
-    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes_module.Structure):
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes_module.Structure):  # type: ignore[misc]
         """Limites basicos del job (`JOBOBJECT_BASIC_LIMIT_INFORMATION`)."""
 
         _fields_: ClassVar[list[tuple[str, object]]] = [
@@ -123,7 +122,7 @@ def _define_basic_limit(ctypes_module: object, wintypes: object) -> type:
 
 
 def _define_extended_limit(
-    ctypes_module: object, basic: type, io_counters: type
+    ctypes_module: Any, basic: type, io_counters: type
 ) -> type:
     """Define la struct ctypes `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`.
 
@@ -136,7 +135,7 @@ def _define_extended_limit(
         Clase `ctypes.Structure` con limites extendidos y contadores.
     """
 
-    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes_module.Structure):
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes_module.Structure):  # type: ignore[misc]
         """Limites extendidos del job (`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`)."""
 
         _fields_: ClassVar[list[tuple[str, object]]] = [
@@ -175,7 +174,7 @@ def _jobobject_structs() -> dict[str, type]:
     return _JOB_STRUCTS
 
 
-def _configure_kernel32(kernel32: object) -> None:
+def _configure_kernel32(kernel32: Any) -> None:
     """Declara prototypes de kernel32 (evita truncar handles de 64 bits).
 
     Args:
@@ -205,10 +204,10 @@ class WindowsJobObjectMixin:
 
     @staticmethod
     def _apply_job_limits(
-        kernel32: object,
-        ctypes_module: object,
+        kernel32: Any,
+        ctypes_module: Any,
         structs: dict[str, type],
-        job: object,
+        job: Any,
     ) -> None:
         """Fija los limites extendidos del Job Object (best-effort, no aborta).
 
@@ -237,7 +236,7 @@ class WindowsJobObjectMixin:
     @staticmethod
     def _spawn_job_child(
         cmd: list[str], env: dict[str, str] | None, workdir: Path | None
-    ) -> subprocess.Popen:
+    ) -> subprocess.Popen[str]:
         """Lanza el hijo sin ventana de consola, env limpio y cwd acotado.
 
         Args:
@@ -260,7 +259,7 @@ class WindowsJobObjectMixin:
 
     @staticmethod
     def _collect_job_result(
-        proc: subprocess.Popen, timeout_s: float
+        proc: subprocess.Popen[str], timeout_s: float
     ) -> SandboxResult:
         """Espera al hijo del job y normaliza el resultado (timeout -> 124).
 
@@ -289,11 +288,11 @@ class WindowsJobObjectMixin:
 
 
 def _run_in_job(
-    executor: object,
-    kernel32: object,
-    ctypes_module: object,
+    executor: Any,
+    kernel32: Any,
+    ctypes_module: Any,
     structs: dict[str, type],
-    job: object,
+    job: Any,
     cmd: list[str],
     timeout_s: float,
     env: dict[str, str] | None,
@@ -308,13 +307,16 @@ def _run_in_job(
         )
         proc.kill()
         proc.communicate()
-        return executor._run_subprocess(cmd, timeout_s, env, workdir)
-    return executor._collect_job_result(proc, timeout_s)
+        return cast(
+            SandboxResult,
+            executor._run_subprocess(cmd, timeout_s, env, workdir),
+        )
+    return cast(SandboxResult, executor._collect_job_result(proc, timeout_s))
 
 
 def run_jobobject(
-    executor: object,
-    kernel32: object,
+    executor: Any,
+    kernel32: Any,
     cmd: list[str],
     timeout_s: float,
     env: dict[str, str] | None,
@@ -331,7 +333,10 @@ def run_jobobject(
             "sandbox_executor: CreateJobObjectW fallo (errno=%s); degrada a subprocess",
             ctypes.get_last_error() if os.name == "nt" else "n/a",
         )
-        return executor._run_subprocess(cmd, timeout_s, env, workdir)
+        return cast(
+            SandboxResult,
+            executor._run_subprocess(cmd, timeout_s, env, workdir),
+        )
     try:
         return _run_in_job(
             executor, kernel32, ctypes, structs, job,

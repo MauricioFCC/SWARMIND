@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Operaciones base del C-ABI de RuscaDB: apertura, paginas y RQL.
+﻿"""Operaciones base del C-ABI de RuscaDB: apertura, paginas y RQL.
 
 Submodulo extraido de ``harness.memory_rag.ruscadb`` (SP-18, strangler):
 conserva la logica de reintento de apertura ante bloqueo transitorio,
@@ -14,7 +13,7 @@ import json as _json
 import os
 from collections.abc import Callable
 from ctypes import c_int, c_size_t, c_uint32, c_uint64, c_void_p
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb_loading import (
     _U8P,
@@ -210,7 +209,7 @@ def execute(handle: c_void_p, sql: str) -> str:
     return buffer.value.decode("utf-8", errors="replace")
 
 
-def create_table(handle, name, columns):
+def create_table(handle: c_void_p, name: str, columns: Any) -> None:
     """Crea una tabla con el esquema JSON ``columns``.
 
     Args:
@@ -226,7 +225,7 @@ def create_table(handle, name, columns):
     _check(_lib().ruscadb_create_table(handle, name_b, ctypes.c_char_p(payload + b'\x00')))
 
 
-def insert_record(handle, table, record):
+def insert_record(handle: c_void_p, table: str, record: Any) -> None:
     """Inserta un registro JSON en ``table``.
 
     Args:
@@ -242,7 +241,7 @@ def insert_record(handle, table, record):
     _check(_lib().ruscadb_insert_record(handle, table_b, ctypes.c_char_p(payload + b'\x00')))
 
 
-def list_tables(handle):
+def list_tables(handle: c_void_p) -> list[str]:
     """Lista los nombres de tablas de la base.
 
     Args:
@@ -260,7 +259,7 @@ def list_tables(handle):
     _check(rc)
     text = buf.value.decode('utf-8', errors='replace')
     try:
-        return _json.loads(text)
+        return cast(list[str], _json.loads(text))
     except _json.JSONDecodeError:
         return [t for t in text.split(',') if t]
 

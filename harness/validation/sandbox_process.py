@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """sandbox_process.py — Entorno limpio, rlimits, bwrap y subprocess.
 
 WHAT: Helpers de entorno (allowlist), rlimits POSIX best-effort y mixin con
@@ -16,6 +15,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from harness.validation.sandbox_config import (
     BACKEND_BWRAP,
@@ -63,7 +63,7 @@ def _decode_partial(value: object) -> str:
     return str(value or "")
 
 
-def _rlimit_pairs(timeout_s: float, resource: object) -> list[tuple[int, int]]:
+def _rlimit_pairs(timeout_s: float, resource: Any) -> list[tuple[int, int]]:
     """Recolecta pares (id, valor) de rlimits soportados por la plataforma.
 
     Args:
@@ -87,7 +87,7 @@ def _rlimit_pairs(timeout_s: float, resource: object) -> list[tuple[int, int]]:
     return limits
 
 
-def _apply_limit(resource: object, resource_id: int, value: int) -> None:
+def _apply_limit(resource: Any, resource_id: int, value: int) -> None:
     """Aplica un rlimit best-effort y registra el fallo sin abortar.
 
     Args:
@@ -104,7 +104,7 @@ def _apply_limit(resource: object, resource_id: int, value: int) -> None:
         )
 
 
-def _apply_limits(limits: list[tuple[int, int]], resource: object) -> None:
+def _apply_limits(limits: list[tuple[int, int]], resource: Any) -> None:
     """Aplica la lista de rlimits (ignora los no soportados con log).
 
     Args:
@@ -198,9 +198,9 @@ def _subprocess_kwargs(
     timeout_s: float,
     env: dict[str, str] | None,
     workdir: Path | None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Construye kwargs de `subprocess.run` con env limpio y rlimits."""
-    kwargs: dict[str, object] = {
+    kwargs: dict[str, Any] = {
         "capture_output": True,
         "text": True,
         "timeout": timeout_s,
@@ -266,9 +266,9 @@ class NativeBackendMixin:
         Returns:
             SandboxResult (timeout -> returncode 124, sin lanzar).
         """
-        kwargs = _subprocess_kwargs(timeout_s, env, workdir)
+        kwargs: Any = _subprocess_kwargs(timeout_s, env, workdir)
         try:
-            proc = subprocess.run(cmd, check=False, **kwargs)  # type: ignore[arg-type]
+            proc = subprocess.run(cmd, check=False, **kwargs)
         except subprocess.TimeoutExpired as exc:
             logger.warning("sandbox_executor: timeout tras %.0fs (%s)", timeout_s, cmd[0])
             return _timeout_result(

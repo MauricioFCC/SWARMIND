@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Carga del C-ABI de RuscaDB, errores y deteccion de capacidades.
+﻿"""Carga del C-ABI de RuscaDB, errores y deteccion de capacidades.
 
 Submodulo extraido de ``harness.memory_rag.ruscadb`` (SP-18, strangler):
 conserva el comportamiento exacto del cargador de la biblioteca dinamica

@@ -1,3 +1,14 @@
+## [11.122] - 2026-12-22
+
+### Changed
+- **SP-18 lote 5**: 20 módulos core >500LC restantes divididos en fachadas + submódulos <=450LC (F3 64→44; los 44 restantes son módulos de test >500LC); renombrado snake_case sin `_` inicial.
+- **Mypy**: eliminados los 20 `# mypy: ignore-errors` y tipados los submódulos nuevos sin re-introducirlos; `mypy-ratchet` verde (1303 errores <= baseline 1447).
+- `harness/model_router/ollama_client.py` y `local_executor.py` conservan literales referenciados por seeds SWE-bench (`DEFAULT_KEEP_ALIVE`, `_is_degenerate_output`, guard VRAM Unsloth); `run_flows.py` sin RUF001.
+- Versión `11.122.0`.
+
+### Not applied (honest)
+- Quedan 44 módulos de test >500LC y 871 funciones >30LC (F5) de deuda legacy; `memory_rag` mantiene umbral de mutación 0.48 (meta 70% no alcanzada; 6056 mutantes AST).
+
 ## [11.121] - 2026-12-22
 
 ### Changed

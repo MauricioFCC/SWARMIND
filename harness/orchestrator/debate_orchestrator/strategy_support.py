@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """Helpers de soporte para las estrategias de debate (submodulo de strategies).
 
 Extraido de ``strategies.py`` para mantener el modulo principal por debajo de
@@ -7,7 +6,7 @@ que la API y el comportamiento de las estrategias no cambian.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .models import (
     DebateResult,
@@ -19,6 +18,33 @@ from .models import (
 
 class _StrategySupportMixin:
     """Metodos auxiliares compartidos por CONSENSUS asincrono y CRITIQUE."""
+
+    if TYPE_CHECKING:
+        async def _run_async_dispatch(
+            self,
+            agent: str,
+            task: str,
+            dispatch_fn: DispatchFn,
+            context: dict[str, Any],
+        ) -> str: ...
+
+        def _log_agent_message(
+            self,
+            session_id: str,
+            agent: str,
+            task: str,
+            output: str,
+            round_num: int,
+            phase: str = "contribution",
+        ) -> None: ...
+
+        def _compute_agreement(self, outputs: dict[str, str]) -> float: ...
+
+        def _synthesize_answers(self, outputs: dict[str, str]) -> str: ...
+
+        def _critique_addressed(
+            self, original: str, refined: str, critique: str
+        ) -> bool: ...
 
     def _average_round_confidence(
         self, rounds: list[DebateRound], fallback: float

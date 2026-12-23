@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Helpers de ingesta para ``doc_ingester`` (extraidos por regla AGR)."""
+﻿"""Helpers de ingesta para ``doc_ingester`` (extraidos por regla AGR)."""
 from __future__ import annotations
 
 import logging
@@ -29,7 +28,7 @@ def create_ingest_store_and_chunker(
     return LanceVectorStore(), chunker_cls(chunk_size=chunk_size, overlap=overlap)
 
 
-def collect_matching_files(root: Path, exts: set, skip_dirs: set) -> list[Path]:
+def collect_matching_files(root: Path, exts: set[str], skip_dirs: set[str]) -> list[Path]:
     """Recolecta archivos que cumplen extension y filtros de exclusion."""
     files: list[Path] = []
     for fpath in sorted(root.rglob("*")):
@@ -56,7 +55,7 @@ def empty_ingest_result(stats: dict[str, Any], start: float) -> dict[str, Any]:
 
 def ingest_file(
     chunker: Any, store: Any, fpath: Path, stats: dict[str, Any],
-    doc_extensions: set, attach_blob_fn: Any,
+    doc_extensions: set[str], attach_blob_fn: Any,
 ) -> None:
     """Trocea, vectoriza e inserta un archivo actualizando stats."""
     chunks = chunker.chunk_and_vectorize(str(fpath))
@@ -78,6 +77,6 @@ def log_file_progress(
 ) -> None:
     """Registra progreso de ingesta de un archivo."""
     logger.info(
-        "  [%d/%d] %s → chunk %d",
+        "  [%d/%d] %s â†’ chunk %d",
         idx, total, relpath(fpath, root), inserted,
     )

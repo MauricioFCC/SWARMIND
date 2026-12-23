@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Cuantizacion RaBitQ y busquedas KNN sobre el C-ABI de RuscaDB.
+﻿"""Cuantizacion RaBitQ y busquedas KNN sobre el C-ABI de RuscaDB.
 
 Submodulo extraido de ``harness.memory_rag.ruscadb`` (SP-18, strangler):
 agrupa ``quantize``, ``search_bq``, ``search_quantized`` y
@@ -12,8 +11,8 @@ from __future__ import annotations
 import ctypes
 import json as _json
 from collections.abc import Callable
-from ctypes import c_size_t
-from typing import Any
+from ctypes import c_size_t, c_void_p
+from typing import Any, cast
 
 from .ruscadb_loading import (
     RC_BUFFER_TOO_SMALL,
@@ -28,7 +27,7 @@ from .ruscadb_loading import (
 _SEARCH_BUFFER_SIZES = (65536, 1 << 20, 1 << 22)
 
 
-def quantize(vectors, dim: int) -> tuple[bytes, list[float]]:
+def quantize(vectors: Any, dim: int) -> tuple[bytes, list[float]]:
     """Cuantiza vectores f32 a codigos RaBitQ (1 bit por dimension).
 
     Args:
@@ -51,7 +50,7 @@ def quantize(vectors, dim: int) -> tuple[bytes, list[float]]:
     return _run_quantize(array, int(dim))
 
 
-def _run_quantize(array, dim: int) -> tuple[bytes, list[float]]:
+def _run_quantize(array: Any, dim: int) -> tuple[bytes, list[float]]:
     """Reserva buffers, llama al ABI y devuelve ``(codigos, normas)``."""
     import numpy as np
 
@@ -74,13 +73,13 @@ def _run_quantize(array, dim: int) -> tuple[bytes, list[float]]:
     return bytes(codes[: count * code_len]), [float(value) for value in norms[:count]]
 
 
-def _parse_bq_hits(text: str, json_module) -> list[dict[str, object]]:
+def _parse_bq_hits(text: str, json_module: Any) -> list[dict[str, object]]:
     """Parsea el JSON de hits y descarta elementos no-dict."""
     parsed = json_module.loads(text) if text else []
     return [hit for hit in parsed if isinstance(hit, dict)]
 
 
-def _query_pointer(query) -> tuple[Any, Any]:
+def _query_pointer(query: Any) -> tuple[Any, Any]:
     """Convierte ``query`` en vector f32 contiguo y devuelve ``(vector, puntero)``."""
     import numpy as np
 
@@ -113,17 +112,17 @@ def _search_with_buffers(call: Callable[[Any, int], int], empty_message: str) ->
 
 
 def _search_bq_payload(
-    handle,
+    handle: c_void_p,
     table: str,
-    pointer,
+    pointer: Any,
     dim: int,
     top_k: int,
     oversample: int,
 ) -> str:
     """Llama a ``ruscadb_search_bq`` reintentando con buffers mayores."""
-    def call(buffer, size: int) -> int:
+    def call(buffer: Any, size: int) -> int:
         """Invoca el simbolo ABI con el buffer y tamano dados."""
-        return _lib().ruscadb_search_bq(
+        return cast(int, _lib().ruscadb_search_bq(
             handle,
             table.encode("utf-8"),
             pointer,
@@ -132,7 +131,7 @@ def _search_bq_payload(
             c_size_t(max(int(oversample), 1)),
             buffer,
             c_size_t(size),
-        )
+        ))
 
     return _search_with_buffers(
         call, "ruscadb_search_bq: buffer insuficiente incluso con 4 MiB"
@@ -140,9 +139,9 @@ def _search_bq_payload(
 
 
 def search_bq(
-    handle,
+    handle: c_void_p,
     table: str,
-    query,
+    query: Any,
     top_k: int = 10,
     oversample: int = 3,
 ) -> list[dict[str, object]]:
@@ -171,19 +170,19 @@ def search_bq(
 
 
 def search_quantized(
-    handle, table: str, query, top_k: int = 10
+    handle: c_void_p, table: str, query: Any, top_k: int = 10
 ) -> list[dict[str, object]]:
     """KNN cuantizado RaBitQ + rerank; devuelve ``[{id, distance}]``."""
     _require("ruscadb_search_quantized")
     vector, pointer = _query_pointer(query)
     table_bytes = table.encode("utf-8")
 
-    def call(buffer, size: int) -> int:
+    def call(buffer: Any, size: int) -> int:
         """Invoca el simbolo ABI con el buffer y tamano dados."""
-        return _lib().ruscadb_search_quantized(
+        return cast(int, _lib().ruscadb_search_quantized(
             handle, table_bytes, pointer,
             c_size_t(vector.size), c_size_t(int(top_k)), buffer, c_size_t(size),
-        )
+        ))
 
     text = _search_with_buffers(
         call, "ruscadb_search_quantized: buffer insuficiente"
@@ -192,7 +191,7 @@ def search_quantized(
 
 
 def search_filtered(
-    handle, table: str, query, allowed_ids: list[str], top_k: int = 10
+    handle: c_void_p, table: str, query: Any, allowed_ids: list[str], top_k: int = 10
 ) -> list[dict[str, object]]:
     """KNN filtrado ACORN restringido a ``RecordId``; devuelve hits."""
     _require("ruscadb_search_filtered")
@@ -200,13 +199,13 @@ def search_filtered(
     table_bytes = table.encode("utf-8")
     allowed = _json.dumps([str(item) for item in allowed_ids]).encode("utf-8")
 
-    def call(buffer, size: int) -> int:
+    def call(buffer: Any, size: int) -> int:
         """Invoca el simbolo ABI con el buffer y tamano dados."""
-        return _lib().ruscadb_search_filtered(
+        return cast(int, _lib().ruscadb_search_filtered(
             handle, table_bytes, pointer,
             c_size_t(vector.size), c_size_t(int(top_k)),
             allowed, buffer, c_size_t(size),
-        )
+        ))
 
     text = _search_with_buffers(
         call, "ruscadb_search_filtered: buffer insuficiente"

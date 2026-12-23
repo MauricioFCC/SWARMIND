@@ -1,5 +1,4 @@
-# mypy: ignore-errors
-"""Lectura normalizada y retrieval gobernado de RuscaDBStore (mixin SP-18)."""
+﻿"""Lectura normalizada y retrieval gobernado de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
@@ -21,6 +20,15 @@ from .ruscadb_store_shared import (
 
 class _RetrievalMixin:
     """Lectura normalizada y retrieval gobernado de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _heat_policy: Any
+    _text_column: Any
+    _cached_rows: Any
+    _record_latency: Any
+    _record_metadata: Any
+    search: Any
+    get_record: Any
 
     @staticmethod
     def _unwrap_scalar(value: Any) -> Any:
@@ -94,7 +102,8 @@ class _RetrievalMixin:
         """
         if not filters:
             return True
-        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        raw_meta = item.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         for key, value in filters.items():
             if item.get(key) == value or meta.get(key) == value:
                 continue
@@ -203,7 +212,8 @@ class _RetrievalMixin:
             decay_rate = math.log(2.0) / float(half_life_days)
         kept: list[dict[str, Any]] = []
         for item in items:
-            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            raw_meta = item.get("metadata")
+            meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
             if meta.get("evicted") and not include_evicted:
                 logger.debug("retrieval: entrada evacuada excluida id=%s", item.get("id"))
                 continue

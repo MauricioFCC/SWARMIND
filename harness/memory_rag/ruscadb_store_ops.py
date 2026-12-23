@@ -1,11 +1,10 @@
-# mypy: ignore-errors
-"""Operaciones de coleccion, cache, blobs y administracion de RuscaDBStore (mixin SP-18)."""
+﻿"""Operaciones de coleccion, cache, blobs y administracion de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb import (
     RuscadbError,
@@ -24,6 +23,23 @@ from .ruscadb_store_shared import _JSON_COMPACT, _safe_ident, logger
 
 class _OpsMixin:
     """Operaciones de coleccion, cache, blobs y administracion de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _caps: Any
+    _readonly: Any
+    _reconcile_every: Any
+    _reconcile_counter: Any
+    _query_cache: Any
+    _query_cache_enabled: Any
+    _latency_windows: Any
+    _collections: Any
+    _parse_rows: Any
+    _unwrap_scalar: Any
+    _find_rid: Any
+    _commit: Any
+    _ensure_collections: Any
+    get_record: Any
+    list_collections: Any
 
     def entries(self, collection: str, limit: int = 10000) -> list[dict[str, Any]]:
         """Lista registros normalizados de una coleccion (scan acotado).
@@ -44,7 +60,7 @@ class _OpsMixin:
         except RuscadbError as exc:
             logger.debug("entries '%s' fallo: %s", collection, exc)
             return []
-        return self._parse_rows(rows)
+        return cast(list[dict[str, Any]], self._parse_rows(rows))
 
     def reconcile(self, collection: str | None = None) -> dict[str, Any]:
         """Reconcilia la memoria (injection, tamper y duplicados).
@@ -181,11 +197,11 @@ class _OpsMixin:
         Returns:
             Numero de entradas invalidadas.
         """
-        return self._query_cache.invalidate(collection)
+        return cast(int, self._query_cache.invalidate(collection))
 
     def query_cache_stats(self) -> dict[str, int]:
         """Estadisticas de la cache de resultados."""
-        return self._query_cache.stats()
+        return cast(dict[str, int], self._query_cache.stats())
 
     def _record_latency(self, operation: str, started: float) -> None:
         """Registra la latencia de una operacion medida con ``perf_counter``.
@@ -305,7 +321,7 @@ class _OpsMixin:
         meta_raw = self._unwrap_scalar(scalars.get("metadata"))
         if isinstance(meta_raw, str):
             try:
-                return json.loads(meta_raw)
+                return cast(dict[str, Any], json.loads(meta_raw))
             except json.JSONDecodeError:
                 return {"raw": meta_raw}
         return meta_raw if isinstance(meta_raw, dict) else {}

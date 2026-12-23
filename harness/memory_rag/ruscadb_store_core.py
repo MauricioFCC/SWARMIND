@@ -1,11 +1,10 @@
-# mypy: ignore-errors
-"""Inicializacion y catalogo de RuscaDBStore (mixin SP-18)."""
+﻿"""Inicializacion y catalogo de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from harness.observability.latency import LatencyWindow
 
@@ -25,6 +24,37 @@ from .ruscadb_store_shared import (
 
 class _CoreMixin:
     """Inicializacion y catalogo de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _allow_fallback: Any
+    _caps: Any
+    _collections: Any
+    _text_columns: Any
+    _embedding_dim: Any
+    _blob_path: Any
+    _readonly: Any
+    _memory_guard: Any
+    _strict_guard: Any
+    _heat_policy: Any
+    _reconcile_every: Any
+    _reconcile_counter: Any
+    _index_governance: Any
+    _oversample_tuner: Any
+    _calibrate_bq: Any
+    _calibration_rate: Any
+    _binary_queries: Any
+    _binary_calibrations: Any
+    _legacy_tables: Any
+    _governance_ready: Any
+    _pool_capacity: Any
+    _query_cache: Any
+    _query_cache_enabled: Any
+    _latency_windows: Any
+    _cache_hits: Any
+    _cache_misses: Any
+    _cache_expired: Any
+    _cache_sets: Any
+    db_path: Any
 
     def __init__(
         self,
@@ -334,7 +364,7 @@ class _CoreMixin:
             Nombre de la columna indexable con ``MATCH``.
         """
         if collection in self._text_columns:
-            return self._text_columns[collection]
+            return cast(str, self._text_columns[collection])
         column = "metadata"
         try:
             execute(self._handle, f"SELECT text FROM {_safe_ident(collection)} LIMIT 1")  # nosec B608

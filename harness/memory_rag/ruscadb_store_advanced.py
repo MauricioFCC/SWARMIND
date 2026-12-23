@@ -1,10 +1,9 @@
-# mypy: ignore-errors
-"""Operaciones avanzadas y ciclo de vida de RuscaDBStore (mixin SP-18)."""
+﻿"""Operaciones avanzadas y ciclo de vida de RuscaDBStore (mixin SP-18)."""
 
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb import RuscadbError, close, commit, execute
 from .ruscadb_store_shared import (
@@ -18,6 +17,21 @@ from .ruscadb_store_shared import (
 
 class _AdvancedMixin:
     """Operaciones avanzadas y ciclo de vida de RuscaDBStore (mixin SP-18)."""
+
+    _handle: Any
+    _pool_capacity: Any
+    _unwrap_scalar: Any
+    _parse_rows: Any
+    _text_column: Any
+    get_record: Any
+    list_collections: Any
+    full_text_search: Any
+    _init_paths: Any
+    _init_governance: Any
+    _init_tuning: Any
+    _init_pool: Any
+    _init_telemetry: Any
+    _ensure_collections: Any
 
     def rerank(
         self, collection: str, query: str, candidates: list[dict[str, Any]], top_k: int = 5
@@ -222,7 +236,7 @@ class _AdvancedMixin:
     def fts_search_mode(
         self, collection: str, query: str, mode: str = "exact", top_k: int = 10
     ) -> list[dict[str, Any]]:
-        """FTS con modo (exact/phrase/fuzzy) — Spec ruscadb-fts-advanced.
+        """FTS con modo (exact/phrase/fuzzy) â€” Spec ruscadb-fts-advanced.
 
         Fuzzy se resuelve client-side (Levenshtein) porque RQL no expone
         MATCH ... FUZZY todavia (SPEC-0117 marca integracion futura).
@@ -249,7 +263,7 @@ class _AdvancedMixin:
             out = self._parse_rows(rows)
             for rank, item in enumerate(out):
                 item["score"] = 1.0 / (rank + 1)
-            return out[:top_k]
+            return cast(list[dict[str, Any]], out[:top_k])
 
         if mode == "fuzzy":
             # client-side: scan all rows, filter by edit distance <= 2
@@ -267,10 +281,13 @@ class _AdvancedMixin:
                     filtered.append(item)
             for rank, item in enumerate(filtered):
                 item["score"] = 1.0 / (rank + 1)
-            return filtered[:top_k]
+            return cast(list[dict[str, Any]], filtered[:top_k])
 
         # exact
-        return self.full_text_search(collection, query, top_k=top_k)
+        return cast(
+            list[dict[str, Any]],
+            self.full_text_search(collection, query, top_k=top_k),
+        )
 
     @staticmethod
     def _edit_distance(a: str, b: str) -> int:
@@ -374,4 +391,4 @@ class _AdvancedMixin:
         Returns:
             Instancia configurada.
         """
-        return cls(config=config)
+        return cast(Any, cls)(config=config)
