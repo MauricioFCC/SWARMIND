@@ -103,7 +103,7 @@ def test_cli_test_changed_fallback_sin_mapeo(
     def runner(command, cwd=None):
         calls.append(tuple(command))
         if command[:2] == ["git", "status"]:
-            return 0, " M harness/scripts/tools.py\n", 1
+            return 0, " M harness/no_existe.py\n", 1
         return 0, "1 passed", 3
 
     assert cli.main(["test", "--changed"], runner=runner) == 0
@@ -124,3 +124,53 @@ def test_cli_test_changed_sin_cambios_no_ejecuta_pytest(
     assert cli.main(["test", "--changed"], runner=runner) == 0
     assert len(calls) == 1
     assert "sin tests afectados" in capsys.readouterr().out
+
+
+def test_cli_testmon_sin_plugin_exit_2(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--testmon sin plugin devuelve 2 con hint de instalacion."""
+    monkeypatch.setattr(cli, "_testmon_available", lambda: False)
+    assert cli.main(["test", "--testmon", "harness/tests/test_x.py"]) == 2
+    assert "pytest-testmon" in capsys.readouterr().err
+
+
+def test_cli_testmon_agrega_flag_y_env(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--testmon pasa --testmon a pytest y fija COVERAGE_CORE en runner."""
+    monkeypatch.setattr(cli, "_testmon_available", lambda: True)
+    calls: list[tuple[str, ...]] = []
+
+    def runner(command, cwd=None):
+        calls.append(tuple(command))
+        return 0, "1 passed", 2
+
+    assert cli.main(["test", "--testmon", "harness/tests/test_x.py"], runner=runner) == 0
+    assert "--testmon" in calls[0]
+    assert "1 passed" in capsys.readouterr().out
+
+
+def test_default_runner_fija_coverage_core_testmon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El runner por defecto usa tracer ctrace cuando corre --testmon."""
+    captured: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        captured["env"] = kwargs.get("env")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.delenv("COVERAGE_CORE", raising=False)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    cli._default_runner(["python", "-m", "pytest", "--testmon"], cli.ROOT)
+    env = captured["env"]
+    assert isinstance(env, dict) and env.get("COVERAGE_CORE") == "ctrace"
+
+
+def test_cli_testmon_y_changed_excluyentes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Combinar --testmon y --changed devuelve 2."""
+    assert cli.main(["test", "--testmon", "--changed"]) == 2
+    assert "excluyentes" in capsys.readouterr().err

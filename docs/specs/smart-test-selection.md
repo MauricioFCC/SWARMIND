@@ -34,7 +34,12 @@ cambios locales, reutilizando el mapa AST `harness/quality/module_test_map.py`
   pytest; fallback a targets si `harness/**.py` sin mapeo; sin cambios no
   invoca pytest y devuelve 0.
 - **AC-STS4**: complejidad `O(M + T + tests seleccionados)` con el mapa AST
-  existente; sin red; sin dependencias nuevas.
+  existente; sin red; `--changed` no usa dependencias nuevas (el plugin
+  `pytest-testmon` es opt-in para `--testmon`).
+- **AC-STS5**: `swarmind test --testmon` es opt-in: si el plugin
+  `pytest-testmon` no esta instalado devuelve exit 2 con hint de instalacion;
+  si esta, pasa `--testmon` y fija `COVERAGE_CORE=ctrace` en el runner por
+  defecto (cautela Python 3.14); `--testmon` y `--changed` son excluyentes.
 
 ## 4. Limites honestos
 

@@ -445,6 +445,11 @@ Primer lote ≥5 (todos con caminos feliz/error):
 Coste del mapa ~8–17 s; el gate se registró con `fast=True` y timeout de
 300 s (la duración medida se documenta en research).
 
+**Cierre 11.127**: los 34 módulos pendientes del baseline reciben tests reales
+en `harness/tests/test_module_coverage_group_{a,a_part2,b_part1,b_part2,c,c_part2,c_part3,c_part4,c_part5}.py`
+(160 tests); el mapa mide **772/772 módulos cubiertos (0 sin cobertura)** y
+`scripts/module_test_map_baseline.json` queda vacío (`[]`).
+
 **Evidencia**: `pytest harness/tests/test_module_test_map.py
 harness/tests/test_module_coverage_batch1.py -q` y
 `python scripts/xtask.py check --only module-test-map`.

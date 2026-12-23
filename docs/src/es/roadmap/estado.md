@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.127 — Cobertura total de modulos, testmon opt-in y RTK)
+
+- **module_test_map**: 34 modulos pendientes cubiertos (160 tests nuevos);
+  **772/772 modulos cubiertos**, baseline vacio.
+- **pytest-testmon**: `swarmind test --testmon` opt-in (plugin en lock 2.4.2,
+  `COVERAGE_CORE=ctrace`, excluyente con `--changed`) y verificado real.
+- **RTK 1.4.0** instalado con winget en el PC; wrapper interno independiente.
+- **ADR locales**: titulos `# ADR-` normalizados; xfail local eliminado.
+- **Pendiente honesto**: mutacion `memory_rag` 0.48 (muestra 8/20=0.40;
+  campana completa 6056 mutantes inviable; meta 70% no alcanzada).
+
 ### Estado 2026-12-23 (Ciclo 11.126 — Seleccion incremental de tests)
 
 - **`swarmind test --changed`**: `harness/quality/test_selector.py` reutiliza

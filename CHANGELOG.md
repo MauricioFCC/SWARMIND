@@ -1,3 +1,29 @@
+## [11.127] - 2026-12-23
+
+### Added
+- **Cobertura de los 34 módulos sin test**: `harness/tests/test_module_coverage_group_a*.py`
+  (10 módulos, 38 tests), `..._group_b_part*.py` (11 módulos, 38 tests) y
+  `..._group_c*.py` (13 módulos, 84 tests); `scripts/module_test_map_baseline.json`
+  queda vacío y el mapa mide **772/772 módulos cubiertos** (160 tests nuevos).
+- **`swarmind test --testmon` opt-in**: `_testmon_available()` detecta el módulo
+  `testmon`; `_default_runner` fija `COVERAGE_CORE=ctrace` para Python 3.14;
+  sin plugin devuelve exit 2 con hint; excluyente con `--changed`;
+  `pytest-testmon>=2.4` añadido a extras dev/test y `uv.lock` (2.4.2,
+  verificado `12 passed` con el plugin real).
+- **RTK 1.4.0 instalado en el PC** vía `winget install rtk-ai.rtk` (verificado
+  `rtk --version` y `rtk gain`); el wrapper interno `swarmind run` sigue sin
+  depender del binario.
+- ADR heredados locales normalizados a `# ADR-` (xfail local de
+  `test_adr_structure` eliminado: 4 passed).
+- Version `11.127.0`.
+
+### Not applied (honest)
+- **Mutación `memory_rag`**: sigue en umbral 0.48. Muestra real de 20 mutantes
+  AST (8 killed = 0.40, 8.66 s/mutante medio con tests mapeados por imports)
+  no alcanza 0.48; la campaña completa de 6056 mutantes es inviable en una
+  corrida (varios tests por mutante y timeouts). No se cambia a 0.70 sin
+  medición que lo respalde.
+
 ## [11.126] - 2026-12-23
 
 ### Added

@@ -17,8 +17,10 @@ Spec: docs/specs/swarmind-cli.md.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -63,6 +65,9 @@ def _default_runner(command: Sequence[str], cwd: Path | None) -> tuple[int, str,
         ``(exit, salida, duracion_ms)``.
     """
     started = time.perf_counter()
+    env = dict(os.environ)
+    if "--testmon" in command:
+        env.setdefault("COVERAGE_CORE", "ctrace")
     result = subprocess.run(
         list(command),
         cwd=cwd or ROOT,
@@ -71,6 +76,7 @@ def _default_runner(command: Sequence[str], cwd: Path | None) -> tuple[int, str,
         encoding="utf-8",
         errors="replace",
         check=False,
+        env=env,
     )
     return (
         result.returncode,
@@ -263,16 +269,36 @@ def _changed_targets(
     return None, 0
 
 
+def _testmon_available() -> bool:
+    """True si el plugin pytest-testmon esta instalado (modulo testmon)."""
+    return importlib.util.find_spec("testmon") is not None
+
+
 def cmd_test(args: argparse.Namespace, runner: Runner | None = None) -> int:
-    """Ejecuta pytest (o selecciona afectados con --changed) y resume."""
+    """Ejecuta pytest (--changed/--testmon) y resume."""
     run = runner or _default_runner
+    if args.testmon and args.changed:
+        print(
+            "WHAT: --testmon y --changed son excluyentes | WHY: dos selectores "
+            "distintos | WHERE: swarmind test",
+            file=sys.stderr,
+        )
+        return 2
+    if args.testmon and not _testmon_available():
+        print(
+            "WHAT: pytest-testmon no instalado | WHY: --testmon requiere el "
+            "plugin | WHERE: uv add --dev pytest-testmon",
+            file=sys.stderr,
+        )
+        return 2
     targets = list(args.targets)
     if args.changed:
         selected, early = _changed_targets(args, run)
         if early is not None:
             return early
         targets = selected or []
-    command = [PYTHON, "-m", "pytest", *targets, "-q", "--tb=line"]
+    extra = ["--testmon"] if args.testmon else []
+    command = [PYTHON, "-m", "pytest", *targets, *extra, "-q", "--tb=line"]
     code, output, ms = run(command, ROOT)
     tail = [line for line in output.splitlines() if line.strip()][-8:]
     print("\n".join(tail) or "(sin salida)")
@@ -413,6 +439,11 @@ def _parser() -> argparse.ArgumentParser:
         "--changed",
         action="store_true",
         help="selecciona solo tests afectados por git status (AST)",
+    )
+    test.add_argument(
+        "--testmon",
+        action="store_true",
+        help="usa pytest-testmon (requiere plugin; fija COVERAGE_CORE=ctrace)",
     )
     test.set_defaults(func=cmd_test)
 

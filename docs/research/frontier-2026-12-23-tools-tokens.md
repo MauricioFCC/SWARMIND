@@ -85,3 +85,16 @@ no mapea (evita verde silencioso). Medido en repo: cambiar
 2 tests; un modulo central como `mcp_catalog.py` mapea 441 tests (limite
 documentado). Sin dependencias nuevas; `pytest-testmon` sigue evaluado y no
 adoptado (tracer Python 3.14).
+
+## 6. Seguimiento 11.127 - testmon opt-in, RTK instalado y cobertura de modulos
+
+- `swarmind test --testmon` queda como via opt-in: detecta el plugin
+  (`testmon`), devuelve exit 2 con hint si falta y fija
+  `COVERAGE_CORE=ctrace` en el runner por defecto para mitigar el tracer
+  `sys.monitoring` de Python 3.14; excluyente con `--changed`.
+- RTK 1.4.0 instalado en el PC via `winget install rtk-ai.rtk` (verificado
+  `rtk --version` y `rtk gain`); el wrapper interno `swarmind run` sigue sin
+  depender del binario.
+- Los 34 modulos del baseline `module_test_map` reciben tests reales y el
+  baseline queda vacio; `test_adr_structure` deja de tener xfail local al
+  normalizar los titulos `# ADR-` de los ADR heredados.
