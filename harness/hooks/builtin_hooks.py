@@ -146,6 +146,19 @@ def metrics_collector_hook(ctx: HookExecutionContext) -> dict:
     return metrics
 
 
+#: Especificaciones de los hooks incorporados (nombre, tipo, prioridad, fn, desc).
+_BUILTIN_HOOK_SPECS: list[tuple] = [
+    ("security_validator", HookType.PRE_TOOL, HookPriority.CRITICAL,
+     security_validator_hook, "Valida comandos peligrosos en herramientas"),
+    ("permission_checker", HookType.PRE_TOOL, HookPriority.HIGH,
+     permission_checker_hook, "Verifica permisos de escritura en archivos protegidos"),
+    ("audit_logger", HookType.POST_TOOL, HookPriority.NORMAL,
+     audit_logger_hook, "Registra operaciones en bitacora de auditoria"),
+    ("metrics_collector", HookType.ON_NOTIFICATION, HookPriority.LOW,
+     metrics_collector_hook, "Recolecta metricas del sistema"),
+]
+
+
 def register_builtin_hooks(registry: HookRegistry | None = None) -> int:
     """Registra todos los hooks incorporados del sistema.
 
@@ -162,21 +175,8 @@ def register_builtin_hooks(registry: HookRegistry | None = None) -> int:
     """
     reg: HookRegistry = registry or HookRegistry.get_instance()
     count: int = 0
-
-    hooks: list[tuple] = [
-        ("security_validator", HookType.PRE_TOOL, HookPriority.CRITICAL,
-         security_validator_hook, "Valida comandos peligrosos en herramientas"),
-        ("permission_checker", HookType.PRE_TOOL, HookPriority.HIGH,
-         permission_checker_hook, "Verifica permisos de escritura en archivos protegidos"),
-        ("audit_logger", HookType.POST_TOOL, HookPriority.NORMAL,
-         audit_logger_hook, "Registra operaciones en bitacora de auditoria"),
-        ("metrics_collector", HookType.ON_NOTIFICATION, HookPriority.LOW,
-         metrics_collector_hook, "Recolecta metricas del sistema"),
-    ]
-
-    for name, hook_type, priority, func, description in hooks:
+    for name, hook_type, priority, func, description in _BUILTIN_HOOK_SPECS:
         if reg.register(name, hook_type, priority, func, description):
             count += 1
-
     logger.info("[BuiltinHooks] %d hooks incorporados registrados", count)
     return count

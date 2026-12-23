@@ -30,6 +30,62 @@ from harness.hooks.hook_registry import (
 logger = logging.getLogger(__name__)
 
 
+def _skipped_result(hook: HookRegistration) -> HookResult:
+    """Construye el resultado SKIPPED de un hook deshabilitado.
+
+    Args:
+        hook: Registro del hook deshabilitado.
+
+    Returns:
+        HookResult con estado SKIPPED.
+    """
+    return HookResult(
+        hook_name=hook.name,
+        status=HookResultStatus.SKIPPED,
+        message="Hook deshabilitado",
+    )
+
+
+def _blocked_result(hook: HookRegistration, duration: float) -> HookResult:
+    """Construye el resultado BLOCKED de un hook que rechazó la operación.
+
+    Args:
+        hook: Registro del hook ejecutado.
+        duration: Duración medida en milisegundos.
+
+    Returns:
+        HookResult con estado BLOCKED.
+    """
+    return HookResult(
+        hook_name=hook.name,
+        status=HookResultStatus.BLOCKED,
+        duration_ms=duration,
+        message=hook.description or "Hook rechazo la operacion",
+    )
+
+
+def _success_result(
+    hook: HookRegistration, duration: float, data: dict[str, Any] | None
+) -> HookResult:
+    """Construye el resultado SUCCESS de un hook.
+
+    Args:
+        hook: Registro del hook ejecutado.
+        duration: Duración medida en milisegundos.
+        data: Datos devueltos por el hook si era dict.
+
+    Returns:
+        HookResult con estado SUCCESS.
+    """
+    return HookResult(
+        hook_name=hook.name,
+        status=HookResultStatus.SUCCESS,
+        duration_ms=duration,
+        message=hook.description or "Ejecutado exitosamente",
+        data=data,
+    )
+
+
 class HookResultStatus(Enum):
     """Estado del resultado de ejecucion de un hook."""
     SUCCESS = auto()
@@ -189,9 +245,7 @@ class HookManager:
         return self._execute_hooks(HookType.ON_NOTIFICATION, ctx)
 
     def _execute_hooks(
-        self,
-        hook_type: HookType,
-        ctx: HookExecutionContext,
+        self, hook_type: HookType, ctx: HookExecutionContext
     ) -> list[HookResult]:
         """Ejecuta todos los hooks de un tipo en orden de prioridad.
 
@@ -212,78 +266,89 @@ class HookManager:
             self._cached_hooks[hook_type] = self._registry.get_hooks(hook_type)
         hooks: list[HookRegistration] = self._cached_hooks[hook_type]
         results: list[HookResult] = []
-
         for hook in hooks:
-            if not hook.enabled:
-                results.append(HookResult(
-                    hook_name=hook.name,
-                    status=HookResultStatus.SKIPPED,
-                    message="Hook deshabilitado",
-                ))
-                continue
+            hook_result, should_break = self._run_single_hook(hook, ctx)
+            results.append(hook_result)
+            if should_break:
+                break
+        return results
 
-            # Solo medir con perf_counter si priority <= HIGH (CRITICAL=0, HIGH=1)
-            _measure: bool = hook.priority.value <= HookPriority.HIGH.value
-            _start: float = 0.0
-            if _measure:
-                _start = time.perf_counter()
+    def _run_single_hook(
+        self, hook: HookRegistration, ctx: HookExecutionContext
+    ) -> tuple[HookResult, bool]:
+        """Ejecuta un hook, mide su duración y maneja excepciones.
 
-            try:
-                hook_result: Any = hook.func(ctx)
-                _duration: float = (
-                    (time.perf_counter() - _start) * 1000 if _measure else 0.0
-                )
-
-                # Interpretar el resultado del hook
-                if hook_result is False:
-                    results.append(HookResult(
-                        hook_name=hook.name,
-                        status=HookResultStatus.BLOCKED,
-                        duration_ms=_duration,
-                        message=hook.description or "Hook rechazo la operacion",
-                    ))
-                    # Fail-fast para hooks CRITICAL
-                    if hook.priority == HookPriority.CRITICAL:
-                        logger.warning(
-                            "[HookManager] Hook CRITICAL '%s' BLOQUEO operacion (%dms)",
-                            hook.name, _duration,
-                        )
-                        break
-                else:
-                    results.append(HookResult(
-                        hook_name=hook.name,
-                        status=HookResultStatus.SUCCESS,
-                        duration_ms=_duration,
-                        message=hook.description or "Ejecutado exitosamente",
-                        data=hook_result if isinstance(hook_result, dict) else None,
-                    ))
-
+        Args:
+            hook: Registro del hook a ejecutar.
+            ctx: Contexto de ejecución compartido.
+        Returns:
+            Tupla (resultado, debe_detener) para el bucle de ejecución.
+        """
+        if not hook.enabled:
+            return _skipped_result(hook), False
+        _measure: bool = hook.priority.value <= HookPriority.HIGH.value
+        _start: float = time.perf_counter() if _measure else 0.0
+        try:
+            hook_result: Any = hook.func(ctx)
+            _duration: float = (time.perf_counter() - _start) * 1000 if _measure else 0.0
+            result, should_break = self._handle_hook_outcome(hook, hook_result, _duration)
+            if not should_break:
                 logger.debug(
                     "[HookManager] Hook '%s' %s (%dms)",
                     hook.name,
                     "BLOQUEO" if hook_result is False else "OK",
                     _duration,
                 )
+            return result, should_break
+        except Exception as exc:  # noqa: BLE001
+            _duration = (time.perf_counter() - _start) * 1000 if _measure else 0.0
+            return self._handle_hook_error(hook, exc, _duration)
 
-            except Exception as exc:  # noqa: BLE001
-                _duration = (
-                    (time.perf_counter() - _start) * 1000 if _measure else 0.0
-                )
-                results.append(HookResult(
-                    hook_name=hook.name,
-                    status=HookResultStatus.ERROR,
-                    duration_ms=_duration,
-                    message=f"Error: {exc}",
-                ))
-                logger.error(
-                    "[HookManager] Hook '%s' error: %s",
-                    hook.name, exc,
-                )
-                # Fail-fast para hooks CRITICAL con error
-                if hook.priority == HookPriority.CRITICAL:
-                    break
+    def _handle_hook_outcome(
+        self, hook: HookRegistration, hook_result: Any, duration: float
+    ) -> tuple[HookResult, bool]:
+        """Construye el resultado del hook y decide si debe detener el bucle.
 
-        return results
+        Args:
+            hook: Registro del hook ejecutado.
+            hook_result: Resultado crudo devuelto por el hook.
+            duration: Duración medida en milisegundos.
+
+        Returns:
+            Tupla (resultado, debe_detener).
+        """
+        if hook_result is False:
+            if hook.priority == HookPriority.CRITICAL:
+                logger.warning(
+                    "[HookManager] Hook CRITICAL '%s' BLOQUEO operacion (%dms)",
+                    hook.name, duration,
+                )
+                return _blocked_result(hook, duration), True
+            return _blocked_result(hook, duration), False
+        data = hook_result if isinstance(hook_result, dict) else None
+        return _success_result(hook, duration, data), False
+
+    def _handle_hook_error(
+        self, hook: HookRegistration, exc: Exception, duration: float
+    ) -> tuple[HookResult, bool]:
+        """Registra el error del hook y decide si debe detener el bucle.
+
+        Args:
+            hook: Registro del hook ejecutado.
+            exc: Excepción capturada.
+            duration: Duración medida en milisegundos.
+
+        Returns:
+            Tupla (resultado, debe_detener).
+        """
+        result = HookResult(
+            hook_name=hook.name,
+            status=HookResultStatus.ERROR,
+            duration_ms=duration,
+            message=f"Error: {exc}",
+        )
+        logger.error("[HookManager] Hook '%s' error: %s", hook.name, exc)
+        return result, hook.priority == HookPriority.CRITICAL
 
     def has_blocked(self, results: list[HookResult]) -> bool:
         """Verifica si algun hook bloqueo la operacion.

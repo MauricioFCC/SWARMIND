@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger("harness.context.skill_composition")
@@ -99,6 +99,78 @@ def parse_invocation(skill_md: Path) -> str:
     return tier
 
 
+@dataclass
+class _CompositionState:
+    """Estado mutable de una resolucion de composicion en curso.
+
+    Attributes:
+        visited: Skills delegadas en orden de descubrimiento.
+        seen: Skills ya visitadas (dedup).
+        tiers: Mapa skill -> tier de invocacion.
+        path: Camino DFS actual (deteccion de ciclos).
+    """
+
+    visited: list[str] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
+    tiers: dict[str, str] = field(default_factory=dict)
+    path: list[str] = field(default_factory=list)
+
+
+def _validate_skill_node(name: str, is_root: bool, skills_dir: Path, path: list[str]) -> Path:
+    """Valida ciclos y existencia del SKILL.md de una skill.
+
+    Args:
+        name: Nombre de la skill actual.
+        is_root: True si es la skill raiz solicitada.
+        skills_dir: Directorio base de skills.
+        path: Camino DFS actual para deteccion de ciclos.
+
+    Returns:
+        Path al SKILL.md validado.
+
+    Raises:
+        SkillCompositionError: Si hay ciclo o la skill no existe.
+    """
+    if name in path:
+        raise SkillCompositionError(
+            f"WHAT: ciclo de composicion detectado: {' -> '.join([*path, name])}. "
+            "WHY: una skill no puede delegarse a si misma (directa o "
+            "indirectamente): colgaria la resolucion. "
+            "WHERE: resolve_composition"
+        )
+    skill_md = skills_dir / name / "SKILL.md"
+    if not skill_md.is_file():
+        raise SkillCompositionError(
+            f"WHAT: skill '{name}' no encontrada en {skills_dir}. "
+            f"WHY: {'raiz solicitada' if is_root else 'referenciada por calls'}. "
+            "WHERE: resolve_composition"
+        )
+    return skill_md
+
+
+def _walk_composition(
+    name: str, is_root: bool, skills_dir: Path, state: _CompositionState
+) -> None:
+    """Recorre la composicion en profundidad con guardas de ciclo.
+
+    Args:
+        name: Skill actual.
+        is_root: True si es la raiz (no se agrega a invoked).
+        skills_dir: Directorio base de skills.
+        state: Estado mutable de la resolucion en curso.
+    """
+    skill_md = _validate_skill_node(name, is_root, skills_dir, state.path)
+    if name not in state.seen:
+        state.seen.add(name)
+        if not is_root:
+            state.visited.append(name)
+    state.tiers[name] = parse_invocation(skill_md)
+    state.path.append(name)
+    for callee in parse_calls(skill_md):
+        _walk_composition(callee, False, skills_dir, state)
+    state.path.pop()
+
+
 def resolve_composition(root_skill: str, skills_dir: Path) -> CompositionResult:
     """Resuelve lazy la composicion de una skill con dedup y anti-ciclos.
 
@@ -113,52 +185,35 @@ def resolve_composition(root_skill: str, skills_dir: Path) -> CompositionResult:
         SkillCompositionError: Si la skill no existe, un calls apunta a una
             skill ausente, o hay un ciclo (WHAT+WHY+WHERE).
     """
-    visited: list[str] = []
-    seen: set[str] = set()
-    tiers: dict[str, str] = {}
-    path: list[str] = []
-
-    def _walk(name: str, is_root: bool) -> None:
-        """Recorre la composicion en profundidad con guardas de ciclo.
-
-        Args:
-            name: Skill actual.
-            is_root: True si es la raiz (no se agrega a invoked).
-        """
-        if name in path:
-            cycle = " -> ".join([*path, name])
-            raise SkillCompositionError(
-                f"WHAT: ciclo de composicion detectado: {cycle}. "
-                "WHY: una skill no puede delegarse a si misma (directa o "
-                "indirectamente): colgaria la resolucion. "
-                "WHERE: resolve_composition"
-            )
-        skill_md = skills_dir / name / "SKILL.md"
-        if not skill_md.is_file():
-            raise SkillCompositionError(
-                f"WHAT: skill '{name}' no encontrada en {skills_dir}. "
-                f"WHY: {'raiz solicitada' if is_root else 'referenciada por calls'}. "
-                "WHERE: resolve_composition"
-            )
-        if name not in seen:
-            seen.add(name)
-            if not is_root:
-                visited.append(name)
-        tiers[name] = parse_invocation(skill_md)
-        path.append(name)
-        for callee in parse_calls(skill_md):
-            _walk(callee, is_root=False)
-        path.pop()
-
-    _walk(root_skill, is_root=True)
+    state = _CompositionState()
+    _walk_composition(root_skill, True, skills_dir, state)
     return CompositionResult(
-        roots=(root_skill,), invoked=tuple(visited), invocation_tiers=tiers
+        roots=(root_skill,), invoked=tuple(state.visited),
+        invocation_tiers=state.tiers,
+    )
+
+
+def _find_conflict(
+    skill: str, selected_out: list[str], conflicts: frozenset[frozenset[str]]
+) -> frozenset[str] | None:
+    """Busca un par conflictivo entre la skill y las ya seleccionadas.
+
+    Args:
+        skill: Skill candidata a agregar.
+        selected_out: Skills ya aceptadas en el resultado.
+        conflicts: Matriz de pares conflictivos.
+
+    Returns:
+        El par conflictivo encontrado o None si no hay conflicto.
+    """
+    return next(
+        (pair for pair in conflicts if skill in pair and (set(pair) & set(selected_out))),
+        None,
     )
 
 
 def prune_conflicts(
-    selected: list[str],
-    conflicts: frozenset[frozenset[str]] = _DEFAULT_CONFLICTS,
+    selected: list[str], conflicts: frozenset[frozenset[str]] = _DEFAULT_CONFLICTS,
 ) -> list[str]:
     """Poda pares conflictivos de un set de skills (set-compatibility).
 
@@ -176,10 +231,7 @@ def prune_conflicts(
         return list(selected)
     out: list[str] = []
     for skill in selected:
-        clash = next(
-            (pair for pair in conflicts if skill in pair and (set(pair) & set(out))),
-            None,
-        )
+        clash = _find_conflict(skill, out, conflicts)
         if clash is not None:
             other = next(iter(clash - {skill}))
             logger.info(

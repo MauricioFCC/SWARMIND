@@ -36,6 +36,44 @@ class PipelineResult:
     reason: str = ""
 
 
+def _run_guards(
+    guards: list[Callable[..., str | None]],
+) -> PipelineResult | None:
+    """Ejecuta los guards monotonicos; retorna resultado si alguno bloquea."""
+    for guard in guards:
+        try:
+            verdict = guard()
+        except Exception as exc:  # noqa: BLE001 - guard roto = bloquear
+            logger.warning("tool_pipeline: guard lanzo (%s); bloqueando", exc)
+            return PipelineResult(
+                approved=False, reason=f"guard roto: {exc}"
+            )
+        if verdict:
+            logger.warning("tool_pipeline: bloqueado por guard (%s)", verdict)
+            return PipelineResult(approved=False, reason=str(verdict))
+    return None
+
+
+def _check_approval(approval_fn: Callable[[], bool]) -> PipelineResult | None:
+    """Evalua la aprobacion humana; retorna resultado si deniega o falla."""
+    try:
+        approved = bool(approval_fn())
+    except Exception as exc:  # noqa: BLE001 - approval roto = denegar
+        return PipelineResult(approved=False, reason=f"approval fallo: {exc}")
+    if not approved:
+        return PipelineResult(approved=False, reason="approval denegada por humano")
+    return None
+
+
+def _invoke_tool(tool: Callable[..., Any]) -> PipelineResult:
+    """Ejecuta el tool capturando cualquier excepcion como fallo."""
+    try:
+        return PipelineResult(output=tool(), approved=True, reason="ok")
+    except Exception as exc:  # noqa: BLE001 - error del tool capturado
+        logger.warning("tool_pipeline: tool lanzo (%s)", exc)
+        return PipelineResult(approved=True, reason=f"tool fallo: {exc}")
+
+
 def run_tool_pipeline(
     tool: Callable[..., Any],
     guards: list[Callable[..., str | None]],
@@ -58,25 +96,10 @@ def run_tool_pipeline(
         PipelineResult (errores del tool capturados, nunca lanza).
     """
     _ = timeout_s
-    for guard in guards:
-        try:
-            verdict = guard()
-        except Exception as exc:  # noqa: BLE001 - guard roto = bloquear
-            logger.warning("tool_pipeline: guard lanzo (%s); bloqueando", exc)
-            return PipelineResult(
-                approved=False, reason=f"guard roto: {exc}"
-            )
-        if verdict:
-            logger.warning("tool_pipeline: bloqueado por guard (%s)", verdict)
-            return PipelineResult(approved=False, reason=str(verdict))
-    try:
-        approved = bool(approval_fn())
-    except Exception as exc:  # noqa: BLE001 - approval roto = denegar
-        return PipelineResult(approved=False, reason=f"approval fallo: {exc}")
-    if not approved:
-        return PipelineResult(approved=False, reason="approval denegada por humano")
-    try:
-        return PipelineResult(output=tool(), approved=True, reason="ok")
-    except Exception as exc:  # noqa: BLE001 - error del tool capturado
-        logger.warning("tool_pipeline: tool lanzo (%s)", exc)
-        return PipelineResult(approved=True, reason=f"tool fallo: {exc}")
+    blocked = _run_guards(guards)
+    if blocked is not None:
+        return blocked
+    denied = _check_approval(approval_fn)
+    if denied is not None:
+        return denied
+    return _invoke_tool(tool)

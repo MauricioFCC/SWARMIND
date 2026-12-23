@@ -121,42 +121,44 @@ class RACIMatrix:
     def validate(self) -> None:
         """Valida las restricciones de la matriz RACI.
 
-        Verifica:
-            - No más de un accountable.
-            - Responsible no vacío si hay accountable.
-            - Sin duplicados en consulted/informed.
+        Verifica maximo un accountable, responsible requerido si hay
+        accountable, sin duplicados en consulted/informed y responsible
+        fuera de consulted.
 
         Raises:
             ValueError: Si alguna restricción se incumple.
         """
-        # Single-owner constraint: máximo un Accountable
         if self.accountable and self.accountable.count(",") > 0:
             raise ValueError(
                 f"RACI: solo se permite un Accountable por tarea. "
                 f"Recibido: '{self.accountable}'"
             )
-        # Si hay accountable, debe haber responsible
         if self.accountable and not self.responsible:
             raise ValueError(
                 "RACI: si hay Accountable debe haber Responsible."
             )
-        # Sin duplicados en consulted
+        self._validate_no_duplicates()
+        if self.responsible in self.consulted:
+            raise ValueError(
+                f"RACI: Responsible '{self.responsible}' no debe estar "
+                f"en consulted."
+            )
+
+    def _validate_no_duplicates(self) -> None:
+        """Rechaza duplicados en consulted e informed.
+
+        Raises:
+            ValueError: Si consulted o informed contienen duplicados.
+        """
         if len(set(self.consulted)) != len(self.consulted):
             raise ValueError(
                 f"RACI: consulted no puede tener duplicados. "
                 f"Recibido: {self.consulted}"
             )
-        # Sin duplicados en informed
         if len(set(self.informed)) != len(self.informed):
             raise ValueError(
                 f"RACI: informed no puede tener duplicados. "
                 f"Recibido: {self.informed}"
-            )
-        # responsible no debe estar en consulted ni informed
-        if self.responsible in self.consulted:
-            raise ValueError(
-                f"RACI: Responsible '{self.responsible}' no debe estar "
-                f"en consulted."
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -221,9 +223,17 @@ class TeamSpec:
         Returns:
             Lista de mensajes de error (vacía si es válida).
         """
+        errors = self._validate_model_bindings()
+        errors.extend(self._validate_raci_assignments())
+        return errors
+
+    def _validate_model_bindings(self) -> list[str]:
+        """Verifica bindings de modelo cuando hay roles y bindings.
+
+        Returns:
+            Lista de errores de binding por agente sin modelo.
+        """
         errors: list[str] = []
-        # Validar que todo agente con rol tenga modelo (solo si hay bindings
-        # definidos; bindings vacío = asignación pendiente = válido)
         if self.model_binding and self.roles:
             for agent in self.roles:
                 if agent not in self.model_binding:
@@ -231,13 +241,20 @@ class TeamSpec:
                         f"Agente '{agent}' tiene rol pero no tiene binding "
                         f"de modelo."
                     )
-        # Validar RACI assignments
+        return errors
+
+    def _validate_raci_assignments(self) -> list[str]:
+        """Valida matrices RACI y que sus agentes existan en roles.
+
+        Returns:
+            Lista de errores de matrices RACI y referencias desconocidas.
+        """
+        errors: list[str] = []
         for task, raci in self.raci_assignments.items():
             try:
                 raci.validate()
             except ValueError as e:
                 errors.append(f"RACI para tarea '{task}': {e}")
-        # Validar que agentes en RACI existan en roles
         all_agents = set(self.roles.keys())
         for task, raci in self.raci_assignments.items():
             for ref in [raci.responsible, raci.accountable]:

@@ -153,9 +153,7 @@ def _format_retrieved_docs(output: Any) -> str:
 class _PipelineMixin:
     """Mixin con el pipeline principal de 7 capas (sync)."""
 
-    def process(
-        self, input_text: str, config: FactoryConfig | None = None
-    ) -> FactoryResult:
+    def process(self, input_text: str, config: FactoryConfig | None = None) -> FactoryResult:
         """Ejecuta el pipeline completo de 7 capas en modo sincrono.
 
         Args:
@@ -450,15 +448,11 @@ class _PipelineMixin:
             len(run.layers),
         )
         return self._build_result(
-            input_text=run.input_text,
-            output=run.current_output,
-            status=run.final_status,
-            layers=run.layers,
-            pipeline_start=run.pipeline_start,
-            eval_report=run.eval_report,
+            input_text=run.input_text, output=run.current_output,
+            status=run.final_status, layers=run.layers,
+            pipeline_start=run.pipeline_start, eval_report=run.eval_report,
             guardrail_results=run.guardrail_results,
-            pipeline_id=run.pipeline_id,
-            error=run.pipeline_error,
+            pipeline_id=run.pipeline_id, error=run.pipeline_error,
         )
 
     def _handle_unexpected_error(

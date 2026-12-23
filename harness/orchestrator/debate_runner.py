@@ -12,6 +12,7 @@ Uso:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from harness.orchestrator.debate_orchestrator import (
@@ -57,23 +58,14 @@ class DebateRunner:
         strategy: str = "consensus",
         dispatch_fn: callable | None = None,
     ) -> DebateResult:
-        """
-        Ejecuta un debate multi-agente para una sesion con plantilla debate.
-
-        Obtiene la sesion de SessionContext, resuelve los agentes
-        participantes, mapea la estrategia a DebateStrategy y delega
-        la ejecucion a DebateOrchestrator.
+        """Ejecuta un debate multi-agente para una sesion con plantilla debate.
 
         Args:
             session_id: ID de la sesion activa.
             task: Tarea original a debatir.
-            agents: Lista de nombres de agentes. Si es None, se extraen
-                del plan de la sesion (excluyendo ``coordinator``).
-            strategy: Estrategia de debate: ``'consensus'``, ``'critique'``
-                o ``'deliberation'``. Por defecto ``'consensus'``.
-            dispatch_fn: Callable opcional para obtener respuestas de
-                agentes. Si se omite, DebateOrchestrator usa un fallback
-                interno.
+            agents: Lista de agentes; si es None, se extraen del plan.
+            strategy: ``'consensus'``, ``'critique'`` o ``'deliberation'``.
+            dispatch_fn: Callable opcional para obtener respuestas.
 
         Returns:
             DebateResult con el resultado completo del debate.
@@ -82,8 +74,20 @@ class DebateRunner:
             ValueError: Si la sesion ``session_id`` no existe.
         """
         agents, debate_strategy = self._prepare(session_id, agents, strategy)
+        return self._execute_debate(
+            session_id, task, agents, strategy, debate_strategy, dispatch_fn
+        )
 
-        # Ejecutar debate (ruta sync)
+    def _execute_debate(
+        self,
+        session_id: str,
+        task: str,
+        agents: list[str],
+        strategy: str,
+        debate_strategy: DebateStrategy,
+        dispatch_fn: Callable[..., Any] | None,
+    ) -> DebateResult:
+        """Crea el orquestador, ejecuta el debate y registra el resultado."""
         orch = DebateOrchestrator(vector_store=self._store)
         result = orch.debate(
             task=task,
@@ -91,7 +95,6 @@ class DebateRunner:
             strategy=debate_strategy,
             dispatch_fn=dispatch_fn,
         )
-
         self._log_completed(session_id, strategy, agents, result)
         return result
 
@@ -104,22 +107,15 @@ class DebateRunner:
         dispatch_fn: callable | None = None,
         convergence_threshold: float = CONVERGENCE_THRESHOLD,
     ) -> DebateResult:
-        """
-        Ejecuta un debate multi-agente por la ruta asincrona.
-
-        Equivale a ``run_debate`` pero usa ``DebateOrchestrator.debate_async``:
-        para ``consensus`` aprovecha el dispatch paralelo nativo (PaCoRe, O(n)
-        -> O(1)); para ``critique``/``deliberation`` delega en la ruta sync via
-        ``asyncio.to_thread``. ``run_debate`` (sync) permanece sin cambios.
+        """Ejecuta un debate multi-agente por la ruta asincrona.
 
         Args:
             session_id: ID de la sesion activa.
             task: Tarea original a debatir.
-            agents: Lista de agentes. Si es None se extraen del plan de la
-                sesion (excluyendo ``coordinator``).
+            agents: Agentes; si es None se extraen del plan de la sesion.
             strategy: ``'consensus'``, ``'critique'`` o ``'deliberation'``.
-            dispatch_fn: Callable opcional ``(agent, task, context) -> str``.
-            convergence_threshold: Umbral de convergencia del consenso async.
+            dispatch_fn: Callable opcional de dispatch.
+            convergence_threshold: Umbral de convergencia del consenso.
 
         Returns:
             DebateResult con el resultado completo del debate.
@@ -127,8 +123,37 @@ class DebateRunner:
         Raises:
             ValueError: Si la sesion ``session_id`` no existe.
         """
-        agents, debate_strategy = self._prepare(session_id, agents, strategy)
+        return await self._run_debate_async(
+            session_id, task, agents, strategy, dispatch_fn, convergence_threshold
+        )
 
+    async def _run_debate_async(
+        self,
+        session_id: str,
+        task: str,
+        agents: list[str] | None,
+        strategy: str,
+        dispatch_fn: Callable[..., Any] | None,
+        convergence_threshold: float,
+    ) -> DebateResult:
+        """Prepara el debate async, lo ejecuta y registra su resultado."""
+        agents, debate_strategy = self._prepare(session_id, agents, strategy)
+        return await self._execute_debate_async(
+            session_id, task, agents, strategy, debate_strategy,
+            dispatch_fn, convergence_threshold,
+        )
+
+    async def _execute_debate_async(
+        self,
+        session_id: str,
+        task: str,
+        agents: list[str],
+        strategy: str,
+        debate_strategy: DebateStrategy,
+        dispatch_fn: Callable[..., Any] | None,
+        convergence_threshold: float,
+    ) -> DebateResult:
+        """Crea el orquestador, ejecuta el debate async y registra el resultado."""
         orch = DebateOrchestrator(vector_store=self._store)
         result = await orch.debate_async(
             task=task,
@@ -137,7 +162,6 @@ class DebateRunner:
             dispatch_fn=dispatch_fn,
             convergence_threshold=convergence_threshold,
         )
-
         self._log_completed(session_id, strategy, agents, result)
         return result
 
@@ -162,22 +186,49 @@ class DebateRunner:
         Raises:
             ValueError: Si la sesion ``session_id`` no existe.
         """
-        session = self._session_ctx.get_session(session_id)
-        if not session:
-            raise ValueError(f"Session {session_id} not found.")
-
-        if agents is None:
-            agents = sorted({
-                st.agent for st in session.plan.subtasks
-                if st.agent != "coordinator"
-            })
-
-        strategy_map: dict[str, DebateStrategy] = {
+        session = self._require_session(session_id)
+        resolved_agents = self._resolve_agents(agents, session)
+        strategy_map = {
             "consensus": DebateStrategy.CONSENSUS,
             "critique": DebateStrategy.CRITIQUE,
             "deliberation": DebateStrategy.DELIBERATION,
         }
-        return agents, strategy_map.get(strategy, DebateStrategy.CONSENSUS)
+        return resolved_agents, strategy_map.get(strategy, DebateStrategy.CONSENSUS)
+
+    def _require_session(self, session_id: str) -> Any:
+        """Obtiene la sesion o lanza ValueError si no existe.
+
+        Args:
+            session_id: ID de la sesion activa.
+
+        Returns:
+            Sesion encontrada en SessionContext.
+
+        Raises:
+            ValueError: Si la sesion ``session_id`` no existe.
+        """
+        session = self._session_ctx.get_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found.")
+        return session
+
+    @staticmethod
+    def _resolve_agents(agents: list[str] | None, session: Any) -> list[str]:
+        """Devuelve los agentes explicitos o los extraidos del plan.
+
+        Args:
+            agents: Agentes explicitos o None.
+            session: Sesion con plan de subtasks.
+
+        Returns:
+            Lista de agentes sin ``coordinator``.
+        """
+        if agents is not None:
+            return agents
+        return sorted({
+            st.agent for st in session.plan.subtasks
+            if st.agent != "coordinator"
+        })
 
     def _log_completed(
         self,

@@ -233,6 +233,55 @@ def _ensure_rag_context(store: Any, task: str, target_agent: str) -> Any:
     return ctx
 
 
+def _format_lesson_content(
+    task: str, target_agent: str, routing_source: str,
+    orch_result: Any, ctx: Any,
+) -> str:
+    """Construye el contenido textual de la leccion de routing."""
+    return (
+        f"Tarea enrutada a @{target_agent}.\n"
+        f"Descripcion: {task}\n"
+        f"Routing: {routing_source}\n"
+        f"Sesión: {orch_result.session_id}\n"
+        f"Subtasks en plan: {len(orch_result.plan.subtasks)}\n"
+        f"Chunks RAG recuperados: {len(ctx.relevant_docs)}\n"
+        f"Tokens de contexto: {ctx.metadata.get('total_tokens_used', 0)}"
+    )
+
+
+def _build_lesson_metrics(
+    routing_source: str, orch_result: Any, ctx: Any,
+) -> dict[str, Any]:
+    """Construye las metricas de la leccion registrada en cognicion."""
+    return {
+        "rag_chunks": len(ctx.relevant_docs),
+        "token_estimate": ctx.metadata.get("total_tokens_used", 0),
+        "routing_source": routing_source,
+        "plan_subtasks": len(orch_result.plan.subtasks),
+        "session_id": orch_result.session_id,
+    }
+
+
+def _register_cognition_lesson(
+    store: Any, task: str, target_agent: str,
+    routing_source: str, orch_result: Any, ctx: Any,
+) -> None:
+    """Registra la leccion de routing en CognitionSync (best-effort)."""
+    cognition = CognitionSync(store)
+    try:
+        cognition.add_lesson(
+            title=f"Tarea: {task[:60]}",
+            content=_format_lesson_content(
+                task, target_agent, routing_source, orch_result, ctx
+            ),
+            domain="harness.routing",
+            tags=["routing", target_agent, routing_source, "harness", "plan-and-execute"],
+            metrics=_build_lesson_metrics(routing_source, orch_result, ctx),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.info("[Harness] Cognition store no disponible: %s", exc)
+
+
 def _create_task_and_lesson(
     store: Any, task: str, target_agent: str,
     routing_source: str, orch_result: Any, ctx: Any,
@@ -243,33 +292,7 @@ def _create_task_and_lesson(
     if new_task:
         logger.info("[Harness] Tarea creada: %s (estado: %s)",
                      getattr(new_task, 'id', 'N/A'), getattr(new_task, 'status', 'pending'))
-
-    cognition = CognitionSync(store)
-    try:
-        cognition.add_lesson(
-            title=f"Tarea: {task[:60]}",
-            content=(
-                f"Tarea enrutada a @{target_agent}.\n"
-                f"Descripcion: {task}\n"
-                f"Routing: {routing_source}\n"
-                f"Sesión: {orch_result.session_id}\n"
-                f"Subtasks en plan: {len(orch_result.plan.subtasks)}\n"
-                f"Chunks RAG recuperados: {len(ctx.relevant_docs)}\n"
-                f"Tokens de contexto: {ctx.metadata.get('total_tokens_used', 0)}"
-            ),
-            domain="harness.routing",
-            tags=["routing", target_agent, routing_source, "harness", "plan-and-execute"],
-            metrics={
-                "rag_chunks": len(ctx.relevant_docs),
-                "token_estimate": ctx.metadata.get("total_tokens_used", 0),
-                "routing_source": routing_source,
-                "plan_subtasks": len(orch_result.plan.subtasks),
-                "session_id": orch_result.session_id,
-            },
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.info("[Harness] Cognition store no disponible: %s", exc)
-
+    _register_cognition_lesson(store, task, target_agent, routing_source, orch_result, ctx)
     return new_task
 
 
@@ -309,6 +332,63 @@ def _check_memory_backend_or_exit() -> None:
     sys.exit(1)
 
 
+def _dispatch_mode_flags(parsed: dict[str, Any]) -> bool:
+    """Ejecuta el modo pedido por flags CLI; True si consumio la ejecucion."""
+    if parsed["gateway"]:
+        _handle_gateway_mode(parsed)
+        return True
+    if parsed["daemon"]:
+        _handle_daemon_mode()
+        return True
+    if parsed["watch"]:
+        _handle_watch_mode(HARNESS_ROOT)
+        return True
+    cmd = parsed.get("command")
+    if cmd:
+        _handle_command(cmd)
+        return True
+    return False
+
+
+def _try_local_answer(task: str, routing_source: str) -> str | None:
+    """Intenta la ejecucion local real y muestra la respuesta si aplica."""
+    from harness.model_router.local_first import LocalFirstPolicy
+
+    local_answer = _try_local_execution(
+        task, routing_source, policy=LocalFirstPolicy.from_env()
+    )
+    if local_answer is None:
+        return None
+    _safe_print(f"\n  {_ok('[Local]')} Respuesta local (0 tokens cloud):")
+    _safe_print(f"  {local_answer}")
+    return local_answer
+
+
+def _run_task_mode(parsed: dict[str, Any], task: str) -> None:
+    """Ejecuta el flujo completo de orquestacion, HITL y despacho."""
+    logger.info("[Harness] Inicializando...")
+    store = _create_store()
+    logger.info("[Harness] Backend de memoria: %s", type(store).__name__)
+
+    from harness.orchestrator.task_orchestrator import TaskOrchestrator
+
+    orch_result = TaskOrchestrator(vector_store=store).process_message(message=task, force_agent=None)
+    _display_plan(orch_result, task)
+    target_agent = _dispatch_task(store, orch_result, task)
+    routing_source = _apply_model_routing(task, target_agent, parsed.get("force_cloud", False))
+    guard = HITLGuard(vector_store=store, mode=_resolve_hitl_mode(parsed))
+    if not _check_hitl(task, target_agent, guard):
+        logger.info("[HITL] Accion rechazada por el usuario. Cancelando.")
+        sys.exit(1)
+    if _try_local_answer(task, routing_source) is not None:
+        return
+    ctx = _ensure_rag_context(store, task, target_agent)
+    _run_guardrails(task, target_agent, ctx, routing_source, run_full_pipeline)
+    new_task = _create_task_and_lesson(store, task, target_agent, routing_source, orch_result, ctx)
+    _display_final_output(orch_result, target_agent, routing_source)
+    _start_sandbox_if_needed(target_agent, new_task, store, task, orch_result, routing_source)
+
+
 def main() -> None:
     """Main entry point for the Harness."""
     parsed = _parse_args()
@@ -318,85 +398,18 @@ def main() -> None:
         return
 
     _check_memory_backend_or_exit()
-
     check_first_run(HARNESS_ROOT)
-
     print_update_notice_if_due(HARNESS_ROOT)
 
-    # --- Mode dispatch ---
-    if parsed["gateway"]:
-        _handle_gateway_mode(parsed)
+    if _dispatch_mode_flags(parsed):
         return
 
-    if parsed["daemon"]:
-        _handle_daemon_mode()
-        return
-
-    if parsed["watch"]:
-        _handle_watch_mode(HARNESS_ROOT)
-        return
-
-    cmd = parsed.get("command")
-    if cmd:
-        _handle_command(cmd)
-        return
-
-    # --- Task mode ---
     task = parsed.get("task")
     if not task:
         _show_usage()
         sys.exit(1)
 
-    logger.info("[Harness] Inicializando...")
-    store = _create_store()
-    logger.info("[Harness] Backend de memoria: %s", type(store).__name__)
-
-    # Orchestrate
-    from harness.orchestrator.task_orchestrator import TaskOrchestrator
-
-    orch_result = TaskOrchestrator(vector_store=store).process_message(message=task, force_agent=None)
-
-    # Display plan
-    _display_plan(orch_result, task)
-
-    # Dispatch
-    target_agent = _dispatch_task(store, orch_result, task)
-
-    # Model routing
-    routing_source = _apply_model_routing(task, target_agent, parsed.get("force_cloud", False))
-
-    # HITL
-    guard = HITLGuard(vector_store=store, mode=_resolve_hitl_mode(parsed))
-    if not _check_hitl(task, target_agent, guard):
-        logger.info("[HITL] Accion rechazada por el usuario. Cancelando.")
-        sys.exit(1)
-
-    # Ejecucion local real (ADR-0078 cierra el loop): tras routing local +
-    # HITL aprobado, las tareas cerradas se ejecutan en Ollama (0 tokens
-    # cloud). Si no aplica, el flujo cloud sigue intacto.
-    from harness.model_router.local_first import LocalFirstPolicy
-    local_answer = _try_local_execution(
-        task, routing_source, policy=LocalFirstPolicy.from_env()
-    )
-    if local_answer is not None:
-        _safe_print(f"\n  {_ok('[Local]')} Respuesta local (0 tokens cloud):")
-        _safe_print(f"  {local_answer}")
-        return
-
-    # RAG context
-    ctx = _ensure_rag_context(store, task, target_agent)
-
-    # Guardrails
-    _run_guardrails(task, target_agent, ctx, routing_source, run_full_pipeline)
-
-    # Task + cognition
-    new_task = _create_task_and_lesson(store, task, target_agent, routing_source, orch_result, ctx)
-
-    # Final output
-    _display_final_output(orch_result, target_agent, routing_source)
-
-    # Sandbox
-    _start_sandbox_if_needed(target_agent, new_task, store, task, orch_result, routing_source)
+    _run_task_mode(parsed, task)
 
 
 if __name__ == "__main__":

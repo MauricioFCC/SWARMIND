@@ -34,15 +34,6 @@ def _composite_fitness(
 ) -> float:
     """Fitness compuesto: calidad - lambda*coste - mu*latencia + nu*novelty.
 
-    Args:
-        quality: Calidad observada (gates T1/T2).
-        cost: Coste normalizado.
-        latency: Latencia normalizada.
-        novelty: Bonus de novedad.
-        context: Pesos del fitness.
-
-    Returns:
-        Fitness compuesto (mayor es mejor).
     Raises:
         ValueError: Si cost o latency son negativos (WHAT+WHY+WHERE).
     """
@@ -89,20 +80,11 @@ def _is_healthy_variant(
 
 
 def evaluate_and_archive(
-    genome: RoutingGenome,
-    archive: QDArchive,
-    *,
-    quality: float,
-    cost: float,
-    latency: float,
+    genome: RoutingGenome, archive: QDArchive, *,
+    quality: float, cost: float, latency: float,
     context: EvaluationContext,
 ) -> ArchiveDecision:
     """Evalua la variante y la archiva si es sana, nueva o mejora el baseline.
-
-    Args:
-        genome: Variante de routing; archive: archivo QD destino.
-        quality: Calidad T1/T2; cost: coste; latency: latencia (>=0).
-        context: Allowlist, buckets, baseline, fallos y pesos.
 
     Returns:
         ArchiveDecision (aceptada o motivo de descarte).

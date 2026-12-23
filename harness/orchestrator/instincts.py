@@ -74,36 +74,33 @@ class InstinctSystem:
         self._instincts: list[Instinct] = []
 
     def learn(
-        self,
-        name: str,
-        pattern: str,
-        action: str,
-        context: str = "",
+        self, name: str, pattern: str, action: str, context: str = "",
     ) -> Instinct:
-        """Registra un nuevo instinto en el sistema.
+        """Registra un nuevo instinto en el sistema (idempotente por nombre).
 
         Args:
-            name: Nombre unico del instinto. Si ya existe, se omite
-                  (idempotencia garantizada).
-            pattern: Palabra o frase que activara el instinto. Se busca
-                     como substring case-insensitive en el contexto.
+            name: Nombre unico del instinto.
+            pattern: Palabra/frase de activacion (case-insensitive).
             action: Descripcion de la accion a ejecutar.
-            context: Contexto opcional que describe el dominio de aplicacion.
+            context: Contexto opcional de dominio.
 
         Returns:
-            El instinto recien creado (o el existente si ya estaba registrado).
+            Instinto creado o el existente si ya estaba registrado.
 
         Raises:
             ValueError: Si name o pattern estan vacios.
-
-        Ejemplo:
-            >>> system = InstinctSystem()
-            >>> i = system.learn("test", "error", "loggear error", "debug")
-            >>> i.name
-            'test'
-            >>> i.times_used
-            0
         """
+        self._validate_learn_args(name, pattern)
+        # Idempotencia: si ya existe, retornar el existente
+        existing = self._find_by_name(name)
+        if existing is not None:
+            logger.debug("learn: instinto '%s' ya existe, retornando existente", name)
+            return existing
+        return self._register_instinct(name, pattern, action, context)
+
+    @staticmethod
+    def _validate_learn_args(name: str, pattern: str) -> None:
+        """Valida que name y pattern no esten vacios (loguea y lanza ValueError)."""
         if not name or not name.strip():
             logger.error("learn: name vacio -> ValueError")
             raise ValueError("El nombre del instinto no puede estar vacio")
@@ -111,15 +108,10 @@ class InstinctSystem:
             logger.error("learn: pattern vacio -> ValueError")
             raise ValueError("El patron de activacion no puede estar vacio")
 
-        # Idempotencia: si ya existe, retornar el existente
-        existing = self._find_by_name(name)
-        if existing is not None:
-            logger.debug(
-                "learn: instinto '%s' ya existe, retornando existente",
-                name,
-            )
-            return existing
-
+    def _register_instinct(
+        self, name: str, pattern: str, action: str, context: str,
+    ) -> Instinct:
+        """Crea, agrega y loguea un instinto nuevo."""
         instinct = Instinct(
             name=name.strip(),
             trigger_pattern=pattern.strip().lower(),
@@ -137,33 +129,29 @@ class InstinctSystem:
     def recall(self, context: str) -> Instinct | None:
         """Busca un instinto que coincida con el contexto dado.
 
-        Recorre los instintos registrados y retorna el primero cuyo
-        patron de activacion aparezca en el contexto (case-insensitive).
-        Incrementa el contador de uso del instinto encontrado.
+        Retorna el primero cuyo patron aparezca en el contexto
+        (case-insensitive) e incrementa su contador de uso.
 
         Args:
-            context: Texto de contexto donde buscar el patron de activacion.
+            context: Texto de contexto donde buscar el patron.
 
         Returns:
-            El instinto coincidente, o None si no hay ninguna coincidencia.
+            El instinto coincidente, o None si no hay coincidencia.
 
         Raises:
             ValueError: Si context es None.
-
-        Ejemplo:
-            >>> system = InstinctSystem()
-            >>> system.learn("r", "urgente", "priorizar", "gestion")
-            >>> inst = system.recall("esto es urgente")
-            >>> inst is not None
-            True
-            >>> inst.name
-            'r'
         """
         if context is None:
             logger.error("recall: context es None -> ValueError")
             raise ValueError("El contexto no puede ser None")
+        instinct = self._match_instinct(context.lower())
+        if instinct is not None:
+            return instinct
+        logger.debug("recall: ningun instinto activado para el contexto dado")
+        return None
 
-        context_lower = context.lower()
+    def _match_instinct(self, context_lower: str) -> Instinct | None:
+        """Busca y activa el primer instinto cuyo patron aparece en el contexto."""
         for instinct in self._instincts:
             if instinct.trigger_pattern in context_lower:
                 instinct.times_used += 1
@@ -173,8 +161,6 @@ class InstinctSystem:
                     instinct.trigger_pattern,
                 )
                 return instinct
-
-        logger.debug("recall: ningun instinto activado para el contexto dado")
         return None
 
     def get_stats(self) -> dict[str, Any]:

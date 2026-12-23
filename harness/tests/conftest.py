@@ -225,16 +225,15 @@ def mem_store_no_defaults():
 # ===========================================================================
 
 
-@pytest.fixture
-def mock_lancedb():
-    """Crea un ecosistema completo de mocks para LanceDB.
+_MOCK_TABLE_SCHEMA_FIELDS = (
+    "id", "vector", "metadata", "created_at", "text", "title",
+    "domain", "tags", "chunk", "agent", "content", "source",
+    "session_id", "trust_tier",
+)
 
-    Retorna un dict con:
-      - lancedb_module: el módulo mockeado
-      - db_conn: la conexión mockeada (lancedb.connect)
-      - table: la tabla mockeada
-      - table_list: resultado de list_tables()
-    """
+
+def _make_mock_table() -> MagicMock:
+    """Crea la tabla mockeada con schema minimo y metodos por defecto."""
     table = MagicMock(name="table")
     table.count_rows.return_value = 0
     table.search.return_value.limit.return_value.to_list.return_value = []
@@ -243,51 +242,37 @@ def mock_lancedb():
     # al insertar metadata plana (evita que `_insert_lancedb` las descarte).
     table.schema = [
         SimpleNamespace(name=name)
-        for name in (
-            "id", "vector", "metadata", "created_at", "text", "title",
-            "domain", "tags", "chunk", "agent", "content", "source",
-            "session_id", "trust_tier",
-        )
+        for name in _MOCK_TABLE_SCHEMA_FIELDS
     ]
-
-    table_list_mock = MagicMock(name="table_list")
-    table_list_mock.tables = list(DEFAULT_COLLECTIONS.keys())
-
-    db_conn = MagicMock(name="db_conn")
-    db_conn.list_tables.return_value = table_list_mock
-    db_conn.open_table.return_value = table
-    db_conn.create_table.return_value = None
-
-    lancedb_module = MagicMock(name="lancedb")
-    lancedb_module.connect.return_value = db_conn
-
-    return {
-        "lancedb_module": lancedb_module,
-        "db_conn": db_conn,
-        "table": table,
-        "table_list": table_list_mock,
-    }
+    return table
 
 
-@pytest.fixture
-def lancedb_store(mock_lancedb):
-    """LanceVectorStore con LanceDB mockeado (conexión exitosa)."""
-    patches = [
+def _patch_lancedb_store(mock_lancedb: dict) -> list:
+    """Construye los parches que simulan LanceDB y evitan crear directorios."""
+    return [
         patch.object(
             LanceVectorStore, "_try_import_lancedb",
             return_value=mock_lancedb["lancedb_module"],
         ),
         patch("harness.memory_rag.lance_vector_store.Path.mkdir"),
     ]
-    with patches[0], patches[1]:
-        store = LanceVectorStore(db_path="/fake/path", allow_fallback=False, backend="lancedb")
-        yield store
 
 
-@pytest.fixture
-def lancedb_store_with_data(mock_lancedb):
-    """LanceVectorStore con datos pre-insertados en la tabla mockeada."""
-    table = mock_lancedb["table"]
+def _make_arrow_mock() -> MagicMock:
+    """Crea el mock de tabla Arrow con una columna created_at."""
+    arrow_mock = MagicMock(name="arrow_table")
+    arrow_mock.num_rows = 2
+    col_mock = MagicMock(name="created_at_col")
+    col_mock.__getitem__.return_value.as_py.return_value = "2025-01-02T00:00:00"
+    arrow_mock.column_names = ["id", "vector", "metadata", "created_at"]
+    slice_mock = MagicMock(name="slice")
+    slice_mock.column.return_value = col_mock
+    arrow_mock.slice.return_value = slice_mock
+    return arrow_mock
+
+
+def _configure_table_with_data(table: MagicMock) -> None:
+    """Configura la tabla mockeada con filas, busqueda y estadisticas de prueba."""
     table.count_rows.return_value = 3
     table.search.return_value.limit.return_value.to_list.return_value = [
         {
@@ -305,26 +290,51 @@ def lancedb_store_with_data(mock_lancedb):
             "_distance": 0.8,
         },
     ]
+    table.to_arrow.return_value = _make_arrow_mock()
 
-    # to_arrow mock para stats
-    arrow_mock = MagicMock(name="arrow_table")
-    arrow_mock.num_rows = 2
-    col_mock = MagicMock(name="created_at_col")
-    col_mock.__getitem__.return_value.as_py.return_value = "2025-01-02T00:00:00"
-    arrow_mock.column_names = ["id", "vector", "metadata", "created_at"]
-    # slice devuelve una tabla con una fila
-    slice_mock = MagicMock(name="slice")
-    slice_mock.column.return_value = col_mock
-    arrow_mock.slice.return_value = slice_mock
-    table.to_arrow.return_value = arrow_mock
 
-    patches = [
-        patch.object(
-            LanceVectorStore, "_try_import_lancedb",
-            return_value=mock_lancedb["lancedb_module"],
-        ),
-        patch("harness.memory_rag.lance_vector_store.Path.mkdir"),
-    ]
+@pytest.fixture
+def mock_lancedb():
+    """Crea un ecosistema completo de mocks para LanceDB.
+
+    Retorna un dict con:
+      - lancedb_module: el módulo mockeado
+      - db_conn: la conexión mockeada (lancedb.connect)
+      - table: la tabla mockeada
+      - table_list: resultado de list_tables()
+    """
+    table = _make_mock_table()
+    table_list_mock = MagicMock(name="table_list")
+    table_list_mock.tables = list(DEFAULT_COLLECTIONS.keys())
+    db_conn = MagicMock(name="db_conn")
+    db_conn.list_tables.return_value = table_list_mock
+    db_conn.open_table.return_value = table
+    db_conn.create_table.return_value = None
+    lancedb_module = MagicMock(name="lancedb")
+    lancedb_module.connect.return_value = db_conn
+    return {
+        "lancedb_module": lancedb_module,
+        "db_conn": db_conn,
+        "table": table,
+        "table_list": table_list_mock,
+    }
+
+
+@pytest.fixture
+def lancedb_store(mock_lancedb):
+    """LanceVectorStore con LanceDB mockeado (conexión exitosa)."""
+    patches = _patch_lancedb_store(mock_lancedb)
+    with patches[0], patches[1]:
+        store = LanceVectorStore(db_path="/fake/path", allow_fallback=False, backend="lancedb")
+        yield store
+
+
+@pytest.fixture
+def lancedb_store_with_data(mock_lancedb):
+    """LanceVectorStore con datos pre-insertados en la tabla mockeada."""
+    table = mock_lancedb["table"]
+    _configure_table_with_data(table)
+    patches = _patch_lancedb_store(mock_lancedb)
     with patches[0], patches[1]:
         store = LanceVectorStore(db_path="/fake/path", allow_fallback=False, backend="lancedb")
         yield store

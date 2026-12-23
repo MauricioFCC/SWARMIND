@@ -27,6 +27,11 @@ from harness.guardrails.guardrail_types import (
 
 logger = logging.getLogger(__name__)
 
+#: Severidad numerica por valor de severidad (para max_severity).
+_SEVERITY_VALUES: dict[str, int] = {
+    "critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0,
+}
+
 
 class _ChecksMixin:
     """Checks principales del motor de guardrails (capas 1-5)."""
@@ -146,83 +151,90 @@ class _ChecksMixin:
         Returns:
             GuardrailResult acumulado de todas las reglas de la capa.
         """
+        rules: list[GuardrailRule] = self._rules.get(layer, [])
+        violations, rule_hits, max_severity, verdict = self._evaluate_rules(
+            layer, rules, text
+        )
+        return _build_layer_result(
+            layer, rules, violations, rule_hits, max_severity, verdict
+        )
+
+    def _run_rule_check(
+        self, rule: GuardrailRule, layer: GuardrailLayer, text: str
+    ) -> tuple[bool, str]:
+        """Ejecuta check_fn de una regla capturando excepciones.
+
+        Args:
+            rule: Regla a evaluar.
+            layer: Capa en evaluacion.
+            text: Texto a evaluar.
+
+        Returns:
+            (violated, reason) de la regla o error interno legible.
+        """
+        try:
+            violated: bool
+            reason: str
+            violated, reason = rule.check_fn(text)
+            return violated, reason
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "[GuardrailEngine] Error en regla '%s' (capa %s): "
+                "WHAT=excepcion en check_fn, "
+                "WHY=la funcion de evaluacion lanzo error, "
+                "WHERE=rule.check_fn(%s), error=%s",
+                rule.name, layer.value, rule.name, exc,
+            )
+            return True, f"Error interno en regla '{rule.name}': {exc}"
+
+    def _register_violation(self, rule: GuardrailRule) -> tuple[bool, bool, bool, int]:
+        """Registra el hit de una regla y devuelve sus flags y severidad.
+
+        Args:
+            rule: Regla violada.
+
+        Returns:
+            (block, rewrite, flag, severity_value).
+        """
+        with self._lock:
+            self._stats["rule_hits"][rule.name] = (
+                self._stats["rule_hits"].get(rule.name, 0) + 1
+            )
+        return (
+            rule.action == GuardrailVerdict.BLOCK,
+            rule.action == GuardrailVerdict.REWRITE,
+            rule.action == GuardrailVerdict.FLAG,
+            _SEVERITY_VALUES.get(rule.severity.value, 0),
+        )
+
+    def _evaluate_rules(
+        self,
+        layer: GuardrailLayer,
+        rules: list[GuardrailRule],
+        text: str,
+    ) -> tuple[list[str], list[str], int, GuardrailVerdict]:
+        """Evalua reglas habilitadas y resuelve (violations, rule_hits, severity, verdict)."""
         violations: list[str] = []
         max_severity: int = 0
         has_block: bool = False
         has_rewrite: bool = False
         has_flag: bool = False
         rule_hits: list[str] = []
-
-        rules: list[GuardrailRule] = self._rules.get(layer, [])
         for rule in rules:
             if not rule.enabled:
                 continue
-
-            try:
-                violated: bool
-                reason: str
-                violated, reason = rule.check_fn(text)
-            except Exception as exc:  # noqa: BLE001
-                logger.error(
-                    "[GuardrailEngine] Error en regla '%s' (capa %s): "
-                    "WHAT=excepcion en check_fn, "
-                    "WHY=la funcion de evaluacion lanzo error, "
-                    "WHERE=rule.check_fn(%s), error=%s",
-                    rule.name, layer.value, rule.name, exc,
-                )
-                violated = True
-                reason = f"Error interno en regla '{rule.name}': {exc}"
-
-            if violated:
-                violations.append(f"[{rule.severity.value}] {rule.name}: {reason}")
-                rule_hits.append(rule.name)
-
-                with self._lock:
-                    self._stats["rule_hits"][rule.name] = \
-                        self._stats["rule_hits"].get(rule.name, 0) + 1
-
-                if rule.action == GuardrailVerdict.BLOCK:
-                    has_block = True
-                elif rule.action == GuardrailVerdict.REWRITE:
-                    has_rewrite = True
-                elif rule.action == GuardrailVerdict.FLAG:
-                    has_flag = True
-
-                sev_map: dict[str, int] = {
-                    "critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0,
-                }
-                sev_val: int = sev_map.get(rule.severity.value, 0)
-                max_severity = max(max_severity, sev_val)
-
-        # Determinar veredicto final
-        verdict: GuardrailVerdict
-        if has_block or max_severity >= 4:
-            verdict = GuardrailVerdict.BLOCK
-        elif has_rewrite:
-            verdict = GuardrailVerdict.REWRITE
-        elif has_flag:
-            verdict = GuardrailVerdict.FLAG
-        else:
-            verdict = GuardrailVerdict.PASS
-
-        # Calcular score
-        score: float = 0.0
-        if violations:
-            total_enabled: int = sum(1 for r in rules if r.enabled)
-            score = min(1.0, len(violations) / max(total_enabled, 1))
-            score = min(1.0, score + (max_severity * 0.15))
-
-        return GuardrailResult(
-            verdict=verdict,
-            score=round(score, 3),
-            violations=tuple(violations),
-            metadata={
-                "layer": layer.value,
-                "rules_checked": len(rules),
-                "rules_violated": rule_hits,
-                "max_severity": max_severity,
-            },
-        )
+            violated, reason = self._run_rule_check(rule, layer, text)
+            if not violated:
+                continue
+            violations.append(f"[{rule.severity.value}] {rule.name}: {reason}")
+            rule_hits.append(rule.name)
+            block, rewrite, flag, sev_val = self._register_violation(rule)
+            has_block = has_block or block
+            has_rewrite = has_rewrite or rewrite
+            has_flag = has_flag or flag
+            max_severity = max(max_severity, sev_val)
+        verdict = _resolve_verdict(has_block, has_rewrite, has_flag, max_severity)
+        return violations, rule_hits, max_severity, verdict
 
     def _check_governance(self, text: str) -> tuple[bool, str]:
         """Wrapper que evalua GovernanceGuard contra el texto.
@@ -259,22 +271,32 @@ class _ChecksMixin:
 
             layer_stats: dict[str, Any] = self._stats["by_layer"][layer.value]
             layer_stats["checks"] += 1
-
-            if result.verdict == GuardrailVerdict.BLOCK:
-                self._stats["blocked"] += 1
-                layer_stats["blocked"] += 1
-            elif result.verdict == GuardrailVerdict.FLAG:
-                self._stats["flagged"] += 1
-            elif result.verdict == GuardrailVerdict.REWRITE:
-                self._stats["rewrites"] += 1
-            else:
-                self._stats["passed"] += 1
+            self._bump_verdict_counters(result.verdict, layer_stats)
 
             prev_avg: float = self._stats["avg_check_time_ms"]
             total: int = self._stats["total_checks"]
             self._stats["avg_check_time_ms"] = prev_avg + (
                 (elapsed_ms - prev_avg) / min(total, 100)
             )
+
+    def _bump_verdict_counters(
+        self, verdict: GuardrailVerdict, layer_stats: dict[str, Any]
+    ) -> None:
+        """Incrementa los contadores globales y por capa del veredicto.
+
+        Args:
+            verdict: Veredicto obtenido.
+            layer_stats: Contadores de la capa evaluada.
+        """
+        if verdict == GuardrailVerdict.BLOCK:
+            self._stats["blocked"] += 1
+            layer_stats["blocked"] += 1
+        elif verdict == GuardrailVerdict.FLAG:
+            self._stats["flagged"] += 1
+        elif verdict == GuardrailVerdict.REWRITE:
+            self._stats["rewrites"] += 1
+        else:
+            self._stats["passed"] += 1
 
     def get_stats(self) -> dict[str, Any]:
         """Obtiene estadisticas de uso del motor de guardrails.
@@ -316,3 +338,56 @@ class _ChecksMixin:
             for layer in GuardrailLayer:
                 self._stats["by_layer"][layer.value] = {"checks": 0, "blocked": 0}
             logger.info("[GuardrailEngine] Estadisticas reseteadas")
+
+
+def _resolve_verdict(
+    has_block: bool,
+    has_rewrite: bool,
+    has_flag: bool,
+    max_severity: int,
+) -> GuardrailVerdict:
+    """Determina el veredicto final segun flags y severidad maxima.
+
+    Args:
+        has_block: Hay alguna regla BLOCK violada.
+        has_rewrite: Hay alguna regla REWRITE violada.
+        has_flag: Hay alguna regla FLAG violada.
+        max_severity: Severidad maxima numerica observada.
+
+    Returns:
+        Veredicto final de la capa.
+    """
+    if has_block or max_severity >= 4:
+        return GuardrailVerdict.BLOCK
+    if has_rewrite:
+        return GuardrailVerdict.REWRITE
+    if has_flag:
+        return GuardrailVerdict.FLAG
+    return GuardrailVerdict.PASS
+
+
+def _build_layer_result(
+    layer: GuardrailLayer,
+    rules: list[GuardrailRule],
+    violations: list[str],
+    rule_hits: list[str],
+    max_severity: int,
+    verdict: GuardrailVerdict,
+) -> GuardrailResult:
+    """Construye el GuardrailResult de una capa evaluada."""
+    score: float = 0.0
+    if violations:
+        total_enabled: int = sum(1 for r in rules if r.enabled)
+        score = min(1.0, len(violations) / max(total_enabled, 1))
+        score = min(1.0, score + (max_severity * 0.15))
+    return GuardrailResult(
+        verdict=verdict,
+        score=round(score, 3),
+        violations=tuple(violations),
+        metadata={
+            "layer": layer.value,
+            "rules_checked": len(rules),
+            "rules_violated": rule_hits,
+            "max_severity": max_severity,
+        },
+    )

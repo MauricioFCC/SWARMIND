@@ -102,42 +102,71 @@ def betweenness_centrality(adj: dict[Any, list[Any]]) -> dict[Any, float]:
         Mapa nodo -> centralidad.
     """
     nodes = _nodes(adj)
-    # construir grafo no dirigido
     undirected = _undirected(adj, nodes)
     centrality = {n: 0.0 for n in nodes}
     for s in nodes:
-        # BFS
-        stack: list[Any] = []
-        pred: dict[Any, list[Any]] = {n: [] for n in nodes}
-        sigma = {n: 0 for n in nodes}
-        sigma[s] = 1
-        dist = {n: -1 for n in nodes}
-        dist[s] = 0
-        queue: deque[Any] = deque([s])
-        while queue:
-            v = queue.popleft()
-            stack.append(v)
-            for w in undirected[v]:
-                if dist[w] < 0:
-                    dist[w] = dist[v] + 1
-                    queue.append(w)
-                if dist[w] == dist[v] + 1:
-                    sigma[w] += sigma[v]
-                    pred[w].append(v)
-        delta = {n: 0.0 for n in nodes}
-        while stack:
-            w = stack.pop()
-            for v in pred[w]:
-                if sigma[w] > 0:
-                    delta[v] += (sigma[v] / sigma[w]) * (1 + delta[w])
-            if w != s:
-                centrality[w] += delta[w]
-    # normalizar
+        stack, pred, sigma = _brandes_bfs(s, undirected, nodes)
+        _brandes_backpropagate(s, stack, pred, sigma, nodes, centrality)
     if len(nodes) > 2:
         factor = 1.0 / ((len(nodes) - 1) * (len(nodes) - 2))
         for n in nodes:
             centrality[n] *= factor
     return centrality
+
+
+def _brandes_bfs(
+    s: Any, undirected: dict[Any, set[Any]], nodes: set[Any],
+) -> tuple[list[Any], dict[Any, list[Any]], dict[Any, int]]:
+    """Ejecuta BFS de Brandes desde ``s``.
+    Args:
+        s: Nodo fuente.
+        undirected: Adyacencia no dirigida.
+        nodes: Conjunto de nodos.
+    Returns:
+        Tupla (stack, pred, sigma) de la exploracion.
+    """
+    stack: list[Any] = []
+    pred: dict[Any, list[Any]] = {n: [] for n in nodes}
+    sigma = {n: 0 for n in nodes}
+    sigma[s] = 1
+    dist = {n: -1 for n in nodes}
+    dist[s] = 0
+    queue: deque[Any] = deque([s])
+    while queue:
+        v = queue.popleft()
+        stack.append(v)
+        for w in undirected[v]:
+            if dist[w] < 0:
+                dist[w] = dist[v] + 1
+                queue.append(w)
+            if dist[w] == dist[v] + 1:
+                sigma[w] += sigma[v]
+                pred[w].append(v)
+    return stack, pred, sigma
+
+
+def _brandes_backpropagate(
+    s: Any, stack: list[Any], pred: dict[Any, list[Any]],
+    sigma: dict[Any, int], nodes: set[Any], centrality: dict[Any, float],
+) -> None:
+    """Propaga dependencias de Brandes y actualiza la centralidad.
+
+    Args:
+        s: Nodo fuente.
+        stack: Nodos en orden BFS.
+        pred: Predecesores por nodo.
+        sigma: Numero de caminos minimos.
+        nodes: Conjunto de nodos.
+        centrality: Acumulador de centralidad (mutado in-place).
+    """
+    delta = {n: 0.0 for n in nodes}
+    while stack:
+        w = stack.pop()
+        for v in pred[w]:
+            if sigma[w] > 0:
+                delta[v] += (sigma[v] / sigma[w]) * (1 + delta[w])
+        if w != s:
+            centrality[w] += delta[w]
 
 
 def shortest_path(adj: dict[Any, list[Any]], source: Any, target: Any) -> list[Any]:

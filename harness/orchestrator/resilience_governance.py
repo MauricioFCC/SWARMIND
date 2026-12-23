@@ -55,6 +55,26 @@ class ConnectionCooldown:
         Raises:
             ValueError: si base_cooldown <= 0 o max_cooldown < base_cooldown.
         """
+        self._validate_cooldowns(base_cooldown, max_cooldown)
+        self.base_cooldown: float = base_cooldown
+        self.max_cooldown: float = max_cooldown
+        self._clock: Callable[[], float] = clock
+        self._failure_counts: dict[str, int] = {}
+        self._cooldowns: dict[str, float] = {}
+        self._last_failure: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _validate_cooldowns(base_cooldown: float, max_cooldown: float) -> None:
+        """Valida cooldowns positivos y tope >= base.
+
+        Args:
+            base_cooldown: cooldown inicial en segundos.
+            max_cooldown: tope del backoff exponencial.
+
+        Raises:
+            ValueError: si base_cooldown <= 0 o max_cooldown < base_cooldown.
+        """
         if base_cooldown <= 0:
             raise ValueError(
                 f"base_cooldown debe ser > 0, recibido {base_cooldown} "
@@ -67,13 +87,6 @@ class ConnectionCooldown:
                 f"({base_cooldown}) (WHY: el tope seria menor que el inicio "
                 "del backoff; WHERE: ConnectionCooldown.__init__)"
             )
-        self.base_cooldown: float = base_cooldown
-        self.max_cooldown: float = max_cooldown
-        self._clock: Callable[[], float] = clock
-        self._failure_counts: dict[str, int] = {}
-        self._cooldowns: dict[str, float] = {}
-        self._last_failure: dict[str, float] = {}
-        self._lock = threading.Lock()
 
     def record_failure(self, connection: str) -> None:
         """

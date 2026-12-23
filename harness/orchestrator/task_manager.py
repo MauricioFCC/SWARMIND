@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 logger = logging.getLogger(__name__)
 
@@ -146,11 +146,25 @@ def _safe_task_id(task_id: Any) -> str | None:
     return None
 
 
-def _validate_status(status: str) -> str:
+def _validate_status(status: str) -> TaskStatus:
+    """Valida el estado de tarea contra los valores permitidos."""
     valid = {"pending", "in_progress", "done", "blocked"}
     if status not in valid:
         raise ValueError(f"Invalid status '{status}'. Must be one of: {', '.join(sorted(valid))}")
-    return status
+    return cast(TaskStatus, status)
+
+
+def _build_filters(status: str | None, agent: str | None) -> tuple[list[str], list[Any]]:
+    """Construye condiciones SQL y parametros para filtrar tareas."""
+    conditions: list[str] = []
+    params: list[Any] = []
+    if status is not None:
+        conditions.append("status = ?")
+        params.append(status)
+    if agent is not None:
+        conditions.append("agent_assigned = ?")
+        params.append(agent)
+    return conditions, params
 
 
 class TaskManager:
@@ -205,7 +219,10 @@ class TaskManager:
         """Db path."""
         return self._db_path
 
-    def _serialize_task(self, task: _TaskModel) -> dict[str, Any]:
+    def _serialize_task(
+        self, task: _TaskModel | dict[str, Any],
+    ) -> dict[str, Any]:
+        """Serializa la tarea a dict y codifica su historial de transiciones."""
         data = task.to_dict() if isinstance(task, (Task, PydanticTask)) else task
         if isinstance(data.get("transition_history"), list):
             data = {**data, "transition_history": json.dumps(data["transition_history"])}
@@ -248,45 +265,37 @@ class TaskManager:
         status = _validate_status(status)
         now = _now_iso()
         task_id = _make_id()
-
         task_data = {
-            "id": task_id,
-            "title": title,
-            "description": description,
-            "agent_assigned": agent_assigned,
-            "status": status,
-            "priority": priority,
-            "created_at": now,
-            "updated_at": now,
+            "id": task_id, "title": title, "description": description,
+            "agent_assigned": agent_assigned, "status": status,
+            "priority": priority, "created_at": now, "updated_at": now,
             "transition_history": json.dumps([]),
         }
-
         if not self._use_sqlite and self._table is not None:
             self._table.add([task_data])
         else:
-            self._run_sqlite_execute(
-                """
-                INSERT INTO tasks_board
-                    (id, title, description, agent_assigned, status, priority, created_at, updated_at, transition_history)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    task_id, title, description, agent_assigned, status, priority,
-                    now, now, task_data["transition_history"],
-                ),
-            )
-
+            self._insert_sqlite_task(task_id, task_data)
         model_cls = PydanticTask if HAS_PYDANTIC else Task
-        return model_cls(
-            id=task_id,
-            title=title,
-            description=description,
-            agent_assigned=agent_assigned,
-            status=status,
-            priority=priority,
-            created_at=now,
-            updated_at=now,
-            transition_history=[],
+        return cast(_TaskModel, model_cls(
+            id=task_id, title=title, description=description,
+            agent_assigned=agent_assigned, status=status, priority=priority,
+            created_at=now, updated_at=now, transition_history=[],
+        ))
+
+    def _insert_sqlite_task(self, task_id: str, task_data: dict[str, Any]) -> None:
+        """Inserta una tarea nueva en SQLite con valores parametrizados."""
+        self._run_sqlite_execute(
+            """
+            INSERT INTO tasks_board
+                (id, title, description, agent_assigned, status, priority, created_at, updated_at, transition_history)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                task_id, task_data["title"], task_data["description"],
+                task_data["agent_assigned"], task_data["status"],
+                task_data["priority"], task_data["created_at"],
+                task_data["updated_at"], task_data["transition_history"],
+            ),
         )
 
     def read_task(self, task_id: str) -> _TaskModel | None:
@@ -332,19 +341,21 @@ class TaskManager:
 
         existing["updated_at"] = _now_iso()
         serialized = self._serialize_task(existing)
+        self._write_task_update(safe_id, serialized)
+        return self._deserialize_task(serialized)
 
+    def _write_task_update(self, safe_id: str, serialized: dict[str, Any]) -> None:
+        """Actualiza una tarea en LanceDB o SQLite segun el backend activo."""
         if not self._use_sqlite and self._table is not None:
             self._table.update(where=f"id = '{safe_id}'", values=serialized)
-        else:
-            set_clause = ", ".join(f"{k} = ?" for k in serialized if k != "id")
-            values = [v for k, v in serialized.items() if k != "id"] + [safe_id]
-            self._run_sqlite_execute(
-                # keys de allowed_fields validados, valores parametrizados
-                f"UPDATE tasks_board SET {set_clause} WHERE id = ?",  # nosec B608
-                tuple(values),
-            )
-
-        return self._deserialize_task(serialized)
+            return
+        set_clause = ", ".join(f"{k} = ?" for k in serialized if k != "id")
+        values = [v for k, v in serialized.items() if k != "id"] + [safe_id]
+        self._run_sqlite_execute(
+            # keys de allowed_fields validados, valores parametrizados
+            f"UPDATE tasks_board SET {set_clause} WHERE id = ?",  # nosec B608
+            tuple(values),
+        )
 
     def delete_task(self, task_id: str) -> bool:
         """Delete a task by ID. Returns True if a task was removed."""
@@ -396,16 +407,7 @@ class TaskManager:
         offset: int = 0,
     ) -> list[_TaskModel]:
         """List tasks with optional filtering by status and/or agent."""
-        conditions = []
-        params: list[Any] = []
-
-        if status is not None:
-            conditions.append("status = ?")
-            params.append(status)
-        if agent is not None:
-            conditions.append("agent_assigned = ?")
-            params.append(agent)
-
+        conditions, params = _build_filters(status, agent)
         if not self._use_sqlite and self._table is not None:
             where_clause = " AND ".join(conditions) if conditions else "1=1"
             results = (
@@ -418,7 +420,10 @@ class TaskManager:
         else:
             where_clause = " AND ".join(conditions) if conditions else "1=1"
             # condiciones fijas construidas internamente, valores parametrizados
-            sql = f"SELECT * FROM tasks_board WHERE {where_clause} ORDER BY created_at DESC LIMIT ? OFFSET ?"  # nosec B608
+            sql = (
+                f"SELECT * FROM tasks_board WHERE {where_clause} "  # nosec B608
+                "ORDER BY created_at DESC LIMIT ? OFFSET ?"
+            )
             params.extend([limit, offset])
             rows = self._run_sqlite_query(sql, tuple(params))
             return [self._deserialize_task(r) for r in rows]
@@ -437,38 +442,33 @@ class TaskManager:
 
         existing = task.to_dict()
         old_status = existing["status"]
-
         if old_status == new_status:
             return task
+        existing = self._apply_transition(existing, old_status, new_status, reason)
+        serialized = self._serialize_task(existing)
+        self._write_task_update(safe_id, serialized)
+        return self._deserialize_task(serialized)
 
+    def _apply_transition(
+        self,
+        existing: dict[str, Any],
+        old_status: str,
+        new_status: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Agrega la transicion al historial y actualiza status/updated_at."""
         transition: dict[str, Any] = {
             "from_status": old_status,
             "to_status": new_status,
             "timestamp": _now_iso(),
             "reason": reason,
         }
-
         history: list[dict[str, Any]] = existing.get("transition_history", [])
         history.append(transition)
-
         existing["status"] = new_status
         existing["updated_at"] = _now_iso()
         existing["transition_history"] = history
-
-        serialized = self._serialize_task(existing)
-
-        if not self._use_sqlite and self._table is not None:
-            self._table.update(where=f"id = '{safe_id}'", values=serialized)
-        else:
-            set_clause = ", ".join(f"{k} = ?" for k in serialized if k != "id")
-            values = [v for k, v in serialized.items() if k != "id"] + [safe_id]
-            self._run_sqlite_execute(
-                # keys validados, valores parametrizados
-                f"UPDATE tasks_board SET {set_clause} WHERE id = ?",  # nosec B608
-                tuple(values),
-            )
-
-        return self._deserialize_task(serialized)
+        return existing
 
     def count_tasks(self, status: str | None = None) -> int:
         """Return the number of tasks, optionally filtered by status."""

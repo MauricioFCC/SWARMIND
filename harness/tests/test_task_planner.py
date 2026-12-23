@@ -7,6 +7,27 @@ from harness.orchestrator.task_planner import (
 )
 
 
+def _build_large_plan_text() -> str:
+    """Construye un plan largo con bloques de codigo y alternativas descartadas."""
+    return (
+        "# Plan de Implementacion\n\n"
+        "## Arquitectura\n"
+        "Vamos a usar una arquitectura hexagonal.\n"
+        "```rust\n"
+        + "\n".join(
+            f"fn funcion_detallada_{i}() -> Result<()> {{ /* logica extensa */ }}"
+            for i in range(50)
+        )
+        + "\n```\n\n"
+        "## Decisiones\n"
+        "Usar Rust con Axum por rendimiento.\n"
+        + "\n".join(
+            f"Alternativa descartada {i} por razones de compatibilidad."
+            for i in range(30)
+        )
+    )
+
+
 class TestTaskPlanner:
     """Verify that TaskPlanner correctly decomposes messages."""
 
@@ -251,25 +272,7 @@ class TestStructuredCompactIntegration:
         """Compactacion preserva cabeceras y secciones criticas."""
         from harness.memory_rag.compaction import structured_compact
 
-        # Texto con bloques de codigo grandes (trigger de compactacion)
-        texto_largo = (
-            "# Plan de Implementacion\n\n"
-            "## Arquitectura\n"
-            "Vamos a usar una arquitectura hexagonal.\n"
-            "```rust\n"
-            + "\n".join(
-                f"fn funcion_detallada_{i}() -> Result<()> {{ /* logica extensa */ }}"
-                for i in range(50)
-            )
-            + "\n```\n\n"
-            "## Decisiones\n"
-            "Usar Rust con Axum por rendimiento.\n"
-            + "\n".join(
-                f"Alternativa descartada {i} por razones de compatibilidad."
-                for i in range(30)
-            )
-        )
-
+        texto_largo = _build_large_plan_text()
         compactado = structured_compact(texto_largo, budget_ratio=0.6)
 
         # Verificar que las cabeceras se preservaron

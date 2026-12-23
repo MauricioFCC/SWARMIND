@@ -229,17 +229,67 @@ def detect_target_type(
         Tupla ``(tipo, confianza, why)``.
     """
     low = target.strip().lower()
+    early = _detect_early_type(low)
+    if early is not None:
+        return early
+    ext = Path(low).suffix
+    data = sample if sample is not None else _read_sample(target)
+    return _detect_payload_type(data, ext, hint)
+
+
+def _detect_early_type(low: str) -> tuple[str, float, str] | None:
+    """Detecta tipos por URL o extensiones inequivocas.
+
+    Args:
+        low: Target normalizado a minusculas.
+
+    Returns:
+        Tuple ``(tipo, confianza, why)`` o ``None`` si no aplica.
+    """
     if low.startswith(_URL_PREFIXES):
         return TARGET_WEBSITE, 0.95, "URL http(s) -> crawl de website"
-
     ext = Path(low).suffix
     if ext == _EXT_HAR:
         return TARGET_NETWORK_CAPTURE, 0.9, "extension .har -> captura de red"
     if ext == _EXT_ASAR:
         return TARGET_JAVASCRIPT, 0.95, "extension .asar -> JS/Electron"
+    return None
 
-    data = sample if sample is not None else _read_sample(target)
 
+def _detect_payload_type(
+    data: bytes, ext: str, hint: str | None
+) -> tuple[str, float, str]:
+    """Detecta el tipo por magic bytes, hint o extension.
+
+    Args:
+        data: Primeros bytes del artefacto.
+        ext: Extension del target.
+        hint: Pista explicita del operador.
+
+    Returns:
+        Tuple ``(tipo, confianza, why)``.
+    """
+    by_magic = _detect_by_magic(data)
+    if by_magic is not None:
+        return by_magic
+    if hint and hint.strip().lower() in _HINT_TYPES:
+        key = hint.strip().lower()
+        return _HINT_TYPES[key], 0.8, f"hint explicito '{key}'"
+    by_ext = _detect_by_extension(ext)
+    if by_ext is not None:
+        return by_ext
+    return TARGET_UNKNOWN, 0.0, "artefacto no reconocido por magic ni extension"
+
+
+def _detect_by_magic(data: bytes) -> tuple[str, float, str] | None:
+    """Detecta el tipo de artefacto por sus magic bytes.
+
+    Args:
+        data: Primeros bytes del artefacto.
+
+    Returns:
+        Tuple ``(tipo, confianza, why)`` o ``None`` si no hay match.
+    """
     if data.startswith(_MAGIC_SQLITE):
         return TARGET_SQLITE, 0.95, "magic 'SQLite format 3' -> base SQLite"
     if any(marker in data for marker in _GO_MARKERS):
@@ -252,20 +302,25 @@ def detect_target_type(
         return TARGET_NATIVE, 0.95, "magic ELF -> binario nativo"
     if data[:4] in _MACHO_MAGICS:
         return TARGET_NATIVE, 0.95, "magic Mach-O -> binario nativo"
+    return None
 
-    if hint and hint.strip().lower() in _HINT_TYPES:
-        return (
-            _HINT_TYPES[hint.strip().lower()],
-            0.8,
-            f"hint explicito '{hint.strip().lower()}'",
-        )
+
+def _detect_by_extension(ext: str) -> tuple[str, float, str] | None:
+    """Detecta el tipo de artefacto por extension cuando no hay magic.
+
+    Args:
+        ext: Extension del target.
+
+    Returns:
+        Tuple ``(tipo, confianza, why)`` o ``None`` si no aplica.
+    """
     if ext in _EXT_NATIVE:
         return TARGET_NATIVE, 0.6, f"extension {ext} (sin magic legible) -> nativa"
     if ext in _EXT_SQLITE:
         return TARGET_SQLITE, 0.6, f"extension {ext} (sin magic legible) -> SQLite"
     if ext in _EXT_JS:
         return TARGET_JAVASCRIPT, 0.6, f"extension {ext} -> JS"
-    return TARGET_UNKNOWN, 0.0, "artefacto no reconocido por magic ni extension"
+    return None
 
 
 def _select_provider(env: Mapping[str, str] | None) -> str | None:
@@ -312,45 +367,40 @@ def route(
     """
     target_clean = target.strip() if isinstance(target, str) else ""
     if not target_clean:
-        return ReRoute(
-            target=target_clean,
-            target_type=TARGET_UNKNOWN,
-            allowed=False,
-            reason="target vacio (WHAT). WHY: no hay artefacto que analizar. "
-                   "WHERE: target_router.route",
-        )
+        return _rejected_empty()
+    return _route_target(target_clean, authorized, hint, sample, env)
 
+
+def _rejected_empty() -> ReRoute:
+    """Decision de rechazo para un target vacio.
+
+    Returns:
+        ``ReRoute`` con ``allowed=False`` y motivo WHAT/WHY/WHERE.
+    """
+    return ReRoute(
+        target="",
+        target_type=TARGET_UNKNOWN,
+        allowed=False,
+        reason="target vacio (WHAT). WHY: no hay artefacto que analizar. "
+               "WHERE: target_router.route",
+    )
+
+
+def _route_target(
+    target_clean: str,
+    authorized: bool,
+    hint: str | None,
+    sample: bytes | None,
+    env: Mapping[str, str] | None,
+) -> ReRoute:
+    """Aplica guardrails y resuelve la ruta para un target no vacio."""
     ttype, confidence, why = detect_target_type(
         target_clean, sample=sample, hint=hint
     )
-
     if not authorized:
-        return ReRoute(
-            target=target_clean,
-            target_type=ttype,
-            confidence=confidence,
-            why=why,
-            allowed=False,
-            reason=(
-                "sin autorizacion: el guardrail etico solo permite targets "
-                "propios o con permiso explicito por escrito (WHERE: "
-                "reverse-engineering GUARDRAILS)"
-            ),
-        )
-
+        return _rejected_unauthorized(target_clean, ttype, confidence, why)
     if ttype == TARGET_UNKNOWN:
-        return ReRoute(
-            target=target_clean,
-            target_type=TARGET_UNKNOWN,
-            confidence=confidence,
-            why=why,
-            allowed=False,
-            reason=(
-                "target no reconocido: no se adivina el engine (regla VER: 0 "
-                "claims sin artefacto); aportar magic/ext/hint"
-            ),
-        )
-
+        return _rejected_unknown(target_clean, confidence, why)
     spec = _ROUTE_TABLE[ttype]
     provider = _select_provider(env) if ttype == TARGET_NATIVE else None
     return ReRoute(
@@ -364,4 +414,56 @@ def route(
         confidence=confidence,
         why=why,
         allowed=True,
+    )
+
+
+def _rejected_unauthorized(
+    target: str, ttype: str, confidence: float, why: str
+) -> ReRoute:
+    """Decision de rechazo por falta de autorizacion.
+
+    Args:
+        target: Target limpio.
+        ttype: Tipo detectado.
+        confidence: Confianza de la deteccion.
+        why: Justificacion de la deteccion.
+
+    Returns:
+        ``ReRoute`` con ``allowed=False``.
+    """
+    return ReRoute(
+        target=target,
+        target_type=ttype,
+        confidence=confidence,
+        why=why,
+        allowed=False,
+        reason=(
+            "sin autorizacion: el guardrail etico solo permite targets "
+            "propios o con permiso explicito por escrito (WHERE: "
+            "reverse-engineering GUARDRAILS)"
+        ),
+    )
+
+
+def _rejected_unknown(target: str, confidence: float, why: str) -> ReRoute:
+    """Decision de rechazo para un tipo de target no reconocido.
+
+    Args:
+        target: Target limpio.
+        confidence: Confianza de la deteccion.
+        why: Justificacion de la deteccion.
+
+    Returns:
+        ``ReRoute`` con ``allowed=False`` y tipo unknown.
+    """
+    return ReRoute(
+        target=target,
+        target_type=TARGET_UNKNOWN,
+        confidence=confidence,
+        why=why,
+        allowed=False,
+        reason=(
+            "target no reconocido: no se adivina el engine (regla VER: 0 "
+            "claims sin artefacto); aportar magic/ext/hint"
+        ),
     )

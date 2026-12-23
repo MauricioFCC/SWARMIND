@@ -117,52 +117,13 @@ class ScopeAnalyzer:
         """
         if not message:
             return ScopeEstimate()
-
         msg_lower = message.lower()
-
-        # 1. Detectar escala por keywords
         files = self._estimate_files(msg_lower)
-
-        # 2. Detectar modulos mencionados
         modules = self._count_modules(msg_lower)
-
-        # 3. Ajustar por tech stack
         stack_weight = self._detect_stack_weight(msg_lower)
-
-        # Combinar estimaciones
         total_work = max(files, modules) + stack_weight
-
-        # 4. Determinar nivel
-        if total_work <= 2:
-            level = "small"
-            builders = 1
-            guardians = 1
-            scientist = False
-            bugfix = False
-        elif total_work <= 5:
-            level = "medium"
-            builders = 2
-            guardians = 1
-            scientist = True
-            bugfix = False
-        elif total_work <= 10:
-            level = "large"
-            builders = 3
-            guardians = 2
-            scientist = True
-            bugfix = True
-        else:
-            level = "xlarge"
-            builders = min(4 + (total_work // 10), 8)  # max 8 builders
-            guardians = min(2 + (total_work // 8), 4)   # max 4 guardians
-            scientist = True
-            bugfix = True
-
-        # Scientist solo si hay investigacion
-        has_research = any(w in msg_lower for w in
-                          ["investigar", "research", "analizar", "analyze", "estudiar", "study"])
-        scientist = scientist or has_research
-
+        level, builders, guardians, scientist, bugfix = self._scope_profile(total_work)
+        scientist = scientist or self._has_research(msg_lower)
         return ScopeEstimate(
             estimated_files=total_work,
             estimated_modules=modules,
@@ -172,6 +133,33 @@ class ScopeAnalyzer:
             need_bugfix=bugfix,
             level=level,
         )
+
+    @staticmethod
+    def _scope_profile(
+        total_work: int,
+    ) -> tuple[str, int, int, bool, bool]:
+        """Determina (level, builders, guardians, scientist, bugfix) por carga."""
+        if total_work <= 2:
+            return "small", 1, 1, False, False
+        if total_work <= 5:
+            return "medium", 2, 1, True, False
+        if total_work <= 10:
+            return "large", 3, 2, True, True
+        return (
+            "xlarge",
+            min(4 + (total_work // 10), 8),
+            min(2 + (total_work // 8), 4),
+            True,
+            True,
+        )
+
+    @staticmethod
+    def _has_research(msg_lower: str) -> bool:
+        """Indica si el mensaje menciona palabras de investigacion."""
+        keywords = [
+            "investigar", "research", "analizar", "analyze", "estudiar", "study",
+        ]
+        return any(word in msg_lower for word in keywords)
 
     def _estimate_files(self, msg_lower: str) -> int:
         """Estima numero de archivos basado en keywords de escala."""

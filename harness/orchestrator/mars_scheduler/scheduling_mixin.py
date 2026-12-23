@@ -16,6 +16,7 @@ import heapq
 import logging
 import random
 import time
+from typing import TYPE_CHECKING
 
 from harness.failure_registry import (
     FailureType,
@@ -35,6 +36,15 @@ logger = logging.getLogger(__name__)
 
 class _MARSSchedulingMixin(_MARSStateMixin):
     """Planificacion, aprendizaje Q y despacho de cola de MARSScheduler."""
+
+    if TYPE_CHECKING:
+        def _compute_match_score(self, profile: AgentProfile, task: TaskSpec) -> float:
+            """Calcula el score de afinidad agente-tarea (declaracion)."""
+            ...
+
+        def _compute_effective_priority(self, task: TaskSpec) -> float:
+            """Calcula la prioridad efectiva de la tarea (declaracion)."""
+            ...
 
     def _validate_schedule_task(self, task: TaskSpec) -> None:
         """Valida task_id no vacio y value no negativo."""
@@ -81,9 +91,7 @@ class _MARSSchedulingMixin(_MARSStateMixin):
             expected_latency=expected_latency,
         )
 
-    def _evaluate_agents_for_task(
-        self, task: TaskSpec
-    ) -> tuple[Assignment | None, float]:
+    def _evaluate_agents_for_task(self, task: TaskSpec) -> tuple[Assignment | None, float]:
         """Evalua agentes habilitados y retorna la mejor asignacion y score."""
         best_assignment: Assignment | None = None
         best_score = float("-inf")
@@ -324,55 +332,24 @@ class _MARSSchedulingMixin(_MARSStateMixin):
         )
 
     def _drain_task_failure_to_registry(
-        self,
-        task_id: str,
-        agent_id: str,
-        latency: float,
-        cost: float,
-        spec: TaskSpec | None,
+        self, task_id: str, agent_id: str, latency: float,
+        cost: float, spec: TaskSpec | None,
     ) -> None:
-        """Drena una tarea fallida al FailureRegistry central.
+        """Drena una tarea fallida al FailureRegistry central (best-effort).
 
         Persiste un ``FailureRecord`` cuando una tarea termina con
-        ``success=False``, de modo que el loop de auto-mejora pueda destilar
-        el fallo en skills (failure distillation, arXiv 2607.29468 SESA).
-
-        Es tolerante a fallos de persistencia: si el registry lanza OSError
-        se loguea un warning y NO se propaga. WHY: el outcome del scheduler
-        no debe romper por la persistencia del fallo (el drain es best-effort).
+        ``success=False`` para la destilacion de fallos (SESA). Si el
+        registry lanza ``OSError`` se loguea warning y NO se propaga.
 
         Args:
             task_id: ID de la tarea fallida.
-            agent_id: ID del agente que la ejecuto.
+            agent_id: Agente que la ejecuto.
             latency: Latencia real en segundos.
             cost: Costo real en tokens.
-            spec: TaskSpec original (o None si no se conservo), usado para
-                tomar la descripcion y el task_type reales.
+            spec: TaskSpec original (o None) para descripcion y task_type.
         """
-        task_type = spec.task_type if spec is not None else "unknown"
-        description = (
-            spec.description
-            if spec is not None and spec.description
-            else f"MARS task '{task_id}' (type={task_type})"
-        )
         try:
-            self._failure_registry.record(
-                task=description,
-                failure_type=FailureType.RUNTIME,
-                error_msg=(
-                    f"Tarea '{task_id}' fallo con agent_id='{agent_id}': "
-                    f"latency={latency:.2f}s, cost={cost:.0f} tokens"
-                ),
-                root_cause=(
-                    f"El agente '{agent_id}' no completo la tarea '{task_id}' "
-                    f"(task_type='{task_type}'); latency={latency:.2f}s, "
-                    f"cost={cost:.0f}"
-                ),
-                resolution="pending",
-                severity=Severity.MEDIUM,
-                function_name="MARSScheduler.record_outcome",
-                tags=("mars", agent_id, task_type),
-            )
+            self._record_task_failure(task_id, agent_id, latency, cost, spec)
         except OSError as exc:
             logger.warning(
                 "WHAT=no se pudo persistir el fallo de MARS en "
@@ -381,6 +358,35 @@ class _MARSSchedulingMixin(_MARSStateMixin):
                 "igual; el drain es best-effort)",
                 exc,
             )
+
+    def _record_task_failure(
+        self, task_id: str, agent_id: str, latency: float,
+        cost: float, spec: TaskSpec | None,
+    ) -> None:
+        """Construye y persiste el FailureRecord de una tarea fallida."""
+        task_type = spec.task_type if spec is not None else "unknown"
+        description = (
+            spec.description
+            if spec is not None and spec.description
+            else f"MARS task '{task_id}' (type={task_type})"
+        )
+        self._failure_registry.record(
+            task=description,
+            failure_type=FailureType.RUNTIME,
+            error_msg=(
+                f"Tarea '{task_id}' fallo con agent_id='{agent_id}': "
+                f"latency={latency:.2f}s, cost={cost:.0f} tokens"
+            ),
+            root_cause=(
+                f"El agente '{agent_id}' no completo la tarea '{task_id}' "
+                f"(task_type='{task_type}'); latency={latency:.2f}s, "
+                f"cost={cost:.0f}"
+            ),
+            resolution="pending",
+            severity=Severity.MEDIUM,
+            function_name="MARSScheduler.record_outcome",
+            tags=("mars", agent_id, task_type),
+        )
 
     def dispatch_queued(self) -> int:
         """Intenta despachar tareas de la cola a agentes disponibles.
@@ -403,10 +409,8 @@ class _MARSSchedulingMixin(_MARSStateMixin):
         with self._lock:
             # Reconstruir heap de tareas encolables
             remaining_queue: list[tuple[float, float, TaskSpec]] = []
-
             while self._task_queue:
                 _neg_priority, _timestamp, task = heapq.heappop(self._task_queue)
-
                 # Verificar deadline
                 if task.deadline and time.time() > task.deadline:
                     logger.warning(
@@ -414,66 +418,82 @@ class _MARSSchedulingMixin(_MARSStateMixin):
                         task.task_id,
                     )
                     continue
-
                 # Buscar agente disponible para esta tarea
-                assigned = False
-                for agent_id, profile in self._agents.items():
-                    if not profile.enabled:
-                        continue
-                    if profile.current_load >= profile.max_load:
-                        continue
-
-                    match_score = self._compute_match_score(profile, task)
-                    if match_score < self._min_match_threshold:
-                        continue
-
-                    # Asignar
-                    profile.current_load += 1
-                    profile.total_tasks += 1
-                    profile.last_assigned = time.time()
-                    self._running_tasks[task.task_id] = (agent_id, time.time())
-                    self._running_specs[task.task_id] = task
-                    self._total_scheduled += 1
-                    assigned = True
+                available = self._find_available_agent(task)
+                if available is not None:
+                    agent_id, match_score = available
+                    self._assign_queued_task(task, agent_id, match_score)
                     dispatched += 1
-
-                    logger.info(
-                        "MARSScheduler: tarea encolada '%s' despachada a '%s' "
-                        "(match=%.3f)",
-                        task.task_id, agent_id, match_score,
-                    )
-                    break
-
-                if not assigned:
-                    # Re-encolar con prioridad actualizada por envejecimiento
-                    effective_priority = self._compute_effective_priority(task)
-                    heapq.heappush(remaining_queue, (
-                        -effective_priority,
-                        time.time(),
-                        task,
-                    ))
-
+                else:
+                    self._requeue_task(remaining_queue, task)
             self._task_queue = remaining_queue
-
-            # Verificar congestion
-            total_capacity = sum(
-                a.max_load for a in self._agents.values()
-            )
-            total_load = sum(
-                a.current_load for a in self._agents.values()
-            )
-            if total_capacity > 0:
-                load_ratio = total_load / total_capacity
-                if load_ratio > CONGESTION_THRESHOLD:
-                    now = time.time()
-                    if now - self._last_congestion_warn > 30.0:
-                        logger.warning(
-                            "MARSScheduler: CONGESTION detectada "
-                            "(load=%.1f%%, queue=%d, running=%d)",
-                            load_ratio * 100,
-                            len(self._task_queue),
-                            len(self._running_tasks),
-                        )
-                        self._last_congestion_warn = now
-
+            self._warn_if_congested()
         return dispatched
+
+    def _find_available_agent(self, task: TaskSpec) -> tuple[str, float] | None:
+        """Busca un agente habilitado con capacidad y match suficiente.
+
+        Returns:
+            Tupla (agent_id, match_score) o None si no hay agente apto.
+        """
+        for agent_id, profile in self._agents.items():
+            if not profile.enabled:
+                continue
+            if profile.current_load >= profile.max_load:
+                continue
+            match_score = self._compute_match_score(profile, task)
+            if match_score < self._min_match_threshold:
+                continue
+            return agent_id, match_score
+        return None
+
+    def _assign_queued_task(
+        self, task: TaskSpec, agent_id: str, match_score: float,
+    ) -> None:
+        """Asigna una tarea encolada al agente y actualiza contadores."""
+        profile = self._agents[agent_id]
+        profile.current_load += 1
+        profile.total_tasks += 1
+        profile.last_assigned = time.time()
+        self._running_tasks[task.task_id] = (agent_id, time.time())
+        self._running_specs[task.task_id] = task
+        self._total_scheduled += 1
+        logger.info(
+            "MARSScheduler: tarea encolada '%s' despachada a '%s' "
+            "(match=%.3f)",
+            task.task_id, agent_id, match_score,
+        )
+
+    def _requeue_task(
+        self, remaining_queue: list[tuple[float, float, TaskSpec]],
+        task: TaskSpec,
+    ) -> None:
+        """Re-encola una tarea sin agente con prioridad actualizada."""
+        effective_priority = self._compute_effective_priority(task)
+        heapq.heappush(remaining_queue, (
+            -effective_priority,
+            time.time(),
+            task,
+        ))
+
+    def _warn_if_congested(self) -> None:
+        """Emite warning de congestion si la carga supera el umbral (rate-limit)."""
+        total_capacity = sum(
+            a.max_load for a in self._agents.values()
+        )
+        total_load = sum(
+            a.current_load for a in self._agents.values()
+        )
+        if total_capacity > 0:
+            load_ratio = total_load / total_capacity
+            if load_ratio > CONGESTION_THRESHOLD:
+                now = time.time()
+                if now - self._last_congestion_warn > 30.0:
+                    logger.warning(
+                        "MARSScheduler: CONGESTION detectada "
+                        "(load=%.1f%%, queue=%d, running=%d)",
+                        load_ratio * 100,
+                        len(self._task_queue),
+                        len(self._running_tasks),
+                    )
+                    self._last_congestion_warn = now

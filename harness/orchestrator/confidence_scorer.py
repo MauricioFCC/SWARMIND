@@ -221,46 +221,13 @@ class ConfidenceScorer:
             ConfidenceScore with aggregated score and reasoning.
         """
         if not result or not result.strip():
-            return ConfidenceScore(
-                score=0.0,
-                reasoning="Empty result — zero confidence",
-                signals={"length": 0.0, "hedging": 0.0, "self_correction": 0.0},
-            )
+            return self._empty_completion_score()
 
-        signals: dict[str, float] = {}
-
-        # Signal 1: Length
-        length_score = self._signal_length(task, result)
-        signals["length"] = length_score
-
-        # Signal 2: Hedging (inverted: less hedging = higher score)
-        hedging_score = self._signal_hedging(result)
-        signals["hedging"] = hedging_score
-
-        # Signal 3: Self-correction (inverted: less self-correction = higher score)
-        correction_score = self._signal_self_correction(result)
-        signals["self_correction"] = correction_score
-
-        # Signal 4: Speed (faster = more confident, if duration available)
-        if duration_ms > 0:
-            speed_score = self._signal_speed(duration_ms, result)
-            signals["speed"] = speed_score
-
-        # Weighted average of all signals (equal weighting by default)
-        weights = self._get_weights(agent, bool(signals.get("speed") is not None))
-        combined = sum(
-            signals[s] * weights[s] for s in signals if s in weights
-        )
-
-        # Build reasoning
-        reasoning_parts = []
-        for sig_name, sig_score in sorted(signals.items()):
-            status = "✓" if sig_score >= 0.7 else "△" if sig_score >= 0.4 else "✗"
-            reasoning_parts.append(f"{status} {sig_name}={sig_score:.2f}")
-
+        signals = self._collect_signals(task, result, duration_ms)
+        combined = self._combined_score(signals, agent)
         return ConfidenceScore(
             score=min(1.0, max(0.0, combined)),
-            reasoning=" | ".join(reasoning_parts),
+            reasoning=self._build_reasoning(signals),
             signals=signals,
         )
 
@@ -281,52 +248,96 @@ class ConfidenceScorer:
             ConfidenceScore based on inter-agent agreement.
         """
         if not outputs or len(outputs) < 2:
-            return ConfidenceScore(
-                score=0.5,
-                reasoning="Need at least 2 agents to measure agreement",
-                signals={"agreement": 0.5},
-            )
+            return self._insufficient_agreement_score()
 
-        agents = list(outputs.keys())
-        output_texts = [outputs[a] for a in agents]
-
-        # Measure token-length similarity as proxy for agreement
-        token_counts = [estimate_tokens(t) for t in output_texts]
+        token_counts = [estimate_tokens(outputs[a]) for a in outputs]
         if any(t == 0 for t in token_counts):
-            return ConfidenceScore(
-                score=0.3,
-                reasoning="Some outputs are empty — low agreement confidence",
-                signals={"agreement": 0.3},
-            )
+            return self._empty_outputs_agreement_score()
 
-        # Compute pairwise agreement: ratio of shorter/longer token counts
-        pairwise_scores = []
-        for i in range(len(agents)):
-            for j in range(i + 1, len(agents)):
+        pairwise_scores = self._pairwise_length_ratios(token_counts)
+        if not pairwise_scores:
+            return self._missing_pairwise_score()
+
+        return self._agreement_result(len(outputs), pairwise_scores)
+
+    @staticmethod
+    def _empty_completion_score() -> ConfidenceScore:
+        """Score de confianza cero para un resultado vacio."""
+        return ConfidenceScore(
+            score=0.0, reasoning="Empty result — zero confidence",
+            signals={"length": 0.0, "hedging": 0.0, "self_correction": 0.0})
+
+    def _collect_signals(self, task: str, result: str, duration_ms: float) -> dict[str, float]:
+        """Calcula las senales heuristicas disponibles del resultado."""
+        signals: dict[str, float] = {}
+        signals["length"] = self._signal_length(task, result)
+        signals["hedging"] = self._signal_hedging(result)
+        signals["self_correction"] = self._signal_self_correction(result)
+        if duration_ms > 0:
+            signals["speed"] = self._signal_speed(duration_ms, result)
+        return signals
+
+    def _combined_score(self, signals: dict[str, float], agent: str) -> float:
+        """Promedio ponderado de las senales segun el agente."""
+        weights = self._get_weights(agent, bool(signals.get("speed") is not None))
+        return sum(signals[s] * weights[s] for s in signals if s in weights)
+
+    @staticmethod
+    def _build_reasoning(signals: dict[str, float]) -> str:
+        """Construye el razonamiento legible a partir de las senales."""
+        reasoning_parts = []
+        for sig_name, sig_score in sorted(signals.items()):
+            status = "✓" if sig_score >= 0.7 else "△" if sig_score >= 0.4 else "✗"
+            reasoning_parts.append(f"{status} {sig_name}={sig_score:.2f}")
+        return " | ".join(reasoning_parts)
+
+    @staticmethod
+    def _insufficient_agreement_score() -> ConfidenceScore:
+        """Score neutral cuando hay menos de 2 agentes para comparar."""
+        return ConfidenceScore(
+            score=0.5, reasoning="Need at least 2 agents to measure agreement",
+            signals={"agreement": 0.5})
+
+    @staticmethod
+    def _empty_outputs_agreement_score() -> ConfidenceScore:
+        """Score bajo cuando alguna salida esta vacia."""
+        return ConfidenceScore(
+            score=0.3,
+            reasoning="Some outputs are empty — low agreement confidence",
+            signals={"agreement": 0.3})
+
+    @staticmethod
+    def _missing_pairwise_score() -> ConfidenceScore:
+        """Score neutral cuando no se pudieron calcular pares."""
+        return ConfidenceScore(
+            score=0.5, reasoning="Could not compute pairwise agreement",
+            signals={"agreement": 0.5})
+
+    @staticmethod
+    def _pairwise_length_ratios(token_counts: list[int]) -> list[float]:
+        """Calcula ratios de longitud para cada par de agentes."""
+        scores: list[float] = []
+        for i in range(len(token_counts)):
+            for j in range(i + 1, len(token_counts)):
                 shorter = min(token_counts[i], token_counts[j])
                 longer = max(token_counts[i], token_counts[j])
                 if longer > 0:
-                    pairwise_scores.append(shorter / longer)
+                    scores.append(shorter / longer)
+        return scores
 
-        if not pairwise_scores:
-            return ConfidenceScore(
-                score=0.5,
-                reasoning="Could not compute pairwise agreement",
-                signals={"agreement": 0.5},
-            )
+    @staticmethod
+    def _agreement_result(num_agents: int, pairwise_scores: list[float]) -> ConfidenceScore:
+        """Construye el ConfidenceScore a partir de los ratios por pares.
 
-        # Average pairwise agreement — 0.7+ is high agreement
+        Args:
+            num_agents: Numero de agentes; pairwise_scores: ratios por par.
+        """
         avg_agreement = sum(pairwise_scores) / len(pairwise_scores)
-
-        # Boost/stretch: 0.0-1.0 ratio maps to 0.3-1.0 confidence
         agreement_score = 0.3 + (avg_agreement * 0.7)
-
         return ConfidenceScore(
             score=min(1.0, agreement_score),
-            reasoning=(
-                f"Agreement across {len(agents)} agents: "
-                f"{avg_agreement:.2f} avg token-length ratio"
-            ),
+            reasoning=f"Agreement across {num_agents} agents: "
+            f"{avg_agreement:.2f} avg token-length ratio",
             signals={"agreement": agreement_score},
         )
 

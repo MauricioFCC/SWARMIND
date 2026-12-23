@@ -50,16 +50,10 @@ class _LocalExecutorCoreMixin:
         ) -> LocalExecutionResult: ...
 
     def __init__(
-        self,
-        client: Any,
-        tiers: Any,
-        unsloth_client: Any = None,
-        unsloth_model: Any = None,
-        vram_check: Any = None,
-        free_vram: Any = None,
-        backend_manager: Any = None,
-        allow_open_tasks: bool = False,
-        max_parallel: int = 2,
+        self, client: Any, tiers: Any, unsloth_client: Any = None,
+        unsloth_model: Any = None, vram_check: Any = None,
+        free_vram: Any = None, backend_manager: Any = None,
+        allow_open_tasks: bool = False, max_parallel: int = 2,
         governor: RequestGovernor | None = None,
     ) -> None:
         """Inicializa el ejecutor con cliente, router y backend preferente.
@@ -80,6 +74,17 @@ class _LocalExecutorCoreMixin:
             governor: Governor anti-tormenta (None = uno nuevo; su semaforo
                 es el global del proceso: max-1 inferencia local a la vez).
         """
+        self._init_state(
+            client, tiers, unsloth_client, unsloth_model, vram_check,
+            free_vram, backend_manager, governor, allow_open_tasks, max_parallel,
+        )
+
+    def _init_state(
+        self, client: Any, tiers: Any, unsloth_client: Any, unsloth_model: Any,
+        vram_check: Any, free_vram: Any, backend_manager: Any,
+        governor: RequestGovernor | None, allow_open_tasks: bool, max_parallel: int,
+    ) -> None:
+        """Asigna el estado interno del ejecutor con sus defaults."""
         self._client = client
         self._tiers = tiers
         self._unsloth = unsloth_client
@@ -279,6 +284,22 @@ class _LocalExecutorCoreMixin:
         window_guard = self._window_guard(model, task)
         if window_guard is not None:
             return window_guard
+        return self._vram_and_generate(task, model, free, tier)
+
+    def _vram_and_generate(
+        self, task: str, model: str, free: int | None, tier: object
+    ) -> LocalExecutionResult:
+        """Aplica los gates de VRAM/backend y genera en local.
+
+        Args:
+            task: Tarea cerrada ya validada por la allowlist.
+            model: Modelo tras la degradación por VRAM.
+            free: VRAM libre en MB (None = sin dato).
+            tier: Tier decidido para la tarea.
+
+        Returns:
+            Resultado local o cloud con la reason del gate que falle.
+        """
         if not self._vram_check(model):
             return self._to_cloud(
                 f"VRAM insuficiente para {model} (anti-OOM): fallback a cloud"

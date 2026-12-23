@@ -66,18 +66,37 @@ class ShapleyFlow(
         """Inicializa el asignador ShapleyFlow.
 
         Args:
-            approximate_threshold: Numero maximo de secciones para usar
-                el calculo exacto. Por encima usa aproximacion Monte Carlo.
-                Default: 10.
-            num_permutations: Numero de permutaciones para la
-                aproximacion Monte Carlo. Default: 1000.
-            default_semantic_density: Densidad semantica por defecto
-                cuando no se puede calcular. Default: 0.5.
+            approximate_threshold: Maximo de secciones para calculo exacto.
+            num_permutations: Permutaciones para aproximacion Monte Carlo.
+            default_semantic_density: Densidad semantica por defecto [0, 1].
 
         Raises:
-            ValueError: Si approximate_threshold < 2,
-                num_permutations < 100, o
-                default_semantic_density fuera de [0, 1].
+            ValueError: Si los parametros estan fuera de rango.
+        """
+        self._validate_init_args(approximate_threshold, num_permutations, default_semantic_density)
+        self._approximate_threshold = approximate_threshold
+        self._num_permutations = num_permutations
+        self._default_semantic_density = default_semantic_density
+        self._lock = threading.Lock()
+        self._allocation_count: int = 0
+        self._total_sections_processed: int = 0
+        self._last_allocation_stats: dict[str, Any] = {}
+        logger.info(
+            "ShapleyFlow initialized (threshold=%d, permutations=%d)",
+            approximate_threshold, num_permutations,
+        )
+
+    @staticmethod
+    def _validate_init_args(
+        approximate_threshold: int, num_permutations: int, default_semantic_density: float,
+    ) -> None:
+        """Valida los parametros de construccion de ShapleyFlow.
+
+        Args:
+            approximate_threshold: Maximo exacto; num_permutations: permutaciones.
+            default_semantic_density: Densidad semantica [0, 1].
+        Raises:
+            ValueError: Si algun parametro esta fuera de rango.
         """
         if approximate_threshold < 2:
             raise ValueError(
@@ -98,21 +117,6 @@ class ShapleyFlow(
                 f"WHY: La densidad semantica debe estar normalizada. "
                 f"WHERE: ShapleyFlow.__init__"
             )
-
-        self._approximate_threshold = approximate_threshold
-        self._num_permutations = num_permutations
-        self._default_semantic_density = default_semantic_density
-        self._lock = threading.Lock()
-
-        # Estadisticas internas
-        self._allocation_count: int = 0
-        self._total_sections_processed: int = 0
-        self._last_allocation_stats: dict[str, Any] = {}
-
-        logger.info(
-            "ShapleyFlow initialized (threshold=%d, permutations=%d)",
-            approximate_threshold, num_permutations,
-        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -287,9 +291,6 @@ class ShapleyFlow(
     ) -> float:
         """Calcula el valor de Shapley para una seccion especifica.
 
-        Metodo de conveniencia para consultar el valor de una sola
-        seccion sin ejecutar la asignacion completa.
-
         Args:
             section_name: Nombre de la seccion a evaluar.
             sections: Diccionario completo de secciones.
@@ -307,17 +308,9 @@ class ShapleyFlow(
                 f"WHERE: ShapleyFlow._shapley_value. "
                 f"AVAILABLE: {list(sections.keys())}"
             )
-
         features = self._extract_features(sections, list(sections.keys()))
-        n = len(features)
-
-        # Usar calculo exacto o aproximado segun el tamano
-        if n <= self._approximate_threshold:
-            all_values = self._compute_exact(features)
-        else:
-            all_values = self._compute_approximate(features)
-
-        return all_values.get(section_name, 0.0)
+        values = self._compute_values_for(features)
+        return values.get(section_name, 0.0)
 
 
 # ---------------------------------------------------------------------------

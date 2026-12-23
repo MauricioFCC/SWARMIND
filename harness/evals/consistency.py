@@ -149,26 +149,40 @@ class ConsistencyEvaluator:
             ValueError: Si ``task_id`` esta vacio o ``runs`` < 1.
         """
         self._validate_task(task_id, runs)
-
         passes = sum(1 for _ in range(runs) if self._runner(task_id))
         pass_rate = passes / runs
         # Varianza Bernoulli p(1-p): proxy de la varianza run-to-run (max en 0.5).
         variance = pass_rate * (1.0 - pass_rate)
         verdict = self._classify(pass_rate)
+        return self._build_result(task_id, runs, passes, pass_rate, variance, verdict)
+
+    def _build_result(
+        self, task_id: str, runs: int, passes: int,
+        pass_rate: float, variance: float, verdict: Verdict,
+    ) -> ConsistencyResult:
+        """Construye el ConsistencyResult con notas de la medicion.
+
+        Args:
+            task_id: Identificador de la tarea.
+            runs: Numero de corridas ejecutadas.
+            passes: Numero de corridas exitosas.
+            pass_rate: Tasa de exito sin redondear.
+            variance: Varianza Bernoulli sin redondear.
+            verdict: Clasificacion obtenida.
+
+        Returns:
+            ConsistencyResult redondeado con notas legibles.
+        """
         notes = (
             f"task='{task_id}' | passes={passes}/{runs} | p={pass_rate:.4f} "
             f"| var={variance:.4f} | verdict={verdict} "
             f"(stable>={self._stability_threshold:.2f}, broken<{self._flaky_threshold:.2f})"
         )
         return ConsistencyResult(
-            task_id=task_id,
-            runs=runs,
-            passes=passes,
+            task_id=task_id, runs=runs, passes=passes,
             pass_rate=round(pass_rate, _ROUND_DECIMALS),
             variance=round(variance, _ROUND_DECIMALS),
-            stable=verdict == "stable",
-            verdict=verdict,
-            notes=notes,
+            stable=verdict == "stable", verdict=verdict, notes=notes,
         )
 
     def evaluate_all(

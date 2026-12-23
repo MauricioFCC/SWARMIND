@@ -150,6 +150,37 @@ def _rerank_results(
     return out
 
 
+def _merge_sparse(
+    prev: HybridResult | None, doc_id: str, rank: int, item: dict[str, Any],
+) -> HybridResult:
+    """Combina la contribucion dispersa RRF con el resultado denso previo.
+
+    Args:
+        prev: Resultado denso previo del documento (o None).
+        doc_id: Identificador del documento.
+        rank: Posicion 1-based en el ranking disperso.
+        item: Resultado disperso original con metadata.
+
+    Returns:
+        HybridResult con score RRF acumulado y rango disperso.
+    """
+    score = 1.0 / (_RRF_K + rank)
+    if prev is None:
+        return HybridResult(
+            doc_id=doc_id,
+            score=score,
+            sparse_rank=rank,
+            metadata=item.get("metadata", {}) or {},
+        )
+    return HybridResult(
+        doc_id=doc_id,
+        score=prev.score + score,
+        dense_rank=prev.dense_rank,
+        sparse_rank=rank,
+        metadata=prev.metadata or item.get("metadata", {}) or {},
+    )
+
+
 class HybridRetriever:
     """Retriever hibrido que fusiona vector denso y BM25 disperso con RRF.
 
@@ -282,10 +313,6 @@ class HybridRetriever:
     ) -> list[HybridResult]:
         """Fusiona rankings denso y disperso mediante Reciprocal Rank Fusion.
 
-        RRF asigna a cada documento 1/(k + rank) por cada lista en la que
-        aparece, sumando las contribuciones. Un documento presente en ambos
-        rankings puntua mas que uno presente solo en uno (complementariedad).
-
         Args:
             dense: Resultados densos ordenados por relevancia.
             sparse: Resultados dispersos ordenados por relevancia.
@@ -296,34 +323,17 @@ class HybridRetriever:
         acc: dict[str, HybridResult] = {}
         for rank, item in enumerate(dense, start=1):
             doc_id = str(item.get("id", ""))
-            if not doc_id:
-                continue
-            acc[doc_id] = HybridResult(
-                doc_id=doc_id,
-                score=1.0 / (_RRF_K + rank),
-                dense_rank=rank,
-                metadata=item.get("metadata", {}) or {},
-            )
-        for rank, item in enumerate(sparse, start=1):
-            doc_id = str(item.get("id", ""))
-            if not doc_id:
-                continue
-            if doc_id in acc:
-                prev = acc[doc_id]
-                acc[doc_id] = HybridResult(
-                    doc_id=doc_id,
-                    score=prev.score + 1.0 / (_RRF_K + rank),
-                    dense_rank=prev.dense_rank,
-                    sparse_rank=rank,
-                    metadata=prev.metadata or item.get("metadata", {}) or {},
-                )
-            else:
+            if doc_id:
                 acc[doc_id] = HybridResult(
                     doc_id=doc_id,
                     score=1.0 / (_RRF_K + rank),
-                    sparse_rank=rank,
+                    dense_rank=rank,
                     metadata=item.get("metadata", {}) or {},
                 )
+        for rank, item in enumerate(sparse, start=1):
+            doc_id = str(item.get("id", ""))
+            if doc_id:
+                acc[doc_id] = _merge_sparse(acc.get(doc_id), doc_id, rank, item)
         return list(acc.values())
 
 

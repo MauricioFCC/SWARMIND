@@ -33,43 +33,55 @@ class _RerankMixin:
         """
         if not results:
             return results
-
-        # Agrupar scores por backend
         backend_scores: dict[str, list[tuple[int, float]]] = {}
         for idx, r in enumerate(results):
             backend_scores.setdefault(r.backend, []).append((idx, r.score))
-
-        # Crear copia para no mutar originales
-        normalized: list[FederatedResult] = []
-        for r in results:
-            normalized.append(
-                FederatedResult(
-                    id=r.id,
-                    score=r.score,
-                    payload=dict(r.payload),
-                    backend=r.backend,
-                    vector=r.vector[:] if r.vector is not None else None,
-                )
-            )
-
-        # Aplicar min-max scaling por backend
+        normalized = [_RerankMixin._copy_result(r) for r in results]
         for scores in backend_scores.values():
-            values = [s[1] for s in scores]
-            if not values:
-                continue
-            min_val = min(values)
-            max_val = max(values)
-            range_val = max_val - min_val
-
-            if range_val < 1e-12:
-                # Todos iguales -> asignar 1.0
-                for idx, _ in scores:
-                    normalized[idx].score = 1.0
-            else:
-                for idx, val in scores:
-                    normalized[idx].score = (val - min_val) / range_val
-
+            _RerankMixin._scale_backend_scores(normalized, scores)
         return normalized
+
+    @staticmethod
+    def _copy_result(result: FederatedResult) -> FederatedResult:
+        """Copia un resultado sin mutar el original.
+
+        Args:
+            result: Resultado a copiar.
+
+        Returns:
+            Nueva instancia de ``FederatedResult``.
+        """
+        return FederatedResult(
+            id=result.id,
+            score=result.score,
+            payload=dict(result.payload),
+            backend=result.backend,
+            vector=result.vector[:] if result.vector is not None else None,
+        )
+
+    @staticmethod
+    def _scale_backend_scores(
+        normalized: list[FederatedResult],
+        scores: list[tuple[int, float]],
+    ) -> None:
+        """Aplica min-max scaling en sitio a los resultados de un backend.
+
+        Args:
+            normalized: Lista de resultados a mutar.
+            scores: Pares ``(indice, score)`` del mismo backend.
+        """
+        values = [s[1] for s in scores]
+        if not values:
+            return
+        min_val = min(values)
+        max_val = max(values)
+        range_val = max_val - min_val
+        if range_val < 1e-12:
+            for idx, _ in scores:
+                normalized[idx].score = 1.0
+        else:
+            for idx, val in scores:
+                normalized[idx].score = (val - min_val) / range_val
 
     @staticmethod
     def _mmr_rerank(
@@ -181,29 +193,23 @@ class _RerankMixin:
         results: list[FederatedResult],
         item_vectors: list[np.ndarray | None],
     ) -> float:
-        """Calcula similitud entre dos items.
+        """Calcula similitud en [0, 1] entre dos items.
 
-        Usa cosine similarity de vectores si disponibles, sino
-        estima por diferencia de scores.
+        Usa cosine similarity si ambos tienen vector; si no, diferencia de scores.
 
         Args:
             i: Indice del primer item.
             j: Indice del segundo item.
             results: Lista completa de resultados.
-            item_vectors: Lista de vectores numpy normalizados o None.
+            item_vectors: Vectores numpy normalizados o None.
 
         Returns:
             Similitud en [0, 1] donde 1 = identicos.
         """
         vec_i = item_vectors[i]
         vec_j = item_vectors[j]
-
         if vec_i is not None and vec_j is not None:
-            # Cosine similarity
-            sim = float(np.dot(vec_i, vec_j))
-            return max(0.0, min(1.0, sim))
-
-        # Fallback: basado en score (si scores son cercanos, son similares)
+            return max(0.0, min(1.0, float(np.dot(vec_i, vec_j))))
         score_diff = abs(results[i].score - results[j].score)
         return max(0.0, 1.0 - score_diff)
 
@@ -230,11 +236,35 @@ class _RerankMixin:
             Clave hash unica para el cache.
         """
         import hashlib
-        # Reducir vector a precision limitada para evitar variaciones de floating point
+        material = _RerankMixin._cache_key_material(
+            vector, collection, top_k, filters, use_mmr, mmr_lambda
+        )
+        return hashlib.sha256(material).hexdigest()
+
+    @staticmethod
+    def _cache_key_material(
+        vector: list[float],
+        collection: str,
+        top_k: int,
+        filters: dict[str, Any] | None,
+        use_mmr: bool,
+        mmr_lambda: float,
+    ) -> bytes:
+        """Serializa los parametros de busqueda a bytes estables para el hash.
+        Args:
+            vector: Vector de consulta.
+            collection: Nombre de coleccion.
+            top_k: Numero de resultados.
+            filters: Filtros de metadatos.
+            use_mmr: Si se aplico MMR.
+            mmr_lambda: Factor lambda de MMR.
+
+        Returns:
+            Bytes concatenados que representan la solicitud.
+        """
         vector_bytes = ",".join(f"{v:.6f}" for v in vector[:16]).encode("utf-8")
         filter_bytes = str(sorted((filters or {}).items())).encode("utf-8")
-
-        raw = (
+        return (
             vector_bytes
             + collection.encode("utf-8")
             + str(top_k).encode("utf-8")
@@ -242,4 +272,3 @@ class _RerankMixin:
             + str(use_mmr).encode("utf-8")
             + f"{mmr_lambda:.4f}".encode()
         )
-        return hashlib.sha256(raw).hexdigest()

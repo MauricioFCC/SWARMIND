@@ -92,13 +92,9 @@ class SharedSemanticCache:
         ...     cache.set("consulta del agente", result, "gpt-4", "agent_1")
     """
 
-    def __init__(
-        self,
-        capacity: int = _DEFAULT_CAPACITY,
-        ttl: int = _DEFAULT_TTL_S,
-        threshold: float = _SIMILARITY_THRESHOLD,
-    ) -> None:
-        """Inicializa el cache compartido.
+    @staticmethod
+    def _validate_params(capacity: int, ttl: int, threshold: float) -> None:
+        """Valida capacity, ttl y threshold con errores legibles.
 
         Args:
             capacity: Maximo de entradas.
@@ -106,7 +102,7 @@ class SharedSemanticCache:
             threshold: Umbral de similitud [0,1].
 
         Raises:
-            ValueError: Si capacity < 1, ttl < 1, o threshold fuera [0,1].
+            ValueError: Si algun parametro esta fuera de rango.
         """
         if capacity < 1:
             raise ValueError(
@@ -124,6 +120,23 @@ class SharedSemanticCache:
                 f"WHERE: __init__."
             )
 
+    def __init__(
+        self,
+        capacity: int = _DEFAULT_CAPACITY,
+        ttl: int = _DEFAULT_TTL_S,
+        threshold: float = _SIMILARITY_THRESHOLD,
+    ) -> None:
+        """Inicializa el cache compartido.
+
+        Args:
+            capacity: Maximo de entradas.
+            ttl: TTL en segundos.
+            threshold: Umbral de similitud [0,1].
+
+        Raises:
+            ValueError: Si capacity < 1, ttl < 1, o threshold fuera [0,1].
+        """
+        self._validate_params(capacity, ttl, threshold)
         self._capacity: int = capacity
         self._ttl: float = float(ttl)
         self._threshold: float = threshold
@@ -132,7 +145,6 @@ class SharedSemanticCache:
         self._lru_order: list[str] = []
         self._hits: int = 0
         self._misses: int = 0
-
         logger.info(
             "[SharedCache] Inicializado: capacity=%d, ttl=%ds, threshold=%.2f",
             capacity, ttl, threshold,
@@ -180,6 +192,39 @@ class SharedSemanticCache:
             return 0.0
         return dot / (norm_a * norm_b)
 
+    def _find_best_match(
+        self, query_emb: np.ndarray,
+    ) -> tuple[str, str, float] | None:
+        """Busca la entrada con mayor similitud sobre el umbral.
+
+        Args:
+            query_emb: Embedding de la consulta.
+
+        Returns:
+            Tupla ``(key, result, similitud)`` o ``None`` si no hay match.
+        """
+        best_match: tuple[str, str, float] | None = None
+        for key, entry in self._entries.items():
+            sim: float = self._similarity(query_emb, entry.embedding)
+            if sim >= self._threshold:
+                candidate: tuple[str, str, float] = (key, entry.result, sim)
+                if best_match is None or sim > best_match[2]:
+                    best_match = candidate
+        return best_match
+
+    def _record_hit(self, key: str, agent_id: str, sim: float) -> None:
+        """Registra un acierto y actualiza hit_count y orden LRU."""
+        self._hits += 1
+        if key in self._entries:
+            self._entries[key].hit_count += 1
+        if key in self._lru_order:
+            self._lru_order.remove(key)
+        self._lru_order.append(key)
+        logger.debug(
+            "[SharedCache] HIT: sim=%.3f, key=%s, agent=%s",
+            sim, key[:12], agent_id,
+        )
+
     def get(self, text: str, agent_id: str = "") -> str | None:
         """Busca un resultado en cache por similitud semantica.
 
@@ -191,38 +236,52 @@ class SharedSemanticCache:
             Resultado cacheado o None si no hay match.
         """
         self._evict_expired()
-
         query_emb: np.ndarray = self._compute_embedding(text)
-        best_match: tuple[str, str, float] | None = None
-
         with self._lock:
-            for key, entry in self._entries.items():
-                sim: float = self._similarity(query_emb, entry.embedding)
-                if sim >= self._threshold:
-                    candidate: tuple[str, str, float] = (key, entry.result, sim)
-                    if best_match is None or sim > best_match[2]:
-                        best_match = candidate
-
+            best_match = self._find_best_match(query_emb)
             if best_match is not None:
                 key, result, sim = best_match
-                self._hits += 1
-                # Actualizar hit_count en la entrada
-                if key in self._entries:
-                    entry = self._entries[key]
-                    entry.hit_count += 1
-                # Actualizar LRU
-                if key in self._lru_order:
-                    self._lru_order.remove(key)
-                self._lru_order.append(key)
-                logger.debug(
-                    "[SharedCache] HIT: sim=%.3f, key=%s, agent=%s",
-                    sim, key[:12], agent_id,
-                )
+                self._record_hit(key, agent_id, sim)
                 return result
-
             self._misses += 1
             logger.debug("[SharedCache] MISS: agent=%s", agent_id)
             return None
+
+    def _build_entry(
+        self, key: str, text: str, result: str, model: str, agent_id: str,
+    ) -> CacheEntry:
+        """Construye la entrada de cache con su embedding y timestamp.
+
+        Args:
+            key: Hash de la consulta.
+            text: Texto de la consulta.
+            result: Resultado a cachear.
+            model: Modelo que genero el resultado.
+            agent_id: ID del agente que almacena.
+
+        Returns:
+            Entrada de cache lista para insertar.
+        """
+        return CacheEntry(
+            key=key,
+            text=text[:200],
+            embedding=self._compute_embedding(text),
+            result=result,
+            model=model,
+            created_at=time.time(),
+            ttl=self._ttl,
+            agent_id=agent_id,
+        )
+
+    def _insert_entry(self, key: str, entry: CacheEntry) -> None:
+        """Inserta la entrada aplicando LRU y eviccion si hace falta."""
+        with self._lock:
+            if key in self._entries:
+                self._lru_order.remove(key)
+            self._entries[key] = entry
+            self._lru_order.append(key)
+            if len(self._entries) > self._capacity:
+                self._evict_lru()
 
     def set(
         self,
@@ -243,33 +302,9 @@ class SharedSemanticCache:
             Key de la entrada creada.
         """
         self._evict_expired()
-
         key: str = self._compute_key(text)
-        embedding: np.ndarray = self._compute_embedding(text)
-
-        entry: CacheEntry = CacheEntry(
-            key=key,
-            text=text[:200],
-            embedding=embedding,
-            result=result,
-            model=model,
-            created_at=time.time(),
-            ttl=self._ttl,
-            agent_id=agent_id,
-        )
-
-        with self._lock:
-            # Si ya existe y es del mismo agente, actualizar
-            if key in self._entries:
-                self._lru_order.remove(key)
-
-            self._entries[key] = entry
-            self._lru_order.append(key)
-
-            # LRU eviction
-            if len(self._entries) > self._capacity:
-                self._evict_lru()
-
+        entry = self._build_entry(key, text, result, model, agent_id)
+        self._insert_entry(key, entry)
         logger.debug(
             "[SharedCache] SET: key=%s, model=%s, agent=%s",
             key[:12], model, agent_id,

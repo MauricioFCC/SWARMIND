@@ -70,10 +70,7 @@ class IdempotencyGuard:
         self.replays = 0
 
     def run(
-        self,
-        idempotency_key: str,
-        payload: str,
-        execute_fn,
+        self, idempotency_key: str, payload: str, execute_fn,
     ) -> GuardedResult:
         """Ejecuta (o replay) el efecto con guard de idempotencia.
 
@@ -90,6 +87,18 @@ class IdempotencyGuard:
             ValueError: Si el key esta vacio (WHAT+WHY+WHERE).
             KeyPayloadMismatch: Si el key se reuso con payload distinto.
         """
+        self._validate_key(idempotency_key)
+        digest = _payload_hash(payload)
+        cached = self._replay(idempotency_key, digest)
+        if cached is not None:
+            return cached
+        output = execute_fn(payload)
+        self._cache[idempotency_key] = (digest, output)
+        return GuardedResult(output=output, replayed=False)
+
+    @staticmethod
+    def _validate_key(idempotency_key: str) -> None:
+        """Valida que la idempotency key no este vacia (WHAT+WHY+WHERE)."""
         if not idempotency_key.strip():
             raise ValueError(
                 "WHAT: idempotency_key vacia. "
@@ -97,21 +106,23 @@ class IdempotencyGuard:
                 "doble efecto). "
                 "WHERE: IdempotencyGuard.run"
             )
-        digest = _payload_hash(payload)
+
+    def _replay(
+        self, idempotency_key: str, digest: str,
+    ) -> GuardedResult | None:
+        """Retorna el resultado cacheado o lanza si el payload no coincide."""
         cached = self._cache.get(idempotency_key)
-        if cached is not None:
-            cached_hash, output = cached
-            if cached_hash != digest:
-                raise KeyPayloadMismatch(
-                    f"WHAT: idempotency_key '{idempotency_key}' reusada con "
-                    f"payload distinto. "
-                    f"WHY: el guard no puede saber si el efecto previo "
-                    f"aplica; reusar la key con otro payload es un bug "
-                    f"(retry ambiguo). WHERE: IdempotencyGuard.run"
-                )
-            self.replays += 1
-            logger.debug("idempotency_guard: replay de '%s' (sin re-ejecutar)", idempotency_key)
-            return GuardedResult(output=output, replayed=True)
-        output = execute_fn(payload)
-        self._cache[idempotency_key] = (digest, output)
-        return GuardedResult(output=output, replayed=False)
+        if cached is None:
+            return None
+        cached_hash, output = cached
+        if cached_hash != digest:
+            raise KeyPayloadMismatch(
+                f"WHAT: idempotency_key '{idempotency_key}' reusada con "
+                f"payload distinto. "
+                f"WHY: el guard no puede saber si el efecto previo "
+                f"aplica; reusar la key con otro payload es un bug "
+                f"(retry ambiguo). WHERE: IdempotencyGuard.run"
+            )
+        self.replays += 1
+        logger.debug("idempotency_guard: replay de '%s' (sin re-ejecutar)", idempotency_key)
+        return GuardedResult(output=output, replayed=True)

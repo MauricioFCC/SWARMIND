@@ -32,52 +32,63 @@ def registry(tmp_path: Path) -> FailureRegistry:
     return FailureRegistry(path=tmp_path / "failures.jsonl")
 
 
+_POPULATED_FAILURES: list[dict[str, str]] = [
+    {
+        "task": "deploy sync",
+        "failure_type": "runtime",
+        "error_msg": "FileNotFoundError",
+        "root_cause": "JSON local no existe",
+        "resolution": "Fallback a Path.home()",
+        "skill_derived": "config-fallback",
+        "severity": "medium",
+    },
+    {
+        "task": "test failing",
+        "failure_type": "test",
+        "error_msg": "AssertionError",
+        "root_cause": "Mock mal configurado",
+        "resolution": "pending",
+        "severity": "high",
+    },
+    {
+        "task": "lint error",
+        "failure_type": "lint",
+        "error_msg": "ruff E501",
+        "root_cause": "Linea > 88 chars",
+        "resolution": "Reformat",
+        "severity": "low",
+    },
+    {
+        "task": "deploy sync v2",
+        "failure_type": "runtime",
+        "error_msg": "PermissionError",
+        "root_cause": "Symlink sin Developer Mode",
+        "resolution": "Fallback a copy",
+        "skill_derived": "symlink-fallback",
+        "severity": "medium",
+    },
+    {
+        "task": "security scan",
+        "failure_type": "security",
+        "error_msg": "Hardcoded secret",
+        "root_cause": "API key en test fixture",
+        "resolution": "Usar os.getenv",
+        "severity": "critical",
+    },
+]
+
+
+def _seed_failures(registry: FailureRegistry) -> FailureRegistry:
+    """Registra los cinco fallos de prueba en el registry dado."""
+    for fields in _POPULATED_FAILURES:
+        registry.record(**fields)
+    return registry
+
+
 @pytest.fixture
 def populated_registry(registry: FailureRegistry) -> FailureRegistry:
     """Registry con 5 fallos de prueba."""
-    registry.record(
-        task="deploy sync",
-        failure_type="runtime",
-        error_msg="FileNotFoundError",
-        root_cause="JSON local no existe",
-        resolution="Fallback a Path.home()",
-        skill_derived="config-fallback",
-        severity="medium",
-    )
-    registry.record(
-        task="test failing",
-        failure_type="test",
-        error_msg="AssertionError",
-        root_cause="Mock mal configurado",
-        resolution="pending",
-        severity="high",
-    )
-    registry.record(
-        task="lint error",
-        failure_type="lint",
-        error_msg="ruff E501",
-        root_cause="Linea > 88 chars",
-        resolution="Reformat",
-        severity="low",
-    )
-    registry.record(
-        task="deploy sync v2",
-        failure_type="runtime",
-        error_msg="PermissionError",
-        root_cause="Symlink sin Developer Mode",
-        resolution="Fallback a copy",
-        skill_derived="symlink-fallback",
-        severity="medium",
-    )
-    registry.record(
-        task="security scan",
-        failure_type="security",
-        error_msg="Hardcoded secret",
-        root_cause="API key en test fixture",
-        resolution="Usar os.getenv",
-        severity="critical",
-    )
-    return registry
+    return _seed_failures(registry)
 
 
 # ---------------------------------------------------------------------------

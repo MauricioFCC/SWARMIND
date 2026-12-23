@@ -40,33 +40,8 @@ from .reporting import _save_report_to_json, _save_report_to_lancedb
 # =============================================================================
 
 
-def run_pipeline(
-    skip_bugs: bool = False,
-    skip_security: bool = False,
-    skip_docs: bool = False,
-    dry_run: bool = False,
-    auto_commit: bool = False,
-) -> IterationReport:
-    """Run the complete end-of-iteration pipeline.
-
-    Args:
-        skip_bugs: Skip bug hunting phase.
-        skip_security: Skip security review phase.
-        skip_docs: Skip documentation update phase.
-        dry_run: Only simulate, don't modify anything.
-        auto_commit: Auto-commit mode (no exit on criticals, no interactive commit).
-
-    Returns:
-        IterationReport with all findings.
-    """
-    start_time = time.time()
-    report = IterationReport(timestamp=datetime.now(UTC).isoformat())
-
-    changed_files = _get_changed_files_since_last_commit()
-    if not changed_files:
-        changed_files = _get_git_uncommitted()
-    report.files_changed = changed_files
-
+def _print_changed_files(changed_files: list[str], dry_run: bool) -> None:
+    """Imprime el modo dry-run y la lista de archivos cambiados."""
     if dry_run:
         _safe_print(f"  {_cyan('[DRY-RUN]')} Modo simulado - no se modificaran archivos")
     _safe_print(f"  Archivos cambiados: {len(changed_files)}")
@@ -76,8 +51,18 @@ def run_pipeline(
         if len(changed_files) > 10:
             _safe_print(f"    ... y {len(changed_files) - 10} mas")
 
-    # Contexto compartido entre fases (pasa por el pipeline recursivo)
-    context: dict[str, Any] = {
+
+def _build_pipeline_context(
+    report: IterationReport,
+    changed_files: list[str],
+    skip_bugs: bool,
+    skip_security: bool,
+    skip_docs: bool,
+    dry_run: bool,
+    auto_commit: bool,
+) -> dict[str, Any]:
+    """Construye el contexto compartido entre fases del pipeline."""
+    return {
         "report": report,
         "changed_files": changed_files,
         "skip_bugs": skip_bugs,
@@ -91,12 +76,28 @@ def run_pipeline(
         "token_rep": None,
     }
 
-    # Pipeline recursivo
-    context = run_pipeline_recursive(PHASES, 0, context)
 
+def run_pipeline(
+    skip_bugs: bool = False,
+    skip_security: bool = False,
+    skip_docs: bool = False,
+    dry_run: bool = False,
+    auto_commit: bool = False,
+) -> IterationReport:
+    """Run the complete end-of-iteration pipeline."""
+    start_time = time.time()
+    report = IterationReport(timestamp=datetime.now(UTC).isoformat())
+    changed_files = _get_changed_files_since_last_commit()
+    if not changed_files:
+        changed_files = _get_git_uncommitted()
+    report.files_changed = changed_files
+    _print_changed_files(changed_files, dry_run)
+    context = _build_pipeline_context(
+        report, changed_files, skip_bugs, skip_security, skip_docs, dry_run, auto_commit
+    )
+    context = run_pipeline_recursive(PHASES, 0, context)
     report.elapsed_seconds = time.time() - start_time
     _safe_print(f"\n  Pipeline completado en {report.elapsed_seconds:.2f}s")
-
     _save_report_to_json(report)
     _save_report_to_lancedb(report)
     return report
@@ -107,57 +108,24 @@ def run_pipeline(
 # =============================================================================
 
 
-def run_quick_pipeline() -> dict[str, Any]:
-    """Modo rapido: solo bugs + tokens, salta security, docs y commit.
-
-    Tiempo objetivo < 2s. Escanea solo archivos staged.
-    Returns dict with status info.
-    """
-    start_time = time.time()
-
+def _print_quick_header() -> None:
+    """Imprime la cabecera del modo rapido."""
     _safe_print()
     _safe_print(f"  {_bold('Modo rapido activado')}")
     _safe_print()
 
-    import subprocess as _subprocess
-    try:
-        result = _subprocess.run(
-            ["git", "diff", "--cached", "--name-only"],
-            capture_output=True, text=True, timeout=15, cwd=str(PROJECT_ROOT), check=False,
-        )
-        staged = [f.strip() for f in result.stdout.split("\n") if f.strip()]
-    except Exception:  # noqa: BLE001
-        staged = []
 
-    if not staged:
-        staged = _get_git_uncommitted()
-
-    scope_files = [
-        f for f in staged
-        if not f.startswith("harness/db/") and "__pycache__" not in f and ".git/" not in f
-    ]
-
-    _safe_print(f"  {_bold('Bug Hunting...')}")
-    bugs = scan_for_bugs(directory=".", changed_files=scope_files)
-    bugs = auto_fix_bugs(bugs, dry_run=True)
-    criticals = [b for b in bugs if b.severity == "critical"]
-    majors = [b for b in bugs if b.severity == "major"]
-    minors = [b for b in bugs if b.severity == "minor"]
-
+def _print_quick_bugs(criticals: list[Any], majors: list[Any], minors: list[Any]) -> None:
+    """Imprime el resumen de bugs del modo rapido."""
     _safe_print(f"    {len(criticals)} critical, {len(majors)} major, {len(minors)} minor")
     for b in criticals[:5]:
         _safe_print(f"    {_err('[BUG]')} {b.file}:{b.line} - {b.message}")
     for b in majors[:5]:
         _safe_print(f"    {_warn('[BUG]')} {b.file}:{b.line} - {b.message}")
 
-    _safe_print(f"\n  {_bold('Token Report...')}")
-    from .phase4_tokens import _estimate_tokens_from_git
-    token_rep = _estimate_tokens_from_git()
-    _safe_print(f"    Input: ~{token_rep.tokens_input_total:,} tokens")
-    _safe_print(f"    Output: ~{token_rep.tokens_output_total:,} tokens")
 
-    elapsed = time.time() - start_time
-
+def _print_quick_verdict(criticals: list[Any], elapsed: float) -> str:
+    """Imprime el veredicto final del modo rapido y lo retorna."""
     if criticals:
         _safe_print(f"\n    {_err('Criticals encontrados. Revisar manualmente.')}")
         for b in criticals[:5]:
@@ -166,47 +134,68 @@ def run_quick_pipeline() -> dict[str, Any]:
     else:
         _safe_print(f"\n    {_ok('Modo rapido completado.')}")
         status = "ok"
-
     _safe_print(f"    ({elapsed:.2f}s)")
+    return status
+
+
+def run_quick_pipeline() -> dict[str, Any]:
+    """Modo rapido: solo bugs + tokens, salta security, docs y commit."""
+    start_time = time.time()
+    _print_quick_header()
+    staged = _get_staged_files()
+    if not staged:
+        staged = _get_git_uncommitted()
+    scope_files = [
+        f for f in staged
+        if not f.startswith("harness/db/") and "__pycache__" not in f and ".git/" not in f
+    ]
+    _safe_print(f"  {_bold('Bug Hunting...')}")
+    bugs = scan_for_bugs(directory=".", changed_files=scope_files)
+    bugs = auto_fix_bugs(bugs, dry_run=True)
+    criticals = [b for b in bugs if b.severity == "critical"]
+    majors = [b for b in bugs if b.severity == "major"]
+    minors = [b for b in bugs if b.severity == "minor"]
+    _print_quick_bugs(criticals, majors, minors)
+    _safe_print(f"\n  {_bold('Token Report...')}")
+    from .phase4_tokens import _estimate_tokens_from_git
+    token_rep = _estimate_tokens_from_git()
+    _safe_print(f"    Input: ~{token_rep.tokens_input_total:,} tokens")
+    _safe_print(f"    Output: ~{token_rep.tokens_output_total:,} tokens")
+    elapsed = time.time() - start_time
+    status = _print_quick_verdict(criticals, elapsed)
     return {"status": status, "criticals": len(criticals), "bugs": len(bugs), "elapsed": elapsed}
 
 
-def run_auto_pipeline() -> dict[str, Any]:
-    """Modo automatico: ejecuta pipeline completo, hace commit si no hay criticals.
-
-    Si hay criticals, aborta y muestra los issues para revision manual.
-    Si no hay criticals, hace commit automatico con el mensaje generado.
-    """
-    _safe_print()
-    _safe_print(f"  {_bold('Modo automatico activado')}")
-    _safe_print()
-
-    report = run_pipeline(auto_commit=True)
-
-    blocked = report.bugs_critical > 0
-
-    if blocked:
-        _safe_print(f"\n    {_err('Pipeline bloqueado por issues criticos. No se hara commit.')}")
-        return {
-            "status": "blocked",
-            "criticals": report.bugs_critical,
-            "report": report,
-            "commit_message": report.commit_message_suggested,
-        }
-
-    _safe_print(f"\n  {_bold('Preparando commit automatico...')}")
-    commit_msg = report.commit_message_suggested
-
-    if not commit_msg or not commit_msg.strip():
-        _safe_print(f"    {_warn('No se genero mensaje de commit. Omitiendo.')}")
-        return {"status": "ok", "auto_commit": False, "report": report}
-
+def _clean_commit_message(commit_msg: str) -> str:
+    """Limpia comentarios y lineas vacias del mensaje de commit."""
     clean_lines = [line for line in commit_msg.split('\n') if not line.strip().startswith('#')]
     clean_msg = '\n'.join(line for line in clean_lines if line.strip())
-
     if not clean_msg:
         clean_msg = "chore: actualizacion automatica"
+    return clean_msg
 
+
+def _auto_push() -> None:
+    """Pregunta al usuario y ejecuta git push si confirma."""
+    import subprocess
+    _safe_print()
+    try:
+        push = input(f"  {_bold('Hacer push automatico?')} [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        push = ""
+    if push == "y":
+        r2 = subprocess.run(
+            ["git", "push"], capture_output=True, text=True, timeout=60,
+            cwd=str(PROJECT_ROOT), check=False,
+        )
+        if r2.returncode == 0:
+            _safe_print(f"    {_ok('Push exitoso')}")
+        else:
+            _safe_print(f"    {_warn(f'Push fallo: {r2.stderr[:200]}')}")
+
+
+def _git_auto_commit(clean_msg: str) -> bool:
+    """Ejecuta git commit y pregunta por push; devuelve si commiteo."""
     import subprocess
     try:
         r = subprocess.run(
@@ -215,29 +204,36 @@ def run_auto_pipeline() -> dict[str, Any]:
         )
         if r.returncode == 0:
             _safe_print(f"    {_ok('Commit automatico exitoso')}")
-            auto_committed = True
-
-            _safe_print()
-            try:
-                push = input(f"  {_bold('Hacer push automatico?')} [y/N]: ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                push = ""
-            if push == "y":
-                r2 = subprocess.run(
-                    ["git", "push"], capture_output=True, text=True, timeout=60,
-                    cwd=str(PROJECT_ROOT), check=False,
-                )
-                if r2.returncode == 0:
-                    _safe_print(f"    {_ok('Push exitoso')}")
-                else:
-                    _safe_print(f"    {_warn(f'Push fallo: {r2.stderr[:200]}')}")
-        else:
-            _safe_print(f"    {_warn(f'Error en commit: {r.stderr[:200]}')}")
-            auto_committed = False
+            _auto_push()
+            return True
+        _safe_print(f"    {_warn(f'Error en commit: {r.stderr[:200]}')}")
+        return False
     except Exception as exc:  # noqa: BLE001
         _safe_print(f"    {_warn(f'Error en commit: {exc}')}")
-        auto_committed = False
+        return False
 
+
+def run_auto_pipeline() -> dict[str, Any]:
+    """Modo automatico: ejecuta pipeline completo, hace commit si no hay criticals."""
+    _safe_print()
+    _safe_print(f"  {_bold('Modo automatico activado')}")
+    _safe_print()
+    report = run_pipeline(auto_commit=True)
+    if report.bugs_critical > 0:
+        _safe_print(f"\n    {_err('Pipeline bloqueado por issues criticos. No se hara commit.')}")
+        return {
+            "status": "blocked",
+            "criticals": report.bugs_critical,
+            "report": report,
+            "commit_message": report.commit_message_suggested,
+        }
+    _safe_print(f"\n  {_bold('Preparando commit automatico...')}")
+    commit_msg = report.commit_message_suggested
+    if not commit_msg or not commit_msg.strip():
+        _safe_print(f"    {_warn('No se genero mensaje de commit. Omitiendo.')}")
+        return {"status": "ok", "auto_commit": False, "report": report}
+    clean_msg = _clean_commit_message(commit_msg)
+    auto_committed = _git_auto_commit(clean_msg)
     return {
         "status": "ok",
         "auto_commit": auto_committed,
@@ -386,26 +382,12 @@ def _run_pre_commit_pipeline(skip_security: bool = False) -> int:
     return _precommit_exit_code(critical_bugs, sec_critical, has_warnings)
 
 
-def _run_watch_pipeline() -> int:
-    """Quick pipeline for --watch mode. Only phases 1, 2, 4."""
-    start = time.time()
-    changed_files = _get_git_uncommitted()
-    if not changed_files:
-        changed_files = _get_changed_files_since_last_commit()
-
-    scope_files = [f for f in changed_files if f.startswith(("harness/", ".opencode/"))]
-    scope_files = [
-        f for f in scope_files
-        if not f.startswith("harness/db/") and "__pycache__" not in f and ".git/" not in f
-    ]
-    if not scope_files:
-        return 0
-
+def _watch_bug_section(scope_files: list[str]) -> None:
+    """Ejecuta y reporta la seccion de bugs del modo watch."""
     bugs = scan_for_bugs(directory=".", changed_files=scope_files)
     critical_bugs = [b for b in bugs if b.severity == "critical"]
     major_bugs = [b for b in bugs if b.severity == "major"]
-    bug_count = len(bugs)
-    bug_summary = f"{bug_count} issues"
+    bug_summary = f"{len(bugs)} issues"
     if critical_bugs:
         bug_summary += f" ({len(critical_bugs)} critical)"
     _safe_print(f"  [Bug hunting]: {bug_summary}")
@@ -414,20 +396,37 @@ def _run_watch_pipeline() -> int:
     for b in major_bugs[:3]:
         _safe_print(f"    MAJOR: {b.file}:{b.line} - {b.message[:80]}")
 
+
+def _watch_security_section(scope_files: list[str]) -> None:
+    """Ejecuta y reporta la seccion de seguridad del modo watch."""
     sec_findings = security_scan(directory=".", changed_files=scope_files)
     critical_sec = [s for s in sec_findings if s.severity == "critical"]
-    sec_count = len(sec_findings)
-    sec_summary = f"{sec_count} issues"
+    sec_summary = f"{len(sec_findings)} issues"
     if critical_sec:
         sec_summary += f" ({len(critical_sec)} secrets)"
     _safe_print(f"  [Security scan]: {sec_summary}")
     for s in critical_sec[:3]:
         _safe_print(f"    SECRET: {s.file}:{s.line} - {s.message[:80]}")
 
+
+def _run_watch_pipeline() -> int:
+    """Quick pipeline for --watch mode. Only phases 1, 2, 4."""
+    start = time.time()
+    changed_files = _get_git_uncommitted()
+    if not changed_files:
+        changed_files = _get_changed_files_since_last_commit()
+    scope_files = [f for f in changed_files if f.startswith(("harness/", ".opencode/"))]
+    scope_files = [
+        f for f in scope_files
+        if not f.startswith("harness/db/") and "__pycache__" not in f and ".git/" not in f
+    ]
+    if not scope_files:
+        return 0
+    _watch_bug_section(scope_files)
+    _watch_security_section(scope_files)
     from .phase4_tokens import _estimate_tokens_from_git
     token_rep = _estimate_tokens_from_git()
     _safe_print(f"  [Tokens]: ~{token_rep.tokens_input_total:,} input / ~{token_rep.tokens_output_total:,} output")
-
     elapsed = time.time() - start
     _safe_print(f"  Done in {elapsed:.2f}s")
     return 0

@@ -164,14 +164,22 @@ class EventBus:
         Raises:
             ValueError: Si channel esta vacio.
         """
-        if not channel:
-            raise ValueError(
-                "[EventBus] channel no puede estar vacio. WHERE: subscribe."
-            )
+        _validate_subscribe_channel(channel)
+        return self._subscribe_impl(
+            channel, callback, agent_id, filter_fn, max_events
+        )
 
+    def _subscribe_impl(
+        self,
+        channel: str,
+        callback: Callable[[Event], None],
+        agent_id: str,
+        filter_fn: Callable[[Event], bool] | None,
+        max_events: int,
+    ) -> str:
+        """Registra la suscripcion y retorna su identificador."""
         sub_id: str = f"sub_{uuid.uuid4().hex[:12]}"
-
-        sub: Subscription = Subscription(
+        sub = Subscription(
             sub_id=sub_id,
             channel=channel,
             callback=callback,
@@ -179,24 +187,28 @@ class EventBus:
             filter_fn=filter_fn,
             max_events=max_events,
         )
-
         with self._lock:
-            self._subscriptions[sub_id] = sub
-
-            if channel not in self._channel_subs:
-                self._channel_subs[channel] = set()
-            self._channel_subs[channel].add(sub_id)
-
-            if agent_id:
-                if agent_id not in self._agent_subs:
-                    self._agent_subs[agent_id] = set()
-                self._agent_subs[agent_id].add(sub_id)
-
+            self._register_subscription(sub)
         logger.debug(
             "[EventBus] Subscribed: %s -> %s (agent=%s)",
             sub_id[:12], channel, agent_id,
         )
         return sub_id
+
+    def _register_subscription(self, sub: Subscription) -> None:
+        """Guarda la suscripcion y la indexa por canal y agente.
+
+        Args:
+            sub: Suscripcion a registrar.
+        """
+        self._subscriptions[sub.sub_id] = sub
+        if sub.channel not in self._channel_subs:
+            self._channel_subs[sub.channel] = set()
+        self._channel_subs[sub.channel].add(sub.sub_id)
+        if sub.agent_id:
+            if sub.agent_id not in self._agent_subs:
+                self._agent_subs[sub.agent_id] = set()
+            self._agent_subs[sub.agent_id].add(sub.sub_id)
 
     def unsubscribe(self, sub_id: str) -> bool:
         """Cancela una suscripcion.
@@ -237,41 +249,66 @@ class EventBus:
             Numero de suscriptores notificados.
         """
         notified: int = 0
-
         with self._lock:
-            # Almacenar en historial
-            self._history.append(event)
-            if len(self._history) > self._max_history:
-                self._history.pop(0)
-
-            # Encontrar suscriptores que coinciden
-            matching_subs: list[Subscription] = []
-            for sub_id, sub in list(self._subscriptions.items()):
-                if not self._match_channel(sub.channel, event.channel):
-                    continue
-                if sub.filter_fn and not sub.filter_fn(event):
-                    continue
-                if 0 < sub.max_events <= sub.event_count:
-                    continue
-                matching_subs.append(sub)
-
-            # Ejecutar callbacks
-            for sub in matching_subs:
-                try:
-                    sub.event_count += 1
-                    sub.callback(event)
-                    notified += 1
-                except Exception as exc:  # noqa: BLE001
-                    logger.error(
-                        "[EventBus] Error en callback %s: %s",
-                        sub.sub_id[:12], exc,
-                    )
-
+            self._record_history(event)
+            matching_subs = self._matching_subscriptions(event)
+            notified = self._notify_subscriptions(matching_subs, event)
         if notified > 0:
             logger.debug(
                 "[EventBus] Published: %s (%d subscribers)",
                 event.channel, notified,
             )
+        return notified
+
+    def _record_history(self, event: Event) -> None:
+        """Agrega el evento al historial respetando el maximo configurado."""
+        self._history.append(event)
+        if len(self._history) > self._max_history:
+            self._history.pop(0)
+
+    def _matching_subscriptions(self, event: Event) -> list[Subscription]:
+        """Lista suscripciones que aceptan el evento (patron, filtro y cupo).
+
+        Args:
+            event: Evento a publicar.
+
+        Returns:
+            Suscripciones que deben recibir el evento.
+        """
+        matching: list[Subscription] = []
+        for sub in list(self._subscriptions.values()):
+            if not self._match_channel(sub.channel, event.channel):
+                continue
+            if sub.filter_fn and not sub.filter_fn(event):
+                continue
+            if 0 < sub.max_events <= sub.event_count:
+                continue
+            matching.append(sub)
+        return matching
+
+    def _notify_subscriptions(
+        self, matching_subs: list[Subscription], event: Event
+    ) -> int:
+        """Ejecuta los callbacks de las suscripciones y cuenta notificados.
+
+        Args:
+            matching_subs: Suscripciones que reciben el evento.
+            event: Evento a notificar.
+
+        Returns:
+            Numero de callbacks ejecutados sin error.
+        """
+        notified = 0
+        for sub in matching_subs:
+            try:
+                sub.event_count += 1
+                sub.callback(event)
+                notified += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "[EventBus] Error en callback %s: %s",
+                    sub.sub_id[:12], exc,
+                )
         return notified
 
     def publish_async(
@@ -366,3 +403,18 @@ class EventBus:
             self._history.clear()
             logger.info("[EventBus] Cleared %d subscriptions", count)
             return count
+
+
+def _validate_subscribe_channel(channel: str) -> None:
+    """Valida que el canal de suscripcion no este vacio.
+
+    Args:
+        channel: Canal o patron a suscribir.
+
+    Raises:
+        ValueError: Si channel esta vacio.
+    """
+    if not channel:
+        raise ValueError(
+            "[EventBus] channel no puede estar vacio. WHERE: subscribe."
+        )

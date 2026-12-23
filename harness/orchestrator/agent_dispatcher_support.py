@@ -98,46 +98,49 @@ def _skill_description(skill: Any) -> str:
 
 
 def hard_veto_score(
-    description: str,
-    task_text: str,
-    *,
-    veto_context_chars: int = VETO_CONTEXT_CHARS,
-    veto_token_match: int = VETO_TOKEN_MATCH,
+    description: str, task_text: str, *,
+    veto_context_chars: int = VETO_CONTEXT_CHARS, veto_token_match: int = VETO_TOKEN_MATCH,
 ) -> float:
     """Puntua si una description veta la tarea por anti-trigger (0.0 = veta).
 
-    WHAT: detecta un anti-trigger (``No usar``, ``Evitar``, ``Cuando NO usar``,
-    ``anti-trigger``, ``sin ``) en la ``description``; extrae la clausula
-    siguiente (``veto_context_chars``) y, si sus tokens intersectan los de la
-    tarea (``>= veto_token_match``), devuelve ``0.0`` (veta). WHY: un
-    anti-trigger en prosa que menciona la tarea debe excluir al candidato ANTES
-    del rank, no depender del veto implicito del LLM (Codex #34712). WHERE:
-    ``AgentDispatcher.find_skill_for_task``.
+    Detecta un anti-trigger en la ``description``; si los tokens de la
+    clausula siguiente (``veto_context_chars``) intersectan los de la tarea
+    (``>= veto_token_match``) devuelve ``0.0``; si no, ``1.0``. Nunca lanza.
+    WHAT/WHY/WHERE: excluir candidatos vetados ANTES del rank en find_skill_for_task.
 
     Args:
         description: Description del candidato (puede ser vacia).
         task_text: Texto de la tarea a rutear.
-        veto_context_chars: Caracteres de contexto tras el trigger a inspeccionar.
-        veto_token_match: Tokens minimos de interseccion para confirmar el veto.
+        veto_context_chars: Caracteres de contexto tras el trigger.
+        veto_token_match: Tokens minimos de interseccion para vetar.
 
     Returns:
         ``0.0`` si la description veta la tarea; ``1.0`` en caso contrario.
-        Nunca lanza: sin clausula (contexto vacio) no hay veto.
     """
     if not description or not task_text:
         return 1.0
     match = NEGATIVE_TRIGGER_RE.search(description)
     if match is None:
         return 1.0
+    if _clause_matches_task(
+        description, task_text, match.end(), veto_context_chars, veto_token_match
+    ):
+        return 0.0
+    return 1.0
+
+
+def _clause_matches_task(
+    description: str, task_text: str, clause_start: int,
+    veto_context_chars: int, veto_token_match: int,
+) -> bool:
+    """True si los tokens de la clausula tras el trigger intersectan la tarea."""
     context = max(veto_context_chars, 0)
-    clause = description[match.end() : match.end() + context]
+    clause = description[clause_start : clause_start + context]
     clause_tokens = tokenize(clause)
     task_tokens = tokenize(task_text)
     if not clause_tokens or not task_tokens:
-        return 1.0
-    if len(clause_tokens & task_tokens) >= max(veto_token_match, 1):
-        return 0.0
-    return 1.0
+        return False
+    return len(clause_tokens & task_tokens) >= max(veto_token_match, 1)
 
 
 def apply_hard_veto(skills_list: list[Any], task_text: str) -> list[Any]:
@@ -243,6 +246,16 @@ def _resolve_inherit_meta(path: str) -> tuple[tuple[str, ...], bool]:
     if not path:
         return (), True
     skill_md = Path(path)
+    declared = _parse_inherit_safely(skill_md, path)
+    if declared is None:
+        return (), False
+    if not declared:
+        return (), True
+    return _resolve_declared_inherit(skill_md, declared, path)
+
+
+def _parse_inherit_safely(skill_md: Path, path: str) -> tuple[str, ...] | None:
+    """Parsea inherit del SKILL.md; None si falla (loguea warning)."""
     try:
         declared = parse_inherit(skill_md)
     except (CompositionError, OSError, UnicodeError) as exc:
@@ -252,9 +265,14 @@ def _resolve_inherit_meta(path: str) -> tuple[tuple[str, ...], bool]:
             path,
             exc,
         )
-        return (), False
-    if not declared:
-        return (), True
+        return None
+    return declared
+
+
+def _resolve_declared_inherit(
+    skill_md: Path, declared: tuple[str, ...], path: str
+) -> tuple[tuple[str, ...], bool]:
+    """Resuelve la herencia declarada; (declared, False) si falla."""
     try:
         resolution = resolve_inherit(skill_md, _OPENCODE_BASE_DIR)
     except (CompositionError, OSError, UnicodeError) as exc:

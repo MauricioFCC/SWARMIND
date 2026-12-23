@@ -138,47 +138,56 @@ class CognitionSync:
         Returns:
             The newly created ``CognitionLesson``.
         """
+        return self._create_and_persist(
+            title, content, domain, tags, metrics, lesson_id)
+
+    def _create_and_persist(
+        self, title: str, content: str, domain: str, tags: list[str] | None,
+        metrics: dict[str, Any] | None, lesson_id: str | None,
+    ) -> CognitionLesson:
+        """Construye la leccion, la embebe y la persiste en el store.
+
+        Args:
+            title: Titulo corto de la leccion.
+            content: Texto completo de la leccion.
+            domain: Dominio de conocimiento.
+            tags: Tags opcionales de filtrado.
+            metrics: Metricas opcionales.
+            lesson_id: Id deterministico opcional.
+
+        Returns:
+            La ``CognitionLesson`` creada.
+        """
         lesson = CognitionLesson(
             id=lesson_id or str(uuid.uuid4()),
-            title=title,
-            content=content,
-            domain=domain,
-            tags=tags or [],
-            metrics=metrics or {},
+            title=title, content=content, domain=domain,
+            tags=tags or [], metrics=metrics or {},
             created_at=datetime.now(UTC).isoformat(),
-            access_count=0,
-            last_accessed="",
+            access_count=0, last_accessed="",
         )
-
-        # Build embedding from title + content
         text_for_embedding = f"{title} {content}"
         vector = self._embedding_fn(text_for_embedding).reshape(1, -1)
+        self._store_lesson(lesson, vector, lesson.to_dict())
+        return lesson
 
-        # Build metadata payload
-        metadata = {
-            "id": lesson.id,
-            "title": lesson.title,
-            "content": lesson.content,
-            "domain": lesson.domain,
-            "tags": lesson.tags,
-            "metrics": lesson.metrics,
-            "created_at": lesson.created_at,
-            "access_count": lesson.access_count,
-            "last_accessed": lesson.last_accessed,
-        }
+    def _store_lesson(
+        self, lesson: CognitionLesson, vector: Any, metadata: dict[str, Any]
+    ) -> None:
+        """Inserta la leccion en el vector store (best-effort, logueado).
 
+        Args:
+            lesson: Leccion a persistir.
+            vector: Embedding con forma ``(1, dim)``.
+            metadata: Metadatos asociados a la leccion.
+        """
         try:
-            self.store.insert(
-                _COGNITION_COLLECTION, vector, [metadata]
-            )
+            self.store.insert(_COGNITION_COLLECTION, vector, [metadata])
             logger.info(
                 "Lesson added — id=%s domain=%s title=%s",
-                lesson.id, domain, title,
+                lesson.id, lesson.domain, lesson.title,
             )
         except Exception:
             logger.exception("Failed to persist lesson to vector store.")
-
-        return lesson
 
     def search_lessons(
         self,
@@ -196,7 +205,6 @@ class CognitionSync:
             List of ``CognitionLesson`` instances ordered by relevance.
         """
         query_vec = self._embedding_fn(query)
-
         try:
             results = self.store.search(
                 _COGNITION_COLLECTION, query_vec, top_k=top_k
@@ -204,17 +212,9 @@ class CognitionSync:
         except Exception:
             logger.exception("Cognition lesson search failed.")
             return []
-
-        lessons: list[CognitionLesson] = []
-        for r in results:
-            meta = r.get("metadata", {})
-            lesson = CognitionLesson.from_dict(meta)
-            lessons.append(lesson)
-
-        # Bump access_count for retrieved lessons
+        lessons = [CognitionLesson.from_dict(r.get("metadata", {})) for r in results]
         for lesson in lessons:
             self._bump_access(lesson)
-
         return lessons
 
     def get_lesson_by_id(self, lesson_id: str) -> CognitionLesson | None:
@@ -266,15 +266,8 @@ class CognitionSync:
         """
         if not lesson_id:
             return False
-
         try:
-            dummy = np.zeros(_EMBEDDING_DIM, dtype=np.float32)
-            results = self.store.search(
-                _COGNITION_COLLECTION,
-                dummy,
-                top_k=_HAS_LESSON_SCAN_LIMIT,
-                filters={"id": lesson_id},
-            )
+            results = self._search_with_dummy({"id": lesson_id}, _HAS_LESSON_SCAN_LIMIT)
         except Exception:
             logger.exception(
                 "has_lesson: fallo al consultar la leccion '%s' "
@@ -283,8 +276,38 @@ class CognitionSync:
                 lesson_id,
             )
             return False
-
         return bool(results)
+
+    def _search_with_dummy(
+        self, filters: dict[str, Any], top_k: int
+    ) -> list[dict[str, Any]]:
+        """Busca en la coleccion de cognition con un vector dummy.
+
+        Args:
+            filters: Filtros de metadata aplicados en la busqueda.
+            top_k: Numero maximo de resultados.
+
+        Returns:
+            Resultados crudos del vector store.
+        """
+        dummy = np.zeros(_EMBEDDING_DIM, dtype=np.float32)
+        return self.store.search(
+            _COGNITION_COLLECTION, dummy, top_k=top_k, filters=filters
+        )
+
+    @staticmethod
+    def _lessons_from_results(
+        results: list[dict[str, Any]],
+    ) -> list[CognitionLesson]:
+        """Convierte resultados crudos del store en ``CognitionLesson``.
+
+        Args:
+            results: Resultados crudos del vector store.
+
+        Returns:
+            Lista de lecciones construidas desde metadata.
+        """
+        return [CognitionLesson.from_dict(r.get("metadata", {})) for r in results]
 
     def get_lessons_by_domain(
         self, domain: str, top_k: int = 20
@@ -300,26 +323,13 @@ class CognitionSync:
             List of ``CognitionLesson`` instances.
         """
         try:
-            dummy = np.zeros(_EMBEDDING_DIM, dtype=np.float32)
-            results = self.store.search(
-                _COGNITION_COLLECTION,
-                dummy,
-                top_k=top_k,
-                filters={"domain": domain},
-            )
+            results = self._search_with_dummy({"domain": domain}, top_k)
         except Exception:
             logger.exception(
                 "Failed to retrieve lessons for domain '%s'", domain
             )
             return []
-
-        lessons: list[CognitionLesson] = []
-        for r in results:
-            meta = r.get("metadata", {})
-            lesson = CognitionLesson.from_dict(meta)
-            lessons.append(lesson)
-
-        return lessons
+        return self._lessons_from_results(results)
 
     def get_all_tags(self) -> list[str]:
         """

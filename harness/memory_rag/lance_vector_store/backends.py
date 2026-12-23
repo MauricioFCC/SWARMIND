@@ -38,6 +38,113 @@ _FILTER_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _UNSAFE_FILTER_CHARS = ("'", '"', "\\")
 
 
+def _invalid_filter_key_message(key: Any) -> str:
+    """Mensaje accionable para una clave de filtro rechazada.
+
+    Args:
+        key: Clave rechazada.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE/EXPECTED.
+    """
+    return (
+        "Filtro LanceDB invalido (key); "
+        f"WHAT=clave rechazada {key!r}; "
+        "WHY=previene inyeccion de filtros (CWE-943); "
+        "WHERE=_update_records_lancedb; "
+        "EXPECTED=^[A-Za-z0-9_]{1,64}$"
+    )
+
+
+def _invalid_filter_string_message(value: str) -> str:
+    """Mensaje accionable para un string de filtro rechazado.
+
+    Args:
+        value: Valor string rechazado.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE/EXPECTED.
+    """
+    return (
+        "Filtro LanceDB invalido (value); "
+        f"WHAT=string rechazado {value!r}; "
+        "WHY=previene inyeccion de filtros (CWE-943); "
+        "WHERE=_update_records_lancedb; "
+        "EXPECTED=sin ' \" \\\\"
+    )
+
+
+def _invalid_filter_type_message(value: Any) -> str:
+    """Mensaje accionable para un tipo de filtro no soportado.
+
+    Args:
+        value: Valor de tipo rechazado.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE.
+    """
+    return (
+        "Filtro LanceDB invalido (value); "
+        f"WHAT=tipo no soportado {type(value).__name__}; "
+        "WHY=solo se permiten str/int/float/bool/None; "
+        "WHERE=_update_records_lancedb"
+    )
+
+
+def _decode_result_metadata(results: list[dict[str, Any]]) -> None:
+    """Convierte metadata JSON string a dict in-place en cada resultado.
+
+    Args:
+        results: Resultados crudos de LanceDB.
+    """
+    for r in results:
+        m = r.get("metadata", r)
+        if isinstance(m, str):
+            try:
+                r["metadata"] = json.loads(m)
+            except (json.JSONDecodeError, TypeError):
+                r["metadata"] = {}
+
+
+def _filter_search_results(
+    results: list[dict[str, Any]], filters: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Filtra resultados por campos top-level o de metadata.
+
+    Args:
+        results: Resultados con metadata ya decodificada.
+        filters: Filtros ``campo=valor`` a satisfacer.
+
+    Returns:
+        Resultados que cumplen todos los filtros.
+    """
+    return [
+        r
+        for r in results
+        if all(
+            r.get(k) == v or r.get("metadata", {}).get(k) == v
+            for k, v in filters.items()
+        )
+    ]
+
+
+def _search_result_row(record: dict[str, Any]) -> dict[str, Any]:
+    """Normaliza un resultado de LanceDB al formato publico.
+
+    Args:
+        record: Registro crudo de LanceDB.
+
+    Returns:
+        Dict con id, score, metadata y created_at.
+    """
+    return {
+        "id": record.get("id", ""),
+        "score": record.get("_distance", record.get("score", 0.0)),
+        "metadata": record.get("metadata", {}),
+        "created_at": record.get("created_at", ""),
+    }
+
+
 class _LanceDBBackendMixin:
     """Metodos privados de backend LanceDB para ``LanceVectorStore``."""
 
@@ -183,30 +290,13 @@ class _LanceDBBackendMixin:
             ValueError: Si la clave o el valor no son seguros.
         """
         if not isinstance(key, str) or not _FILTER_KEY_PATTERN.match(key):
-            raise ValueError(
-                "Filtro LanceDB invalido (key); "
-                f"WHAT=clave rechazada {key!r}; "
-                "WHY=previene inyeccion de filtros (CWE-943); "
-                "WHERE=_update_records_lancedb; "
-                "EXPECTED=^[A-Za-z0-9_]{1,64}$"
-            )
+            raise ValueError(_invalid_filter_key_message(key))
         if isinstance(value, str):
             if not cls._is_safe_filter_value(value):
-                raise ValueError(
-                    "Filtro LanceDB invalido (value); "
-                    f"WHAT=string rechazado {value!r}; "
-                    "WHY=previene inyeccion de filtros (CWE-943); "
-                    "WHERE=_update_records_lancedb; "
-                    "EXPECTED=sin ' \" \\\\"
-                )
+                raise ValueError(_invalid_filter_string_message(value))
             return f"{key} = '{value}'"
         if not cls._is_safe_filter_value(value):
-            raise ValueError(
-                "Filtro LanceDB invalido (value); "
-                f"WHAT=tipo no soportado {type(value).__name__}; "
-                "WHY=solo se permiten str/int/float/bool/None; "
-                "WHERE=_update_records_lancedb"
-            )
+            raise ValueError(_invalid_filter_type_message(value))
         return f"{key} = {value}"
 
     def _update_records_lancedb(
@@ -304,6 +394,25 @@ class _LanceDBBackendMixin:
                 record_id, collection, exc,
             )
 
+    def _open_search_table(self, collection: str) -> Any:
+        """Abre la tabla de busqueda o lanza ``CollectionNotFoundError``.
+
+        Args:
+            collection: Nombre de la coleccion.
+
+        Returns:
+            Tabla LanceDB abierta.
+
+        Raises:
+            CollectionNotFoundError: Si la coleccion no existe.
+        """
+        try:
+            return self._db.open_table(collection)
+        except Exception as exc:
+            raise CollectionNotFoundError(
+                f"Collection '{collection}' not found in LanceDB: {exc}"
+            ) from exc
+
     def _search_lancedb(
         self,
         collection: str,
@@ -312,48 +421,13 @@ class _LanceDBBackendMixin:
         filters: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         """Busqueda por similitud en LanceDB (helper de ``search``)."""
-        try:
-            tbl = self._db.open_table(collection)
-        except Exception as exc:
-            raise CollectionNotFoundError(
-                f"Collection '{collection}' not found in LanceDB: {exc}"
-            ) from exc
-
+        tbl = self._open_search_table(collection)
         query_list = query_vector.tolist()
         results = tbl.search(query_list).limit(top_k).to_list()
-
-        # Convert metadata from JSON string to dict for filtering
-        for r in results:
-            m = r.get("metadata", r)
-            if isinstance(m, str):
-                try:
-                    r["metadata"] = json.loads(m)
-                except (json.JSONDecodeError, TypeError):
-                    r["metadata"] = {}
-
-        # Apply post-filtering for metadata fields if LanceDB doesn't natively support them
+        _decode_result_metadata(results)
         if filters:
-            results = [
-                r
-                for r in results
-                if all(
-                    r.get(k) == v or r.get("metadata", {}).get(k) == v
-                    for k, v in filters.items()
-                )
-            ][:top_k]
-
-        out: list[dict[str, Any]] = []
-        for r in results:
-            meta = r.get("metadata", {})
-            out.append(
-                {
-                    "id": r.get("id", ""),
-                    "score": r.get("_distance", r.get("score", 0.0)),
-                    "metadata": meta,
-                    "created_at": r.get("created_at", ""),
-                }
-            )
-        return out
+            results = _filter_search_results(results, filters)[:top_k]
+        return [_search_result_row(r) for r in results]
 
     def _stats_lancedb(self, name: str) -> dict[str, Any]:
         """Estadisticas de una tabla LanceDB (helper de ``get_collection_stats``)."""

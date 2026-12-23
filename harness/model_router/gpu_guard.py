@@ -53,9 +53,7 @@ def _resolve_budget(budget: GpuBudget | None) -> GpuBudget:
 
 
 def safe_num_ctx(
-    model: str,
-    free_vram_mb: int | None,
-    requested: int | None = None,
+    model: str, free_vram_mb: int | None, requested: int | None = None,
     budget: GpuBudget | None = None,
 ) -> int:
     """Ventana segura anti-TDR: nunca > techo y se reduce si falta VRAM.
@@ -83,6 +81,21 @@ def safe_num_ctx(
     Returns:
         num_ctx en [min_safe_ctx, safe_ctx_max].
     """
+    return _compute_safe_ctx(model, free_vram_mb, requested, budget)
+
+
+def _compute_safe_ctx(
+    model: str, free_vram_mb: int | None, requested: int | None, budget: GpuBudget | None
+) -> int:
+    """Calcula la ventana segura aplicando el techo y el headroom de VRAM.
+    Args:
+        model: Nombre/tag del modelo.
+        free_vram_mb: MB libres (None = sin dato -> solo techo).
+        requested: Ventana pedida; None usa la declarada del manifiesto.
+        budget: Presupuesto GPU; None usa ``GpuBudget.from_env()``.
+    Returns:
+        num_ctx en [min_safe_ctx, safe_ctx_max].
+    """
     resolved = _resolve_budget(budget)
     base = requested if requested is not None else recommend_num_ctx(model)
     cap = min(base, resolved.safe_ctx_max)
@@ -92,16 +105,14 @@ def safe_num_ctx(
     if headroom <= 0:
         floor = min(cap, resolved.min_safe_ctx)
         logger.warning(
-            "gpu_guard: VRAM libre baja (%s MB, reserva %s MB); ventana "
-            "minima %s para %s (anti-TDR)",
+            "gpu_guard: VRAM libre baja (%s MB, reserva %s MB); ventana minima %s para %s (anti-TDR)",
             free_vram_mb, resolved.min_free_vram_mb, floor, model,
         )
         return floor
     footprint = footprint_mb(model)
     if footprint <= headroom:
         return cap
-    scaled = int(cap * headroom / footprint)
-    stepped = (scaled // resolved.ctx_step) * resolved.ctx_step
+    stepped = int(cap * headroom / footprint) // resolved.ctx_step * resolved.ctx_step
     return max(resolved.min_safe_ctx, min(cap, stepped))
 
 
@@ -153,6 +164,24 @@ def pick_safe_model(
     resolved = _resolve_budget(budget)
     if not should_degrade(requested, free_vram_mb, resolved):
         return requested
+    return _first_safe_candidate(requested, candidates, free_vram_mb, resolved)
+
+
+def _first_safe_candidate(
+    requested: str, candidates: Iterable[str], free_vram_mb: int | None,
+    resolved: GpuBudget,
+) -> str:
+    """Elige el candidato más chico que cabe o mantiene el solicitado.
+
+    Args:
+        requested: Modelo pedido por el router.
+        candidates: Modelos alternativos de la flota.
+        free_vram_mb: MB libres (None = sin dato).
+        resolved: Presupuesto GPU ya resuelto.
+
+    Returns:
+        El candidato degradado o ``requested`` si ninguno cabe.
+    """
     ordered = sorted(set(candidates), key=lambda name: (footprint_mb(name), name))
     for candidate in ordered:
         if not should_degrade(candidate, free_vram_mb, resolved):

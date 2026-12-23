@@ -41,12 +41,20 @@ class _RoutingMixin:
                 "WHY: Sin texto no hay señales que extraer. "
                 "WHERE: ComplexityRouter.decide"
             )
+        return self._decide_from_text(task_text)
 
+    def _decide_from_text(self, task_text: str) -> ComplexityDecision:
+        """Calcula la decisión de complejidad para un texto no vacío.
+
+        Args:
+            task_text: Texto descriptivo de la tarea.
+        Returns:
+            ComplexityDecision con ruta, score, señales y razón.
+        """
         signals = self._extract_signals(task_text)
         task_length = len(task_text)
         score = self._compute_score(signals, task_length)
         long_signal = self._long_signal(task_length)
-
         if score >= self.threshold:
             route = ROUTE_FRONTIER
             reason = (
@@ -59,7 +67,6 @@ class _RoutingMixin:
                 f"Complexity score {score:.1f} < threshold {self.threshold}: "
                 "small model sufficient"
             )
-
         return ComplexityDecision(
             route=route,
             score=score,
@@ -68,9 +75,7 @@ class _RoutingMixin:
         )
 
     def route(
-        self,
-        task_text: str,
-        model_preference: str | None = None,
+        self, task_text: str, model_preference: str | None = None,
         frontier_model: str | None = None,
     ) -> ComplexityResult:
         """
@@ -91,62 +96,99 @@ class _RoutingMixin:
         Returns:
             ComplexityResult con decision, metadatos y modelo seleccionado.
         """
-        # Detectar firma legacy: route(task, small_model, frontier_model)
-        if (
-            frontier_model is not None
-            and model_preference not in (None, ROUTE_SMALL, ROUTE_FRONTIER)
-        ):
-            decision = self.decide(task_text)
-            model = (
-                model_preference
-                if decision.route == ROUTE_SMALL
-                else frontier_model
-            )
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=decision.route,
-                estimated_savings_ratio=self._savings_ratio(decision.score),
-                confidence=self._confidence(decision.score),
-                model=model,
-            )
-
-        # API nueva: manejar preferencia explícita o routing normal
+        if frontier_model is not None and model_preference not in (None, ROUTE_SMALL, ROUTE_FRONTIER):
+            return self._route_legacy(task_text, model_preference, frontier_model)
         if not task_text:
-            decision = ComplexityDecision(
-                route=ROUTE_SMALL,
-                score=0.0,
-                signals=(),
-                reason="Empty task routed to small model",
-            )
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=ROUTE_SMALL,
-                estimated_savings_ratio=1.0,
-                confidence=1.0,
-            )
-
+            return self._route_empty(task_text)
         if model_preference in (ROUTE_SMALL, ROUTE_FRONTIER):
-            signals = self._extract_signals(task_text)
-            decision = ComplexityDecision(
-                route=model_preference,
-                score=float(
-                    self._compute_score(signals, len(task_text))
-                ),
-                signals=self._activated_signals(
-                    signals, self._long_signal(len(task_text))
-                ),
-                reason=f"Forced preference for {model_preference} model",
-            )
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=model_preference,
-                estimated_savings_ratio=self._savings_ratio(decision.score),
-                confidence=0.8,  # baja confianza al saltar el router
-            )
+            return self._route_forced(task_text, model_preference)
+        return self._route_decided(task_text)
 
+    def _route_legacy(
+        self, task_text: str, small_model: str, frontier_model: str
+    ) -> ComplexityResult:
+        """Resuelve la firma legacy ``route(task, small, frontier)``.
+
+        Args:
+            task_text: Texto descriptivo de la tarea.
+            small_model: Nombre del modelo small.
+            frontier_model: Nombre del modelo frontier.
+
+        Returns:
+            ComplexityResult con el modelo según la ruta decidida.
+        """
+        decision = self.decide(task_text)
+        model = small_model if decision.route == ROUTE_SMALL else frontier_model
+        return ComplexityResult(
+            decision=decision,
+            task_text=task_text,
+            model_route=decision.route,
+            estimated_savings_ratio=self._savings_ratio(decision.score),
+            confidence=self._confidence(decision.score),
+            model=model,
+        )
+
+    def _route_empty(self, task_text: str) -> ComplexityResult:
+        """Devuelve el resultado para una tarea vacía (siempre small).
+
+        Args:
+            task_text: Texto vacío de la tarea.
+
+        Returns:
+            ComplexityResult con confianza y ahorro máximos.
+        """
+        decision = ComplexityDecision(
+            route=ROUTE_SMALL,
+            score=0.0,
+            signals=(),
+            reason="Empty task routed to small model",
+        )
+        return ComplexityResult(
+            decision=decision,
+            task_text=task_text,
+            model_route=ROUTE_SMALL,
+            estimated_savings_ratio=1.0,
+            confidence=1.0,
+        )
+
+    def _route_forced(
+        self, task_text: str, model_preference: str
+    ) -> ComplexityResult:
+        """Resuelve una preferencia explícita small/frontier.
+
+        Args:
+            task_text: Texto de la tarea.
+            model_preference: Ruta forzada (small o frontier).
+
+        Returns:
+            ComplexityResult con ruta forzada y confianza 0.8.
+        """
+        signals = self._extract_signals(task_text)
+        decision = ComplexityDecision(
+            route=model_preference,
+            score=float(self._compute_score(signals, len(task_text))),
+            signals=self._activated_signals(
+                signals, self._long_signal(len(task_text))
+            ),
+            reason=f"Forced preference for {model_preference} model",
+        )
+        return ComplexityResult(
+            decision=decision,
+            task_text=task_text,
+            model_route=model_preference,
+            estimated_savings_ratio=self._savings_ratio(decision.score),
+            confidence=0.8,  # baja confianza al saltar el router
+        )
+
+    def _route_decided(self, task_text: str) -> ComplexityResult:
+        """Rutea con la decisión normal de ``decide``.
+
+        Args:
+            task_text: Texto de la tarea.
+
+        Returns:
+            ComplexityResult con la ruta decidida.
+        """
         decision = self.decide(task_text)
         return ComplexityResult(
             decision=decision,
@@ -182,51 +224,100 @@ class _RoutingMixin:
         Returns:
             ComplexityResult dict-like con route/model finales.
         """
+        return self._route_validated(task_text, small_model, frontier_model, validate_small)
+
+    def _route_validated(
+        self,
+        task_text: str,
+        small_model: str,
+        frontier_model: str,
+        validate_small: Callable[[str], bool] | None,
+    ) -> ComplexityResult:
+        """Implementa la red de seguridad small -> frontier.
+
+        Args:
+            task_text: Texto de la tarea.
+            small_model: Nombre del modelo small.
+            frontier_model: Nombre del modelo frontier.
+            validate_small: Validador opcional de la salida small.
+
+        Returns:
+            ComplexityResult con la ruta y modelo finales.
+        """
         decision = self.decide(task_text)
-
-        # Ruta frontier: nunca valida ni baja
         if decision.route == ROUTE_FRONTIER:
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=ROUTE_FRONTIER,
-                estimated_savings_ratio=self._savings_ratio(decision.score),
-                confidence=self._confidence(decision.score),
-                model=frontier_model,
-            )
-
-        # Ruta small: validar si hay validador
+            return self._result_for(decision, task_text, ROUTE_FRONTIER, frontier_model)
         if validate_small is None:
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=ROUTE_SMALL,
-                estimated_savings_ratio=self._savings_ratio(decision.score),
-                confidence=self._confidence(decision.score),
-                model=small_model,
-            )
+            return self._result_for(decision, task_text, ROUTE_SMALL, small_model)
+        if self._run_validator(validate_small, task_text):
+            return self._result_for(decision, task_text, ROUTE_SMALL, small_model)
+        return self._escalated_result(decision, task_text, frontier_model)
 
+    def _result_for(
+        self,
+        decision: ComplexityDecision,
+        task_text: str,
+        model_route: str,
+        model: str,
+    ) -> ComplexityResult:
+        """Construye un resultado preservando score y confianza.
+
+        Args:
+            decision: Decisión base del router.
+            task_text: Texto de la tarea.
+            model_route: Ruta final (small o frontier).
+            model: Nombre del modelo seleccionado.
+
+        Returns:
+            ComplexityResult con la ruta y modelo indicados.
+        """
+        return ComplexityResult(
+            decision=decision,
+            task_text=task_text,
+            model_route=model_route,
+            estimated_savings_ratio=self._savings_ratio(decision.score),
+            confidence=self._confidence(decision.score),
+            model=model,
+        )
+
+    def _run_validator(
+        self, validate_small: Callable[[str], bool], task_text: str
+    ) -> bool:
+        """Ejecuta el validador y trata cualquier excepción como fallo.
+
+        Args:
+            validate_small: Validador de la salida small.
+            task_text: Texto de la tarea.
+
+        Returns:
+            True si el validador acepta; False si retorna False o lanza.
+        """
         try:
-            ok = validate_small(task_text)
+            return bool(validate_small(task_text))
         except Exception:  # noqa: BLE001 - fail-safe intencional: escalar a frontier
             logger.warning(
                 "validate_small lanzó excepción; escalando a frontier. "
                 "WHY: El validador no pudo confirmar la salida small. "
                 "WHERE: ComplexityRouter.route_with_validation"
             )
-            ok = False
+            return False
 
-        if ok:
-            return ComplexityResult(
-                decision=decision,
-                task_text=task_text,
-                model_route=ROUTE_SMALL,
-                estimated_savings_ratio=self._savings_ratio(decision.score),
-                confidence=self._confidence(decision.score),
-                model=small_model,
-            )
+    def _escalated_result(
+        self,
+        decision: ComplexityDecision,
+        task_text: str,
+        frontier_model: str,
+    ) -> ComplexityResult:
+        """Escala a frontier manteniendo score y señales originales.
 
-        # Validación falló -> escalar a frontier (mantener decisión original)
+        Args:
+            decision: Decisión original del router.
+            task_text: Texto de la tarea.
+            frontier_model: Nombre del modelo frontier.
+
+        Returns:
+            ComplexityResult escalado a frontier con ahorro 1.0.
+        """
         escalated = ComplexityDecision(
             route=ROUTE_FRONTIER,
             score=decision.score,

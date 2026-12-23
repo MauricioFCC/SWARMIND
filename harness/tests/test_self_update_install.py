@@ -184,13 +184,8 @@ def _preparar_clon(workspace: Path) -> Path:
     return repo
 
 
-def test_apply_install_clona_sincroniza_y_resella(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Camino feliz: clone -> sync -> nuevo commit/version en el sello."""
-    write_stamp(tmp_path, _stamp())
-    llamadas: list[list[str]] = []
-
+def _runner_clon(llamadas: list[list[str]]):
+    """Fake de run_git: ls-remote, clone con layout y rev-parse."""
     def _runner(args, cwd, timeout=60):
         llamadas.append(list(args))
         if args[0] == "ls-remote":
@@ -202,13 +197,24 @@ def test_apply_install_clona_sincroniza_y_resella(
             return GitResult(0, _SHA_NUEVO, "")
         return GitResult(1, "", "inesperado")
 
+    return _runner
+
+
+def test_apply_install_clona_sincroniza_y_resella(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Camino feliz: clone -> sync -> nuevo commit/version en el sello."""
+    write_stamp(tmp_path, _stamp())
+    llamadas: list[list[str]] = []
+
     def _sync_ok(cmd, **kwargs):
+        """Verifica el env del sync y simula exito."""
         assert kwargs["env"]["OPENCODE_GLOBAL_DIR"] == str(tmp_path)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(install_mod.subprocess, "run", _sync_ok)
 
-    result = apply_install(tmp_path, run_git=_runner, python="python")
+    result = apply_install(tmp_path, run_git=_runner_clon(llamadas), python="python")
 
     assert result.action == "updated"
     assert result.changed is True

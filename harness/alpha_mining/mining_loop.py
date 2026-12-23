@@ -193,6 +193,23 @@ class MiningLoop:
         root = _Node(seed)
         accepted: list[str] = []
         self._evaluate_into(root, accepted)
+        self._mcts_expand(root, accepted, iterations)
+        best = _best_node(root)
+        return MCTSResult(
+            best=best.expr,
+            best_score=best.score,
+            visited=iterations,
+            accepted=tuple(accepted),
+        )
+
+    def _mcts_expand(self, root: _Node, accepted: list[str], iterations: int) -> None:
+        """Ejecuta las expansiones MCTS desde la raiz.
+
+        Args:
+            root: Nodo raiz ya evaluado.
+            accepted: Lista acumuladora de formulas aceptadas.
+            iterations: Expansiones a realizar.
+        """
         for _ in range(iterations):
             node = root
             while node.children and len(node.children) >= self._config.branching:
@@ -201,13 +218,6 @@ class MiningLoop:
             self._evaluate_into(child, accepted)
             node.children.append(child)
             _backprop(child)
-        best = _best_node(root)
-        return MCTSResult(
-            best=best.expr,
-            best_score=best.score,
-            visited=iterations,
-            accepted=tuple(accepted),
-        )
 
     @staticmethod
     def evolve_pool(
@@ -260,13 +270,29 @@ class MiningLoop:
         if not verdict.accepted:
             self.zoo.record_failure(formula, "metricas")
             return None, formula, f"metricas: {'; '.join(verdict.reasons)}"
+        return self._deposit(expr, formula, verdict, context.round_index)
+
+    def _deposit(
+        self, expr: Expr, formula: str, verdict: EvalVerdict, round_index: int
+    ) -> tuple[ZooEntry | None, str, str]:
+        """Construye la entrada del zoo, la agrega y reporta originalidad.
+
+        Args:
+            expr: AST aceptado por metricas.
+            formula: Formula canonica del AST.
+            verdict: Veredicto aceptado del eval agent.
+            round_index: Ronda de mineria.
+
+        Returns:
+            (entrada, formula, razon): entrada no-nula si se deposito.
+        """
         entry = ZooEntry(
             formula=formula,
             tree=to_dict(expr),
             family=classify_family(expr),
             score=verdict.score,
             rank_ic=verdict.metrics.rank_ic,
-            round_index=context.round_index,
+            round_index=round_index,
         )
         if not self.zoo.add(entry, min_originality=self._config.min_originality):
             self.zoo.record_failure(formula, "originalidad")

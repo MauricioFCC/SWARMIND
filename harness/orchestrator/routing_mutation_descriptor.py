@@ -144,16 +144,23 @@ def behavior_descriptor(
 ) -> str:
     """Construye la clave de nicho con 4 ejes discretizados y estables.
 
-    Args:
-        genome: Genoma a describir.
-        cost_bucket: Bucket de coste (``COST_BUCKETS``).
-        depth_bucket: Bucket de profundidad (``DEPTH_BUCKETS``).
+    Raises:
+        ValueError: Si los buckets no pertenecen a sus dominios.
+    """
+    _validate_buckets(cost_bucket, depth_bucket)
+    family = _dominant_skill_family(genome)
+    return f"cost={cost_bucket}|depth={depth_bucket}|family={family}|topology={genome.topology}"
 
-    Returns:
-        Clave de nicho ``cost=..|depth=..|family=..|topology=..``.
+
+def _validate_buckets(cost_bucket: str, depth_bucket: str) -> None:
+    """Valida que los buckets de coste y profundidad sean admitidos.
+
+    Args:
+        cost_bucket: Bucket de coste a validar.
+        depth_bucket: Bucket de profundidad a validar.
 
     Raises:
-        ValueError: Si los buckets no pertenecen a sus dominios (WHAT+WHY+WHERE).
+        ValueError: Si algun bucket no pertenece a su dominio (WHAT+WHY+WHERE).
     """
     if cost_bucket not in COST_BUCKETS:
         raise ValueError(
@@ -167,5 +174,3 @@ def behavior_descriptor(
             f"WHY: valores admitidos {list(DEPTH_BUCKETS)}. "
             "WHERE: routing_mutation.behavior_descriptor"
         )
-    family = _dominant_skill_family(genome)
-    return f"cost={cost_bucket}|depth={depth_bucket}|family={family}|topology={genome.topology}"

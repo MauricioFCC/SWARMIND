@@ -49,15 +49,57 @@ class OnDemandAgentFactory(_MarkdownRenderMixin):
         self._registry = registry or AgentTemplateRegistry()
         self._recommender = recommender or AgentRecommender()
 
+    @staticmethod
+    def _validate_task(task: str) -> None:
+        """Valida que la tarea no este vacia.
+
+        Args:
+            task: Descripcion de la tarea del usuario.
+
+        Raises:
+            ValueError: Si task esta vacia o es solo espacios.
+        """
+        if not task or not task.strip():
+            raise ValueError(
+                "WHAT=task vacia en generate "
+                "WHY=se requiere una descripcion de tarea no vacia "
+                "WHERE=OnDemandAgentFactory.generate"
+            )
+
+    def _generate_for_task(
+        self, task: str, registry: AgentTemplateRegistry | None,
+        agent_name: str | None, model: str | None, budget: int | None,
+        parent_agent_id: str | None) -> GeneratedAgent:
+        """Ejecuta el pipeline de recomendacion, spawn y render.
+
+        Args:
+            task: Descripcion de la tarea del usuario.
+            registry: Registry a usar (default: el del factory).
+            agent_name: Nombre del agente o None.
+            model: Modelo LLM opcional.
+            budget: Presupuesto de tokens o None.
+            parent_agent_id: Agente padre opcional.
+
+        Returns:
+            GeneratedAgent con la definicion Markdown completa.
+        """
+        active_registry = registry or self._registry
+        template = self._recommender.recommend(task, active_registry)
+        spawn = self._build_spawn_config(
+            template, agent_name=agent_name, model=model,
+            budget=budget, parent_agent_id=parent_agent_id,
+        )
+        markdown = self.render_markdown(template, spawn, task)
+        return GeneratedAgent(
+            spawn_config=spawn, markdown=markdown,
+            recommended_by=template.template_id,
+            generated_at=datetime.now(UTC).isoformat(),
+        )
+
     def generate(
-        self,
-        task: str,
-        *,
-        registry: AgentTemplateRegistry | None = None,
-        agent_name: str | None = None,
-        model: str | None = None,
-        budget: int | None = None,
-        parent_agent_id: str | None = None,
+        self, task: str, *, registry: AgentTemplateRegistry | None = None,
+        agent_name: str | None = None, model: str | None = None,
+        budget: int | None = None, parent_agent_id: str | None = None,
     ) -> GeneratedAgent:
         """Genera un agente opencode nativo para la tarea dada.
 
@@ -79,37 +121,14 @@ class OnDemandAgentFactory(_MarkdownRenderMixin):
         Raises:
             ValueError: Si task esta vacia o el spawn no es valido.
         """
-        if not task or not task.strip():
-            raise ValueError(
-                "WHAT=task vacia en generate "
-                "WHY=se requiere una descripcion de tarea no vacia "
-                "WHERE=OnDemandAgentFactory.generate"
-            )
-        active_registry = registry or self._registry
-        template = self._recommender.recommend(task, active_registry)
-        spawn = self._build_spawn_config(
-            template,
-            agent_name=agent_name,
-            model=model,
-            budget=budget,
-            parent_agent_id=parent_agent_id,
-        )
-        markdown = self.render_markdown(template, spawn, task)
-        return GeneratedAgent(
-            spawn_config=spawn,
-            markdown=markdown,
-            recommended_by=template.template_id,
-            generated_at=datetime.now(UTC).isoformat(),
+        self._validate_task(task)
+        return self._generate_for_task(
+            task, registry, agent_name, model, budget, parent_agent_id
         )
 
     def _build_spawn_config(
-        self,
-        template: AgentTemplate,
-        *,
-        agent_name: str | None,
-        model: str | None,
-        budget: int | None,
-        parent_agent_id: str | None,
+        self, template: AgentTemplate, *, agent_name: str | None,
+        model: str | None, budget: int | None, parent_agent_id: str | None,
     ) -> SpawnConfig:
         """Construye el SpawnConfig (capa AgentFactory del pipeline).
 

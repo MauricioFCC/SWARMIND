@@ -96,26 +96,32 @@ class _MarkdownRenderMixin:
             String con las secciones del prompt del agente.
         """
         tools = sorted(template.required_tools) if template.required_tools else ["read"]
-        sections = [
-            f"# {spawn.agent_name}",
-            "",
-            "## Mandate",
-            template.role_mandate,
-            "",
-            "## Tools",
-        ]
-        sections.extend(f"- {tool}" for tool in tools)
-        sections.extend(
-            [
-                "",
-                "## Reasoning",
-                template.reasoning_style,
-                "",
-                "## Output Contract",
-                template.output_contract,
-                "",
-                "## Guardrails",
-            ]
-        )
-        sections.extend(f"- {guardrail}" for guardrail in template.guardrails)
+        sections = _build_body_sections(template, spawn, tools)
         return "\n".join(sections)
+
+
+def _build_body_sections(
+    template: AgentTemplate, spawn: SpawnConfig, tools: list[str]
+) -> list[str]:
+    """Construye las secciones de 5 capas del body del agente.
+
+    Args:
+        template: Plantilla con persona/razonamiento/contrato/guardrails.
+        spawn: Configuracion del spawn.
+        tools: Herramientas ordenadas a listar.
+
+    Returns:
+        Lista de lineas con las secciones del prompt.
+    """
+    sections = [
+        f"# {spawn.agent_name}", "", "## Mandate", template.role_mandate,
+        "", "## Tools",
+    ]
+    sections.extend(f"- {tool}" for tool in tools)
+    sections.extend([
+        "", "## Reasoning", template.reasoning_style,
+        "", "## Output Contract", template.output_contract,
+        "", "## Guardrails",
+    ])
+    sections.extend(f"- {guardrail}" for guardrail in template.guardrails)
+    return sections

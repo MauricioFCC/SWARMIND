@@ -62,14 +62,26 @@ def check_statement_integrity(
     missing: list[str] = []
     seen: set[str] = set()
     for marker in required_markers:
-        if not marker:
-            raise ValueError(
-                "WHAT: marcador requerido vacio. WHY: '' esta en todo "
-                "string y invalidaria el gate. WHERE: check_statement_integrity."
-            )
+        _validate_marker(marker)
         if marker in seen:
             continue
         seen.add(marker)
         if marker not in statement:
             missing.append(marker)
     return tuple(missing)
+
+
+def _validate_marker(marker: str) -> None:
+    """Valida que un marcador requerido no sea la cadena vacia.
+
+    Args:
+        marker: Marcador a validar.
+
+    Raises:
+        ValueError: Si el marcador es la cadena vacia.
+    """
+    if not marker:
+        raise ValueError(
+            "WHAT: marcador requerido vacio. WHY: '' esta en todo "
+            "string y invalidaria el gate. WHERE: check_statement_integrity."
+        )

@@ -10,13 +10,69 @@ de logger original ``harness.orchestrator.task_planner``.
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import harness.orchestrator.task_planner as _pkg
 from harness.memory_rag.compaction import structured_compact
 
 from .models import SubTask, TaskPlan
 from .templates import SUBTASK_TEMPLATES
+
+if TYPE_CHECKING:
+    from harness.orchestrator.scope_analyzer import ScopeAnalyzer
+
+_STACK_KEYWORDS: dict[str, str] = {
+    "rust": "Rust",
+    "go": "Go",
+    "golang": "Go",
+    "python": "Python",
+    "typescript": "TypeScript",
+    "javascript": "JavaScript",
+    "react": "React",
+    "svelte": "Svelte",
+    "vue": "Vue.js",
+}
+
+_FRAMEWORK_KEYWORDS: dict[str, str] = {
+    "axum": "Axum",
+    "actix": "Actix-web",
+    "django": "Django",
+    "flask": "Flask",
+    "fastapi": "FastAPI",
+    "spring": "Spring Boot",
+    "next": "Next.js",
+    "express": "Express.js",
+    "gin": "Gin",
+}
+
+_DOMAIN_KEYWORDS: dict[str, str] = {
+    "trading": "trading cuantitativo",
+    "web": "web",
+    "api": "API",
+    "mobile": "móvil",
+    "cli": "CLI",
+    "database": "base de datos",
+    "ml": "machine learning",
+    "ai": "inteligencia artificial",
+    "blockchain": "blockchain",
+    "security": "seguridad",
+}
+
+
+def _match_first_keyword(msg_lower: str, mapping: dict[str, str]) -> str:
+    """Devuelve el primer valor cuyo keyword aparece en el mensaje.
+
+    Args:
+        msg_lower: Mensaje en minusculas.
+        mapping: Mapa keyword -> nombre canonico en orden de preferencia.
+
+    Returns:
+        Nombre detectado o cadena vacia si ninguno coincide.
+    """
+    for keyword, name in mapping.items():
+        if keyword in msg_lower:
+            return name
+    return ""
 
 
 class TaskPlanner:
@@ -44,7 +100,7 @@ class TaskPlanner:
     def __init__(self) -> None:
         self._counter: int = 0
         self._injector = None  # Lazy import
-        self._scope_analyzer = None  # Lazy import
+        self._scope_analyzer: ScopeAnalyzer | None = None  # Lazy import
 
     def _get_injector(self):
         """Lazy import de ContextInjector para evitar circular imports."""
@@ -53,7 +109,7 @@ class TaskPlanner:
             self._injector = ContextInjector(always_inject=True)
         return self._injector
 
-    def _get_scope_analyzer(self):
+    def _get_scope_analyzer(self) -> ScopeAnalyzer:
         """Lazy import de ScopeAnalyzer para evitar circular imports."""
         if self._scope_analyzer is None:
             from harness.orchestrator.scope_analyzer import ScopeAnalyzer
@@ -80,47 +136,55 @@ class TaskPlanner:
         Returns:
             A TaskPlan with subtasks organized for DAG execution.
         """
-        import uuid
         msg_lower = message.lower()
-
-        # --- 1. Detect template ---
         template_name, template = self._detect_template(msg_lower)
-
-        # --- 2. Extract specifics from message ---
         specifics = self._extract_specifics(message)
+        self._compact_specifics_context(specifics)
+        template_name, template = self._apply_dynamic_scaling(
+            template_name, template, message,
+        )
+        subtasks = self._build_subtasks(template, specifics, template_name)
+        return self._finalize_plan(message, template_name, template, subtasks)
 
-        # Compactar contexto (Token Economics - ADR-0018)
+    def _compact_specifics_context(
+        self, specifics: dict[str, Any],
+    ) -> None:
+        """Compacta el contexto del plan si supera 500 caracteres."""
         agent_context = specifics.get("context", "")
         if agent_context and len(agent_context) > 500:
             agent_context = structured_compact(agent_context, budget_ratio=0.6)
             specifics["context"] = agent_context
 
-        # --- 3. DYNAMIC SCALING: si es swarm_default, analizar alcance ---
-        if template_name == "swarm_default":
-            analyzer = self._get_scope_analyzer()
-            scope = analyzer.analyze(message)
-            template_name = analyzer.get_template_name(scope)
-            subtask_dicts = analyzer.generate_subtasks(scope)
-            template = {"description": f"dynamic_{scope.level}", "subtasks": subtask_dicts}
+    def _apply_dynamic_scaling(
+        self, template_name: str, template: dict[str, Any], message: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Aplica escalado dinamico por alcance si el template es swarm_default."""
+        if template_name != "swarm_default":
+            return template_name, template
+        analyzer = self._get_scope_analyzer()
+        scope = analyzer.analyze(message)
+        template_name = analyzer.get_template_name(scope)
+        subtask_dicts = analyzer.generate_subtasks(scope)
+        template = {"description": f"dynamic_{scope.level}", "subtasks": subtask_dicts}
+        return template_name, template
 
-        # --- 4. Build subtasks from template ---
+    def _build_subtasks(
+        self,
+        template: dict[str, Any],
+        specifics: dict[str, Any],
+        template_name: str,
+    ) -> list[SubTask]:
+        """Construye las subtasks del template con descripcion personalizada."""
         subtasks: list[SubTask] = []
         idx_to_id: dict[int, str] = {}
         for idx, tpl in enumerate(template["subtasks"]):
             self._counter += 1
             subtask_id = f"st-{self._counter}"
             idx_to_id[idx] = subtask_id
-            # dep value is the template index of the dependency
             dep_ids = [idx_to_id[dep] for dep in tpl["deps"] if dep in idx_to_id]
-
-            description = self._customize_description(
-                tpl["description"], specifics
-            )
-
-            # Inyectar estandares en la descripcion (ContextInjector)
+            description = self._customize_description(tpl["description"], specifics)
             injector = self._get_injector()
             injected_desc = injector.inject(description, agent_role=tpl["agent"])
-
             subtasks.append(SubTask(
                 id=subtask_id,
                 agent=tpl["agent"],
@@ -132,68 +196,76 @@ class TaskPlanner:
                     template_name, tpl.get("confidence_impact", "neutral")
                 ),
             ))
+        return subtasks
 
+    def _finalize_plan(
+        self,
+        message: str,
+        template_name: str,
+        template: dict[str, Any],
+        subtasks: list[SubTask],
+    ) -> TaskPlan:
+        """Crea el TaskPlan con session_id y registra el resumen del plan."""
+        import uuid
         plan = TaskPlan(
             session_id=str(uuid.uuid4())[:8],
             original_message=message,
             subtasks=subtasks,
             template_name=template_name,
         )
-
         _pkg.logger.info(
             "Plan %s [%s]: %s — %d subtasks en %d niveles",
             plan.session_id, template_name, template["description"],
             len(plan.subtasks), len(plan.get_levels()),
         )
-
         return plan
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
 
-    def _detect_template(self, msg_lower: str) -> tuple:
-        """
-        Detect the best matching template for a message.
-
-        OPTIMIZACION SWISS WATCH:
-        - "swarm_default" tiene prioridad para tareas de implementacion (maximo paralelismo)
-        - Si hay keywords claras de implementacion, usa SWARM
-        - Fallback a general template que tambien tiene multi-agente paralelo
+    def _detect_template(
+        self, msg_lower: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Detecta el template mas adecuado para un mensaje.
 
         Returns:
-            Tuple of (template_name, template_dict).
+            Tupla (template_name, template_dict).
         """
-        best_score = 0
-        best_name = "general"
-        best_template = SUBTASK_TEMPLATES["general"]
+        specific = self._match_specific_template(msg_lower)
+        if specific is not None:
+            return specific
+        swarm_triggers = SUBTASK_TEMPLATES["swarm_default"].get("triggers", [])
+        swarm_score = sum(1 for t in swarm_triggers if t in msg_lower)
+        if swarm_score >= 1:
+            _pkg.logger.debug("SWARM DINAMICO (score=%d)", swarm_score)
+            return "swarm_default", SUBTASK_TEMPLATES["swarm_default"]
+        return self._best_scored_template(msg_lower)
 
-        # Fase 1: Buscar template especifico (fix_bug, research, etc.)
-        # Umbral ALTO (>3) para que solo tareas MUY especificas activen templates concretos.
-        # Por defecto, TODO va a swarm_default (que escala dinamicamente segun alcance).
+    def _match_specific_template(
+        self, msg_lower: str,
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Busca un template especifico con umbral alto (>=3 keywords)."""
         for name, tpl in SUBTASK_TEMPLATES.items():
             triggers = tpl.get("triggers", [])
             if not triggers or name in ("swarm_default", "general"):
                 continue
             score = sum(1 for t in triggers if t in msg_lower)
-            # Umbral 3+ keywords para template especifico (antes era 2)
             if score >= 3:
                 _pkg.logger.debug("Specific template %s selected (score=%d)", name, score)
                 return name, tpl
+        return None
 
-        # Fase 2: Si no hay template especifico -> SWARM DINAMICO (escala segun alcance)
-        # Cualquier mensaje con al menos 1 keyword de implementacion activa el escalado
-        swarm_triggers = SUBTASK_TEMPLATES["swarm_default"].get("triggers", [])
-        swarm_score = sum(1 for t in swarm_triggers if t in msg_lower)
-        if swarm_score >= 1:  # Solo 1 keyword y va a dinamico
-            _pkg.logger.debug("SWARM DINAMICO (score=%d)", swarm_score)
-            return "swarm_default", SUBTASK_TEMPLATES["swarm_default"]
-
+    def _best_scored_template(
+        self, msg_lower: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Elige el template con mayor score de triggers (fallback general)."""
+        best_score = 0
+        best_name = "general"
+        best_template = SUBTASK_TEMPLATES["general"]
         for name, tpl in SUBTASK_TEMPLATES.items():
             triggers = tpl.get("triggers", [])
-            if not triggers:
-                continue
-            if name in ("swarm_default",):
+            if not triggers or name == "swarm_default":
                 continue
             score = sum(1 for t in triggers if t in msg_lower)
             if score > best_score:
@@ -201,83 +273,29 @@ class TaskPlanner:
                 best_name = name
                 best_template = tpl
                 _pkg.logger.debug("Template %s score=%d", name, score)
-
         return best_name, best_template
 
-    def _extract_specifics(self, message: str) -> dict:
-        """
-        Extract specifics from the message to customize subtasks.
+    def _extract_specifics(self, message: str) -> dict[str, Any]:
+        """Extrae stack, framework, dominio y contexto del mensaje.
 
-        Detects:
-          - Stack/language (Rust, Go, Python, etc.)
-          - Framework (axum, django, actix, etc.)
-          - Domain (trading, web, mobile, etc.)
-          - Context hints
+        Args:
+            message: Mensaje del usuario.
 
         Returns:
-            Dict with 'stack', 'framework', 'domain', 'context'.
+            Dict con 'stack', 'framework', 'domain' y 'context'.
         """
         msg_lower = message.lower()
-        specifics: dict = {
-            "stack": "",
-            "framework": "",
-            "domain": "",
+        specifics: dict[str, Any] = {
+            "stack": _match_first_keyword(msg_lower, _STACK_KEYWORDS),
+            "framework": _match_first_keyword(msg_lower, _FRAMEWORK_KEYWORDS),
+            "domain": _match_first_keyword(msg_lower, _DOMAIN_KEYWORDS),
             "context": "",
         }
+        specifics["context"] = self._build_context_summary(specifics)
+        return specifics
 
-        # Stack detection
-        stacks = {
-            "rust": "Rust",
-            "go": "Go",
-            "golang": "Go",
-            "python": "Python",
-            "typescript": "TypeScript",
-            "javascript": "JavaScript",
-            "react": "React",
-            "svelte": "Svelte",
-            "vue": "Vue.js",
-        }
-        for keyword, name in stacks.items():
-            if keyword in msg_lower:
-                specifics["stack"] = name
-                break
-
-        # Framework detection
-        frameworks = {
-            "axum": "Axum",
-            "actix": "Actix-web",
-            "django": "Django",
-            "flask": "Flask",
-            "fastapi": "FastAPI",
-            "spring": "Spring Boot",
-            "next": "Next.js",
-            "express": "Express.js",
-            "gin": "Gin",
-        }
-        for keyword, name in frameworks.items():
-            if keyword in msg_lower:
-                specifics["framework"] = name
-                break
-
-        # Domain detection
-        domains = {
-            "trading": "trading cuantitativo",
-            "web": "web",
-            "api": "API",
-            "mobile": "móvil",
-            "cli": "CLI",
-            "database": "base de datos",
-            "ml": "machine learning",
-            "ai": "inteligencia artificial",
-            "blockchain": "blockchain",
-            "security": "seguridad",
-        }
-        for keyword, name in domains.items():
-            if keyword in msg_lower:
-                specifics["domain"] = name
-                break
-
-        # Build context string
+    def _build_context_summary(self, specifics: dict[str, Any]) -> str:
+        """Construye el resumen de contexto con stack/framework/dominio."""
         parts = []
         if specifics["stack"]:
             parts.append(f"Stack: {specifics['stack']}")
@@ -285,9 +303,7 @@ class TaskPlanner:
             parts.append(f"Framework: {specifics['framework']}")
         if specifics["domain"]:
             parts.append(f"Dominio: {specifics['domain']}")
-        specifics["context"] = ". ".join(parts) if parts else ""
-
-        return specifics
+        return ". ".join(parts) if parts else ""
 
     def _customize_description(self, description: str, specifics: dict) -> str:
         """Inject specifics into a subtask description."""

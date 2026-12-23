@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Constantes (MAG)
@@ -57,6 +58,78 @@ class SkillContract:
     invariants: tuple[str, ...] = ()
 
 
+def _parse_spec_json(spec_path: Path) -> dict[str, Any]:
+    """Lee y parsea el JSON del contrato con errores legibles.
+
+    Args:
+        spec_path: Ruta del archivo SKILL.spec.json.
+
+    Returns:
+        Objeto JSON ya parseado.
+
+    Raises:
+        ValueError: Si el JSON es invalido.
+        TypeError: Si el JSON no es un objeto.
+    """
+    try:
+        raw = json.loads(spec_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"WHAT: SKILL.spec.json no es JSON valido en {spec_path}"
+            f"WHY: {exc.msg} en linea {exc.lineno} columna {exc.colno}"
+            f"WHERE: load_skill_contract() <- {spec_path}"
+        ) from exc
+    if not isinstance(raw, dict):
+        raise TypeError(
+            f"WHAT: SKILL.spec.json debe ser un objeto JSON"
+            f"WHY: se recibio {type(raw).__name__}"
+            f"WHERE: load_skill_contract() <- {spec_path}"
+        )
+    return raw
+
+
+def _validate_required_spec_keys(raw: dict[str, Any], spec_path: Path) -> None:
+    """Valida que el contrato incluya las claves obligatorias.
+
+    Args:
+        raw: Objeto JSON del contrato.
+        spec_path: Ruta del spec (para el mensaje de error).
+
+    Raises:
+        ValueError: Si falta alguna clave obligatoria.
+    """
+    required = ("name", "preconditions", "postconditions", "failing_test")
+    missing = [key for key in required if key not in raw]
+    if missing:
+        raise ValueError(
+            f"WHAT: campos obligatorios ausentes en {spec_path}: {missing}"
+            f"WHY: el contrato SDD exige pre/postcondiciones y failing_test"
+            f"WHERE: load_skill_contract() <- {spec_path}"
+        )
+
+
+def _build_contract(raw: dict[str, Any]) -> SkillContract:
+    """Construye un SkillContract a partir del dict JSON ya validado.
+
+    Args:
+        raw: Dict con los campos del SKILL.spec.json.
+
+    Returns:
+        SkillContract con los campos convertidos a sus tipos finales.
+    """
+    contract_data = raw.get("contract", {})
+    return SkillContract(
+        name=str(raw["name"]),
+        version=str(raw.get("version", _SPEC_VERSION)),
+        description=str(raw.get("description", "")),
+        contract=contract_data if isinstance(contract_data, dict) else {},
+        preconditions=tuple(str(item) for item in raw["preconditions"]),
+        postconditions=tuple(str(item) for item in raw["postconditions"]),
+        failing_test=str(raw["failing_test"]),
+        invariants=tuple(str(item) for item in raw.get("invariants", ())),
+    )
+
+
 def load_skill_contract(skill_dir: Path) -> SkillContract | None:
     """Carga y parsea SKILL.spec.json de un directorio de skill.
 
@@ -75,38 +148,9 @@ def load_skill_contract(skill_dir: Path) -> SkillContract | None:
     spec_path = skill_dir / _SPEC_FILENAME
     if not spec_path.exists():
         return None
-    try:
-        raw = json.loads(spec_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            f"WHAT: SKILL.spec.json no es JSON valido en {spec_path}"
-            f"WHY: {exc.msg} en linea {exc.lineno} columna {exc.colno}"
-            f"WHERE: load_skill_contract() <- {spec_path}"
-        ) from exc
-    if not isinstance(raw, dict):
-        raise TypeError(
-            f"WHAT: SKILL.spec.json debe ser un objeto JSON"
-            f"WHY: se recibio {type(raw).__name__}"
-            f"WHERE: load_skill_contract() <- {spec_path}"
-        )
-    required = ("name", "preconditions", "postconditions", "failing_test")
-    missing = [key for key in required if key not in raw]
-    if missing:
-        raise ValueError(
-            f"WHAT: campos obligatorios ausentes en {spec_path}: {missing}"
-            f"WHY: el contrato SDD exige pre/postcondiciones y failing_test"
-            f"WHERE: load_skill_contract() <- {spec_path}"
-        )
-    return SkillContract(
-        name=str(raw["name"]),
-        version=str(raw.get("version", _SPEC_VERSION)),
-        description=str(raw.get("description", "")),
-        contract=raw.get("contract", {}) if isinstance(raw.get("contract"), dict) else {},
-        preconditions=tuple(str(item) for item in raw["preconditions"]),
-        postconditions=tuple(str(item) for item in raw["postconditions"]),
-        failing_test=str(raw["failing_test"]),
-        invariants=tuple(str(item) for item in raw.get("invariants", ())),
-    )
+    raw = _parse_spec_json(spec_path)
+    _validate_required_spec_keys(raw, spec_path)
+    return _build_contract(raw)
 
 
 def _resolve_failing_test(skill_dir: Path, failing_test: str) -> Path:
@@ -124,6 +168,50 @@ def _resolve_failing_test(skill_dir: Path, failing_test: str) -> Path:
     return candidate if candidate.exists() else _REPO_ROOT / path_part
 
 
+def _description_and_conditions_errors(
+    contract: SkillContract, skill_dir: Path
+) -> list[str]:
+    """Valida descripcion, precondiciones y postcondiciones del contrato.
+
+    Args:
+        contract: Contrato a validar.
+        skill_dir: Directorio del skill.
+
+    Returns:
+        Lista de errores encontrados en esos campos.
+    """
+    errors: list[str] = []
+    if len(contract.description) > _MAX_DESCRIPTION_CHARS:
+        errors.append(
+            f"{skill_dir.name}: spec description excede {_MAX_DESCRIPTION_CHARS} chars"
+        )
+    if not contract.preconditions:
+        errors.append(f"{skill_dir.name}: spec sin preconditions (obligatorias)")
+    if not contract.postconditions:
+        errors.append(f"{skill_dir.name}: spec sin postconditions (obligatorias)")
+    return errors
+
+
+def _failing_test_errors(contract: SkillContract, skill_dir: Path) -> list[str]:
+    """Valida la declaracion y existencia del failing_test del contrato.
+
+    Args:
+        contract: Contrato a validar.
+        skill_dir: Directorio del skill.
+
+    Returns:
+        Lista de errores encontrados en failing_test.
+    """
+    if not contract.failing_test:
+        return [f"{skill_dir.name}: spec sin failing_test (Ley de Hierro ADR-0047)"]
+    if not _resolve_failing_test(skill_dir, contract.failing_test).exists():
+        return [(
+            f"{skill_dir.name}: failing_test {contract.failing_test!r} no existe "
+            f"(debe fallar inicialmente, luego el skill lo hace pasar)"
+        )]
+    return []
+
+
 def validate_contract(contract: SkillContract | None, skill_dir: Path) -> list[str]:
     """Valida la estructura de un contrato SDD.
 
@@ -139,21 +227,8 @@ def validate_contract(contract: SkillContract | None, skill_dir: Path) -> list[s
     errors: list[str] = []
     if not contract.name:
         errors.append(f"{skill_dir.name}: spec 'name' vacio")
-    if len(contract.description) > _MAX_DESCRIPTION_CHARS:
-        errors.append(
-            f"{skill_dir.name}: spec description excede {_MAX_DESCRIPTION_CHARS} chars"
-        )
-    if not contract.preconditions:
-        errors.append(f"{skill_dir.name}: spec sin preconditions (obligatorias)")
-    if not contract.postconditions:
-        errors.append(f"{skill_dir.name}: spec sin postconditions (obligatorias)")
-    if not contract.failing_test:
-        errors.append(f"{skill_dir.name}: spec sin failing_test (Ley de Hierro ADR-0047)")
-    elif not _resolve_failing_test(skill_dir, contract.failing_test).exists():
-        errors.append(
-            f"{skill_dir.name}: failing_test {contract.failing_test!r} no existe "
-            f"(debe fallar inicialmente, luego el skill lo hace pasar)"
-        )
+    errors.extend(_description_and_conditions_errors(contract, skill_dir))
+    errors.extend(_failing_test_errors(contract, skill_dir))
     contract_dict = contract.contract
     if "input" not in contract_dict or "output" not in contract_dict:
         errors.append(

@@ -18,11 +18,21 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger("harness.orchestrator.structured_enforcer")
 
 #: Regex para extraer JSON de fences markdown u otros envoltorios.
 _JSON_EXTRACT_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+
+_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
+    "string": lambda v: isinstance(v, str),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "object": lambda v: isinstance(v, dict),
+    "array": lambda v: isinstance(v, list),
+}
 
 
 class StructuredEnforcementError(Exception):
@@ -68,24 +78,46 @@ def _validate(
     for field in required:
         if field not in data:
             return f"falta el campo requerido '{field}'"
+    return _validate_properties(data, properties)
+
+
+def _validate_properties(
+    data: dict[str, Any], properties: dict[str, Any],
+) -> str | None:
+    """Valida cada propiedad presente en los datos contra su spec.
+
+    Args:
+        data: Objeto JSON validado.
+        properties: Mapa de propiedades del schema.
+
+    Returns:
+        Descripcion del primer error o None si todas son validas.
+    """
     for field, spec in properties.items():
         if field not in data:
             continue
-        expected = spec.get("type")
-        value = data[field]
-        type_ok = {
-            "string": lambda v: isinstance(v, str),
-            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
-            "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
-            "boolean": lambda v: isinstance(v, bool),
-            "object": lambda v: isinstance(v, dict),
-            "array": lambda v: isinstance(v, list),
-        }.get(expected, lambda v: True)(value)
-        if not type_ok:
-            return f"campo '{field}' debe ser {expected} (se recibio {type(value).__name__})"
-        minimum = spec.get("minimum")
-        if minimum is not None and isinstance(value, (int, float)) and value < minimum:
-            return f"campo '{field}' debe ser >= {minimum} (se recibio {value})"
+        error = _validate_property(field, spec, data[field])
+        if error is not None:
+            return error
+    return None
+
+
+def _validate_property(
+    field: str, spec: dict[str, Any], value: object,
+) -> str | None:
+    """Valida el tipo y minimo de una propiedad concreta.
+
+    Returns:
+        Descripcion del error o None si la propiedad es valida.
+    """
+    expected = spec.get("type")
+    checker = _TYPE_CHECKS.get(expected) if isinstance(expected, str) else None
+    type_ok = checker(value) if checker is not None else True
+    if not type_ok:
+        return f"campo '{field}' debe ser {expected} (se recibio {type(value).__name__})"
+    minimum = spec.get("minimum")
+    if minimum is not None and isinstance(value, (int, float)) and value < minimum:
+        return f"campo '{field}' debe ser >= {minimum} (se recibio {value})"
     return None
 
 
@@ -130,20 +162,15 @@ def enforce_schema(
     """Obtiene un dict conforme al schema con retries con feedback.
 
     Args:
-        retry_fn: (feedback) -> raw del modelo. Primer call usa feedback
-            de instruccion; los siguientes llevan el error concreto.
+        retry_fn: (feedback) -> raw del modelo.
         schema: JSON schema simplificado (type/required/properties/minimum).
         max_retries: Intentos adicionales tras el primero.
         instruction: Feedback inicial (prompt de formato).
-        strict_keys: True rechaza keys fuera del schema (boundary guard,
-            ADR-0076: 200 OK con keys trojan = deadlock).
+        strict_keys: True rechaza keys fuera del schema.
 
     Returns:
-        Dict validado.
-
-    Raises:
-        ValueError: Si schema vacio (WHAT+WHY+WHERE).
-        StructuredEnforcementError: Si tras los retries no valida.
+        Dict validado (lanza ValueError si schema vacio o
+        StructuredEnforcementError tras agotar los retries).
     """
     if not schema:
         raise ValueError(
@@ -151,27 +178,54 @@ def enforce_schema(
             "WHY: sin schema no hay contrato que validar. "
             "WHERE: enforce_schema"
         )
+    return _attempt_validation(
+        retry_fn, schema, max_retries, instruction, strict_keys
+    )
+
+
+def _attempt_validation(
+    retry_fn: Callable[[str], str],
+    schema: dict[str, Any],
+    max_retries: int,
+    instruction: str,
+    strict_keys: bool,
+) -> dict[str, Any]:
+    """Intenta validar la salida con feedback hasta agotar max_retries."""
     feedback = instruction
     attempts = max_retries + 1
     last_error = "sin intentos"
     for attempt in range(attempts):
-        raw = retry_fn(feedback)
-        candidate = _extract_json(str(raw))
-        try:
-            data = json.loads(candidate)
-        except json.JSONDecodeError as exc:
-            last_error = f"JSON malformado: {exc}"
-            feedback = f"{instruction} Error: {last_error}"
-            logger.warning("structured_enforcer: intento %d fallo: %s", attempt + 1, last_error)
-            continue
-        error = _validate(data, schema, strict_keys=strict_keys)
-        if error is None:
+        data, error = _run_attempt(retry_fn, feedback, schema, strict_keys)
+        if data is not None:
             return data
-        last_error = error
-        feedback = f"{instruction} Error: {error}"
-        logger.warning("structured_enforcer: intento %d fallo: %s", attempt + 1, error)
+        last_error = error or "error desconocido"
+        feedback = f"{instruction} Error: {last_error}"
+        logger.warning("structured_enforcer: intento %d fallo: %s", attempt + 1, last_error)
     raise StructuredEnforcementError(
         f"WHAT: salida no conforme al schema tras {attempts} intentos ({last_error}). "
         "WHY: el schema define el contrato machine-readable del orquestador. "
         "WHERE: enforce_schema"
     )
+
+
+def _run_attempt(
+    retry_fn: Callable[[str], str],
+    feedback: str,
+    schema: dict[str, Any],
+    strict_keys: bool,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Ejecuta un intento: llama al modelo, parsea JSON y valida.
+
+    Returns:
+        Tupla (data, error); data es None si hubo fallo.
+    """
+    raw = retry_fn(feedback)
+    candidate = _extract_json(str(raw))
+    try:
+        data = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        return None, f"JSON malformado: {exc}"
+    error = _validate(data, schema, strict_keys=strict_keys)
+    if error is not None:
+        return None, error
+    return data, None

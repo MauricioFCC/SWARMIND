@@ -214,6 +214,25 @@ class AgentGovernanceBoard:
             ValueError: Si ``rationale`` está vacío o la confianza sale de
                 rango: una decisión sin justificación no es defendible.
         """
+        self._validate_decision(rationale, confidence)
+        record = GovernanceDecisionRecord(
+            timestamp=time.time(), action=action, chosen=chosen,
+            rationale=rationale, confidence=confidence,
+        )
+        self._decisions.append(record)
+        return record
+
+    @staticmethod
+    def _validate_decision(rationale: str, confidence: float) -> None:
+        """Valida rationale no vacio y confianza en rango [0.0, 1.0].
+
+        Args:
+            rationale: Justificacion de la decision.
+            confidence: Confianza declarada.
+
+        Raises:
+            ValueError: Si rationale esta vacio o confidence sale de rango.
+        """
         if not rationale.strip():
             raise ValueError(
                 "WHAT: rationale vacío en decisión de gobernanza. "
@@ -227,15 +246,6 @@ class AgentGovernanceBoard:
                 "WHY: debe estar en [0.0, 1.0]. "
                 "WHERE: AgentGovernanceBoard.record_decision()"
             )
-        record = GovernanceDecisionRecord(
-            timestamp=time.time(),
-            action=action,
-            chosen=chosen,
-            rationale=rationale,
-            confidence=confidence,
-        )
-        self._decisions.append(record)
-        return record
 
     def emit_event(self, event_name: str, payload: dict[str, Any]) -> None:
         """Propaga un evento a todos los monitores registrados.
@@ -270,29 +280,48 @@ class AgentGovernanceBoard:
         authority_ok = len(self._kill_switches) > 0
         defense_ok = len(self._decisions) > 0
         visibility_ok = len(self._monitors) > 0
-        procedure = self._procedure
-        response_ok = bool(
-            procedure is not None
-            and procedure.owner.strip()
-            and procedure.runbook_ref.strip()
-            and procedure.spokesperson.strip()
-        )
+        response_ok = self._response_procedure_ok()
         return FourQuestionsReport(
             authority_ok=authority_ok,
             defense_ok=defense_ok,
             visibility_ok=visibility_ok,
             response_ok=response_ok,
-            details={
-                "authority": (
-                    f"{len(self._kill_switches)} kill-switch(es): "
-                    f"{sorted(self._kill_switches)}"
-                ),
-                "defense": f"{len(self._decisions)} decisión(es) auditadas",
-                "visibility": f"{len(self._monitors)} monitor(es) activo(s)",
-                "response": (
-                    "procedimiento completo"
-                    if response_ok
-                    else "procedimiento ausente o incompleto"
-                ),
-            },
+            details=self._four_questions_details(response_ok),
         )
+
+    def _response_procedure_ok(self) -> bool:
+        """Indica si el procedimiento de incidentes esta completo.
+
+        Returns:
+            True si hay procedimiento con owner, runbook y portavoz no vacios.
+        """
+        procedure = self._procedure
+        return bool(
+            procedure is not None
+            and procedure.owner.strip()
+            and procedure.runbook_ref.strip()
+            and procedure.spokesperson.strip()
+        )
+
+    def _four_questions_details(self, response_ok: bool) -> dict[str, str]:
+        """Construye los detalles legibles por pregunta de gobernanza.
+
+        Args:
+            response_ok: Si el procedimiento de respuesta es valido.
+
+        Returns:
+            Mapa con el detalle textual de cada pregunta.
+        """
+        return {
+            "authority": (
+                f"{len(self._kill_switches)} kill-switch(es): "
+                f"{sorted(self._kill_switches)}"
+            ),
+            "defense": f"{len(self._decisions)} decisión(es) auditadas",
+            "visibility": f"{len(self._monitors)} monitor(es) activo(s)",
+            "response": (
+                "procedimiento completo"
+                if response_ok
+                else "procedimiento ausente o incompleto"
+            ),
+        }

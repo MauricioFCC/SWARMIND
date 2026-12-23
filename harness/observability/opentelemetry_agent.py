@@ -143,14 +143,100 @@ class AgentTracer:
         """
         if not self._enabled:
             return None
-        span_attributes: dict[str, Any] = {
-            ATTR_PROVIDER: provider,
-            ATTR_SYSTEM: provider,
-            ATTR_MODEL: model if model is not None else "unknown",
-        }
-        if attributes:
-            span_attributes.update(attributes)
+        span_attributes = _build_genai_attributes(provider, model, attributes)
         return self._tracer.start_as_current_span(operation, attributes=span_attributes)
+
+
+def _build_genai_attributes(
+    provider: str, model: str | None, attributes: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Construye los atributos GenAI de un span.
+
+    Args:
+        provider: Proveedor del modelo (se emite como provider y system).
+        model: Modelo usado; ``"unknown"`` si es None.
+        attributes: Atributos adicionales a fusionar.
+
+    Returns:
+        Dict de atributos listo para el span.
+    """
+    span_attributes: dict[str, Any] = {
+        ATTR_PROVIDER: provider,
+        ATTR_SYSTEM: provider,
+        ATTR_MODEL: model if model is not None else "unknown",
+    }
+    if attributes:
+        span_attributes.update(attributes)
+    return span_attributes
+
+
+def _record_span_success(span: Any, result: Any) -> None:
+    """Marca exito en el span y emite tokens de uso si existen.
+
+    Args:
+        span: Span activo de OpenTelemetry.
+        result: Resultado de la funcion decorada.
+    """
+    span.set_attribute("agent.success", True)
+    usage = _extract_token_usage(result)
+    if "input_tokens" in usage:
+        span.set_attribute(ATTR_INPUT_TOKENS, usage["input_tokens"])
+    if "output_tokens" in usage:
+        span.set_attribute(ATTR_OUTPUT_TOKENS, usage["output_tokens"])
+
+
+def _run_traced(
+    func: Callable[..., Any], agent_type: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> Any:
+    """Ejecuta la funcion decorada dentro de un span GenAI.
+
+    Args:
+        func: Funcion decorada.
+        agent_type: Tipo de agente.
+        args: Argumentos posicionales.
+        kwargs: Argumentos nombrados.
+
+    Returns:
+        Resultado de la funcion decorada.
+
+    Raises:
+        Exception: Propaga cualquier error registrado en el span.
+    """
+    tracer = AgentTracer()
+    if not tracer.enabled:
+        return func(*args, **kwargs)
+    attrs = {"agent.id": agent_type, "agent.type": agent_type, "agent.delegation_depth": 1}
+    with tracer.start_genai_span(
+        operation="invoke_agent",
+        model=kwargs.get("model"),
+        provider=GENAI_PROVIDER,
+        attributes=attrs,
+    ) as span:
+        return _execute_with_span(func, span, args, kwargs)
+
+
+def _execute_with_span(
+    func: Callable[..., Any], span: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> Any:
+    """Ejecuta ``func`` registrando exito o error en el span.
+
+    Args:
+        func: Funcion decorada.
+        span: Span GenAI activo.
+        args: Argumentos posicionales.
+        kwargs: Argumentos nombrados.
+
+    Returns:
+        Resultado de la funcion decorada.
+    """
+    try:
+        result = func(*args, **kwargs)
+        _record_span_success(span, result)
+        return result
+    except Exception as e:
+        span.set_attribute("agent.success", False)
+        span.set_attribute("agent.error", str(e))
+        raise
 
 
 def _extract_token_usage(result: Any) -> dict[str, Any]:
@@ -185,6 +271,25 @@ def _extract_token_usage(result: Any) -> dict[str, Any]:
     return {}
 
 
+def _make_agent_decorator(agent_type: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Construye el decorador de tracing para un tipo de agente.
+
+    Args:
+        agent_type: Tipo de agente.
+
+    Returns:
+        Decorador que envuelve funciones con tracing GenAI.
+    """
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        """Envuelve la funcion con tracing GenAI."""
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            """Ejecuta ``func`` con tracing GenAI activo."""
+            return _run_traced(func, agent_type, args, kwargs)
+        return wrapper
+    return decorator
+
+
 def trace_agent(agent_type: str, action: str = "execute"):
     """
     Decorador para trazar automaticamente llamadas de agentes.
@@ -203,36 +308,4 @@ def trace_agent(agent_type: str, action: str = "execute"):
     Raises:
         Cualquier excepcion lanzada por la funcion decorada, registrada en el span.
     """
-    def decorator(func: Callable) -> Callable:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            tracer = AgentTracer()
-            if not tracer.enabled:
-                return func(*args, **kwargs)
-
-            attrs = {
-                "agent.id": agent_type,
-                "agent.type": agent_type,
-                "agent.delegation_depth": 1,
-            }
-            with tracer.start_genai_span(
-                operation="invoke_agent",
-                model=kwargs.get("model"),
-                provider=GENAI_PROVIDER,
-                attributes=attrs,
-            ) as span:
-                try:
-                    result = func(*args, **kwargs)
-                    span.set_attribute("agent.success", True)
-                    usage = _extract_token_usage(result)
-                    if "input_tokens" in usage:
-                        span.set_attribute(ATTR_INPUT_TOKENS, usage["input_tokens"])
-                    if "output_tokens" in usage:
-                        span.set_attribute(ATTR_OUTPUT_TOKENS, usage["output_tokens"])
-                    return result
-                except Exception as e:
-                    span.set_attribute("agent.success", False)
-                    span.set_attribute("agent.error", str(e))
-                    raise
-        return wrapper
-    return decorator
+    return _make_agent_decorator(agent_type)

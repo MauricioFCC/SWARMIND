@@ -217,28 +217,53 @@ class _SearchMixin:
             collection: Nombre de la coleccion.
             top_k: Maximo resultados a solicitar.
             filters: Filtros de metadatos.
-
         Returns:
             Lista de FederatedResult desde este backend.
-
         Raises:
             RuntimeError: Si falla la operacion en el backend.
         """
         try:
             results: list[SearchResult] = adapter.search(
-                collection=collection,
-                vector=vector,
-                top_k=top_k,
-                filters=filters,
+                collection=collection, vector=vector, top_k=top_k, filters=filters,
             )
         except Exception as exc:
-            raise RuntimeError(
-                f"Error en backend '{backend_name}' buscando en coleccion "
-                f"'{collection}': {exc}. "
-                f"WHY: fallo en VectorStoreAdapter.search. "
-                f"WHERE: FederatedVectorSearch._search_backend"
-            ) from exc
+            raise self._backend_runtime_error(backend_name, collection, exc) from exc
+        return self._to_federated(backend_name, results)
 
+    @staticmethod
+    def _backend_runtime_error(
+        backend_name: str, collection: str, exc: Exception
+    ) -> RuntimeError:
+        """Construye el RuntimeError de fallo de backend con contexto.
+
+        Args:
+            backend_name: Nombre identificador del backend.
+            collection: Nombre de la coleccion buscada.
+            exc: Excepcion original del adaptador.
+
+        Returns:
+            ``RuntimeError`` con mensaje WHAT/WHY/WHERE.
+        """
+        return RuntimeError(
+            f"Error en backend '{backend_name}' buscando en coleccion "
+            f"'{collection}': {exc}. "
+            f"WHY: fallo en VectorStoreAdapter.search. "
+            f"WHERE: FederatedVectorSearch._search_backend"
+        )
+
+    @staticmethod
+    def _to_federated(
+        backend_name: str, results: list[SearchResult]
+    ) -> list[FederatedResult]:
+        """Convierte resultados de un adaptador a ``FederatedResult``.
+
+        Args:
+            backend_name: Nombre del backend de origen.
+            results: Resultados crudos del adaptador.
+
+        Returns:
+            Lista de ``FederatedResult`` etiquetados con el backend.
+        """
         federated: list[FederatedResult] = []
         for r in results:
             federated.append(

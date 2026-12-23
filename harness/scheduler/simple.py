@@ -62,18 +62,26 @@ class SimpleScheduler(BaseScheduler, JobStore):
         """
         if name in self._jobs:
             raise ValueError(f"Job '{name}' already exists")
-
         next_run = self._compute_next_run(cron_expr)
         job = ScheduledJob(
-            name=name,
-            cron_expr=cron_expr,
-            task_description=task_description,
-            next_run=next_run,
+            name=name, cron_expr=cron_expr,
+            task_description=task_description, next_run=next_run,
         )
-        self._jobs[name] = job
-        self._save_jobs()
-        _pkg.logger.info("Scheduled job '%s': %s (next run: %s)", name, cron_expr, next_run)
+        self._store_job(job)
         return job
+
+    def _store_job(self, job: ScheduledJob) -> None:
+        """Guarda un job nuevo y registra su alta en el log.
+
+        Args:
+            job: Job a persistir.
+        """
+        self._jobs[job.name] = job
+        self._save_jobs()
+        _pkg.logger.info(
+            "Scheduled job '%s': %s (next run: %s)",
+            job.name, job.cron_expr, job.next_run,
+        )
 
     def remove_job(self, name: str) -> bool:
         """Remove a scheduled job by name.
@@ -126,35 +134,30 @@ class SimpleScheduler(BaseScheduler, JobStore):
         """
         now = datetime.datetime.now(datetime.UTC)
         executed: list[str] = []
-
         for job in list(self._jobs.values()):
-            if not job.enabled:
+            if not job.enabled or not job.next_run:
                 continue
-            if not job.next_run:
+            next_dt = _parse_next_run(job)
+            if next_dt is None:
                 continue
-
-            try:
-                next_dt = datetime.datetime.fromisoformat(job.next_run)
-            except (ValueError, TypeError) as exc:
-                _pkg.logger.debug(
-                    "scheduler: next_run invalido para job '%s' (%r): %s",
-                    job.name,
-                    job.next_run,
-                    exc,
-                )
-                continue
-
             if now >= next_dt:
-                self._execute_job(job)
-                job.run_count += 1
-                job.last_run = now.isoformat()
-                job.next_run = self._compute_next_run(job.cron_expr)
+                self._run_due_job(job, now)
                 executed.append(job.name)
-
         if executed:
             self._save_jobs()
-
         return executed
+
+    def _run_due_job(self, job: ScheduledJob, now: datetime.datetime) -> None:
+        """Ejecuta un job vencido y actualiza su estado de agenda.
+
+        Args:
+            job: Job vencido.
+            now: Momento actual UTC.
+        """
+        self._execute_job(job)
+        job.run_count += 1
+        job.last_run = now.isoformat()
+        job.next_run = self._compute_next_run(job.cron_expr)
 
     def _execute_job(self, job: ScheduledJob) -> None:
         """Execute a single job (log-level only for SimpleScheduler)."""
@@ -192,3 +195,17 @@ class SimpleScheduler(BaseScheduler, JobStore):
         except Exception:  # noqa: BLE001 — loggeado vía _pkg.logger.exception (intención del módulo original)
             _pkg.logger.exception("Scheduler loop error")
             self._running = False
+
+
+def _parse_next_run(job: ScheduledJob) -> datetime.datetime | None:
+    """Parsea ``next_run`` del job o loggea el error de formato."""
+    try:
+        return datetime.datetime.fromisoformat(job.next_run)
+    except (ValueError, TypeError) as exc:
+        _pkg.logger.debug(
+            "scheduler: next_run invalido para job '%s' (%r): %s",
+            job.name,
+            job.next_run,
+            exc,
+        )
+        return None

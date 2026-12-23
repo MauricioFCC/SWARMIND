@@ -56,24 +56,29 @@ class TokenBudgetManager(_SSOTMixin, _SessionTrackingMixin):
         max_sessions: int = 100,
         yaml_path: str | Path | None = None,
     ) -> None:
-        """
-        Inicializa el TokenBudgetManager.
+        """Inicializa el TokenBudgetManager.
 
         Args:
             default_budget: Presupuesto por defecto para nuevas sesiones.
-                Default: 4000 tokens.
             max_sessions: Maximo de sesiones activas simultaneas.
-                Cuando se excede, se elimina la sesion mas antigua.
-                Default: 100.
             yaml_path: Ruta del SSOT de budgets (token_budgets.yaml).
-                Default: ``.opencode/config/token_budgets.yaml`` relativo al
-                repo root. Si el archivo no existe, el manager opera con las
-                constantes historicas.
 
         Raises:
-            ValueError: Si default_budget < 64, max_sessions < 1, o el YAML
-                existe pero esta mal formado o contiene budgets invalidos.
+            ValueError: Si default_budget < 64 o max_sessions < 1.
             TypeError: Si el YAML tiene secciones con tipos incorrectos.
+        """
+        self._validate_limits(default_budget, max_sessions)
+        self._init_budget_state(default_budget, max_sessions, yaml_path)
+
+    def _validate_limits(self, default_budget: int, max_sessions: int) -> None:
+        """Valida los limites minimos de presupuesto y sesiones.
+
+        Args:
+            default_budget: Presupuesto por defecto.
+            max_sessions: Maximo de sesiones simultaneas.
+
+        Raises:
+            ValueError: Si default_budget < 64 o max_sessions < 1.
         """
         if default_budget < 64:
             raise ValueError(
@@ -88,13 +93,21 @@ class TokenBudgetManager(_SSOTMixin, _SessionTrackingMixin):
                 f"WHERE: TokenBudgetManager.__init__"
             )
 
+    def _init_budget_state(
+        self, default_budget: int, max_sessions: int, yaml_path: str | Path | None
+    ) -> None:
+        """Inicializa estado en memoria, carga el SSOT y registra config.
+
+        Args:
+            default_budget: Presupuesto por defecto validado.
+            max_sessions: Maximo de sesiones validado.
+            yaml_path: Ruta del SSOT o None para el path por defecto.
+        """
         self._default_budget = default_budget
         self._max_sessions = max_sessions
-
         # {session_id: (budget_total, tokens_used, timestamp)}
         self._sessions: dict[str, tuple[int, int, float]] = {}
         self._lock = threading.Lock()
-
         # Estado cargado del SSOT (ADR-0040 H6)
         self._budgets_path: Path | None = None
         self._role_budgets: dict[str, dict[str, Any]] = {}
@@ -102,9 +115,8 @@ class TokenBudgetManager(_SSOTMixin, _SessionTrackingMixin):
         self._session_budget: int = DEFAULT_SESSION_BUDGET
         self._compression_threshold: float = DEFAULT_COMPRESSION_THRESHOLD
         self._yaml_loaded = False
-
-        self._load_budget_config(Path(yaml_path) if yaml_path is not None else DEFAULT_TOKEN_BUDGETS_PATH)
-
+        config_path = Path(yaml_path) if yaml_path is not None else DEFAULT_TOKEN_BUDGETS_PATH
+        self._load_budget_config(config_path)
         logger.info(
             "TokenBudgetManager initialized (budget=%d, max_sessions=%d, yaml=%s)",
             default_budget, max_sessions, self._budgets_path or "none",

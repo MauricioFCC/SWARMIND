@@ -45,20 +45,7 @@ class _InspectMixin:
             logger.debug("Directorio de import no existe: %s", self.import_dir)
             return imports
 
-        # RECURSIVO: descubrir todas las BDs en subdirectorios
-        for entry in sorted(import_path.iterdir()):
-            if not entry.is_dir():
-                continue
-            name = entry.name
-            if name.startswith(("_", ".")):
-                continue
-
-            info = probe_db(str(entry))
-            if info is not None:
-                imports.append(info)
-                logger.info("Import detectado: %s (%d colecciones)", name, len(info["collections"]))
-
-        return imports
+        return _scan_import_dirs(import_path)
 
     def detect_format(self, db_path: str) -> dict[str, Any]:
         """
@@ -177,3 +164,30 @@ class _InspectMixin:
                 return f"{size:.1f} {unit}"
             size /= 1024.0
         return f"{size:.1f} TB"
+
+
+def _scan_import_dirs(import_path: Path) -> list[dict[str, Any]]:
+    """Descubre recursivamente las bases LanceDB en subdirectorios de import.
+
+    Args:
+        import_path: Directorio de import existente.
+
+    Returns:
+        Lista de dicts de metadatos de cada base detectada.
+    """
+    imports: list[dict[str, Any]] = []
+    for entry in sorted(import_path.iterdir()):
+        if not entry.is_dir():
+            continue
+        name = entry.name
+        if name.startswith(("_", ".")):
+            continue
+        info = probe_db(str(entry))
+        if info is not None:
+            imports.append(info)
+            logger.info(
+                "Import detectado: %s (%d colecciones)",
+                name,
+                len(info["collections"]),
+            )
+    return imports

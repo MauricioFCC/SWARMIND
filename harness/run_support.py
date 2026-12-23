@@ -97,6 +97,37 @@ _USAGE_LINES: tuple[str, ...] = (
 )
 
 
+def _consume_flag(parsed: dict[str, Any], args: list[str], i: int) -> int:
+    """Procesa args[i], actualiza parsed y retorna el indice siguiente."""
+    arg = args[i]
+    if arg == "--help":
+        parsed["help"] = True
+        return i + 1
+    if arg == "--daemon":
+        parsed["daemon"] = True
+        return i + 1
+    if arg == "--watch":
+        parsed["watch"] = True
+        return i + 1
+    if arg == "--gateway" and i + 1 < len(args):
+        parsed["gateway"] = args[i + 1]
+        return i + 2
+    if arg == "--force-cloud":
+        parsed["force_cloud"] = True
+        return i + 1
+    if arg == "--auto-pilot":
+        parsed["auto_pilot"] = True
+        return i + 1
+    if arg == "--hitl-sensitive":
+        parsed["hitl_sensitive"] = True
+        return i + 1
+    if arg.startswith("!"):
+        parsed["command"] = arg
+        return i + 1
+    parsed["task"] = arg
+    return i + 1
+
+
 def _parse_args() -> dict[str, Any]:
     """Parse CLI arguments, extracting flags and the task string."""
     args = sys.argv[1:]
@@ -111,39 +142,9 @@ def _parse_args() -> dict[str, Any]:
         "task": None,
         "command": None,
     }
-
-
     i = 0
     while i < len(args):
-        arg = args[i]
-        if arg == "--help":
-            parsed["help"] = True
-            i += 1
-        elif arg == "--daemon":
-            parsed["daemon"] = True
-            i += 1
-        elif arg == "--watch":
-            parsed["watch"] = True
-            i += 1
-        elif arg == "--gateway" and i + 1 < len(args):
-            parsed["gateway"] = args[i + 1]
-            i += 2
-        elif arg == "--force-cloud":
-            parsed["force_cloud"] = True
-            i += 1
-        elif arg == "--auto-pilot":
-            parsed["auto_pilot"] = True
-            i += 1
-        elif arg == "--hitl-sensitive":
-            parsed["hitl_sensitive"] = True
-            i += 1
-        elif arg.startswith("!"):
-            parsed["command"] = arg
-            i += 1
-        else:
-            parsed["task"] = arg
-            i += 1
-
+        i = _consume_flag(parsed, args, i)
     return parsed
 
 
@@ -267,6 +268,21 @@ def _render_notice(node) -> str | None:
     return f"[update] {notice.message}"
 
 
+def _build_sandbox_message(
+    task: str, task_id: Any, orch_result: Any, routing_source: str,
+) -> str:
+    """Construye el mensaje de notificacion para el canal de sandbox."""
+    return (
+        f"Tarea creada: **{task[:80]}**\n"
+        f"Task ID: `{task_id}`\n"
+        f"Sesión: `{orch_result.session_id}`\n"
+        f"Routing: `{routing_source}`\n\n"
+        f"Plan de ejecución con {len(orch_result.plan.subtasks)} subtareas.\n"
+        f"Nivel actual: {len(orch_result.current_level)} subtarea(s) lista(s).\n\n"
+        f"El SandboxLoop esta listo para ejecutar el bucle autonomo.\n"
+    )
+
+
 def _start_sandbox_if_needed(
     target_agent: str, new_task: Any, store: Any,
     task: str, orch_result: Any, routing_source: str,
@@ -287,15 +303,7 @@ def _start_sandbox_if_needed(
         channel="#swe-sandbox",
         from_agent="@harness",
         to_agent=f"@{target_agent}",
-        message=(
-            f"Tarea creada: **{task[:80]}**\n"
-            f"Task ID: `{task_id}`\n"
-            f"Sesión: `{orch_result.session_id}`\n"
-            f"Routing: `{routing_source}`\n\n"
-            f"Plan de ejecución con {len(orch_result.plan.subtasks)} subtareas.\n"
-            f"Nivel actual: {len(orch_result.current_level)} subtarea(s) lista(s).\n\n"
-            f"El SandboxLoop esta listo para ejecutar el bucle autonomo.\n"
-        ),
+        message=_build_sandbox_message(task, task_id, orch_result, routing_source),
         message_type="notification",
         task_id=task_id,
     )

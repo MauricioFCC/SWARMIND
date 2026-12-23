@@ -99,47 +99,83 @@ class _MemoryBackendMixin:
             raise CollectionNotFoundError(
                 f"Collection '{collection}' not found in memory store."
             )
-
         col = self._mem_collections[collection]
         if not col.items:
             return []
-
-        # Pre-filter items
-        candidates = list(col.items.values())
-        if filters:
-            filtered: list[_StoredItem] = []
-            for item in candidates:
-                match = all(
-                    item.metadata.get(k) == v for k, v in filters.items()
-                )
-                if match:
-                    filtered.append(item)
-            candidates = filtered
-
+        candidates = self._filter_memory_candidates(list(col.items.values()), filters)
         if not candidates:
             return []
-
-        # Compute cosine similarity (GPU acelerada si batch > 10k)
-        vectors = np.array(
-            [c.vector for c in candidates if c.vector is not None]
-        )
-        if vectors.size == 0:
+        ranked = self._rank_memory_candidates(candidates, query_vector, top_k)
+        if ranked is None:
             return []
+        return self._build_memory_results(candidates, *ranked)
 
+    @staticmethod
+    def _filter_memory_candidates(
+        candidates: list[_StoredItem], filters: dict[str, Any] | None
+    ) -> list[_StoredItem]:
+        """Filtra candidatos in-memory por igualdad de metadatos.
+
+        Args:
+            candidates: Items candidatos originales.
+            filters: Mapa campo -> valor esperado o None.
+
+        Returns:
+            Lista de items que cumplen los filtros.
+        """
+        if not filters:
+            return candidates
+        return [
+            item
+            for item in candidates
+            if all(item.metadata.get(k) == v for k, v in filters.items())
+        ]
+
+    def _rank_memory_candidates(
+        self,
+        candidates: list[_StoredItem],
+        query_vector: np.ndarray,
+        top_k: int,
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """Calcula indices y similitudes top-k de los candidatos.
+
+        Args:
+            candidates: Items candidatos filtrados.
+            query_vector: Vector de consulta.
+            top_k: Numero maximo de resultados.
+
+        Returns:
+            Tupla (top_indices, sims) o None si no hay vectores validos.
+        """
+        vectors = np.array([c.vector for c in candidates if c.vector is not None])
+        if vectors.size == 0:
+            return None
         if vectors.shape[0] >= 10000:
-            # GPU-accelerated search for large batches
             from harness.gpu_optimize import gpu_similarity_search
-            gpu_results = gpu_similarity_search(
-                query_vector, vectors, top_k=top_k
-            )
+            gpu_results = gpu_similarity_search(query_vector, vectors, top_k=top_k)
             top_indices = np.array([r[0] for r in gpu_results])
             sims = np.array([r[1] for r in gpu_results])
-        else:
-            # CPU path for small batches (faster for <10k)
-            q_norm = query_vector / (np.linalg.norm(query_vector) + 1e-12)
-            sims = vectors @ q_norm
-            top_indices = np.argsort(sims)[-top_k:][::-1]
+            return top_indices, sims
+        q_norm = query_vector / (np.linalg.norm(query_vector) + 1e-12)
+        sims = vectors @ q_norm
+        return np.argsort(sims)[-top_k:][::-1], sims
 
+    @staticmethod
+    def _build_memory_results(
+        candidates: list[_StoredItem],
+        top_indices: np.ndarray,
+        sims: np.ndarray,
+    ) -> list[dict[str, Any]]:
+        """Construye los dicts de resultado para los indices top-k.
+
+        Args:
+            candidates: Items candidatos filtrados.
+            top_indices: Indices de los mejores candidatos.
+            sims: Similitudes alineadas con los indices.
+
+        Returns:
+            Lista de dicts {id, score, metadata, created_at}.
+        """
         results: list[dict[str, Any]] = []
         for idx in top_indices:
             item = candidates[idx]

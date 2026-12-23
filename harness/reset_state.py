@@ -102,14 +102,26 @@ def clean_pycache(root: Path) -> None:
 def main() -> None:
     """Main."""
     project_root = Path(__file__).resolve().parent.parent  # Swarmind/
-
     logger.info("")
     banner("[Harness reset] Limpiando estado...")
     logger.info("")
-
-    # 1. Vector database (new name)
     rm_dir(project_root / "harness" / "db" / "lancedb")
-    # Legacy path cleanup
+    _clean_legacy_db(project_root)
+    rm_dir(project_root / "harness" / "evolve_loop" / "prompt_archive")
+    auto_skills = project_root / ".opencode" / "skills" / "auto"
+    empty_dir_keep_gitkeep(auto_skills)
+    _reset_scheduler_jobs(project_root)
+    clean_pycache(project_root / "harness")
+    clean_pycache(project_root / ".opencode")
+    _log_reset_summary()
+
+
+def _clean_legacy_db(project_root: Path) -> None:
+    """Elimina la ruta legacy ``lancedb_store`` si existe.
+
+    Args:
+        project_root: Raiz del proyecto Swarmind.
+    """
     legacy_db = project_root / "harness" / "db" / "lancedb_store"
     if legacy_db.exists():
         # Security: evitar path traversal
@@ -117,27 +129,23 @@ def main() -> None:
         shutil.rmtree(legacy_db)
         banner(f"Eliminado (legacy): {legacy_db}")
 
-    # 2. Prompt archive (backups de prompts evolucionados)
-    rm_dir(project_root / "harness" / "evolve_loop" / "prompt_archive")
 
-    # 3. Auto-generated skills
-    auto_skills = project_root / ".opencode" / "skills" / "auto"
-    empty_dir_keep_gitkeep(auto_skills)
+def _reset_scheduler_jobs(project_root: Path) -> None:
+    """Vacia el archivo YAML de jobs programados si existe.
 
-    # 4. Scheduled jobs
-    scheduler_jobs = (
-        project_root / "harness" / "orchestrator" / "scheduler_jobs.yaml"
-    )
+    Args:
+        project_root: Raiz del proyecto Swarmind.
+    """
+    scheduler_jobs = project_root / "harness" / "orchestrator" / "scheduler_jobs.yaml"
     if scheduler_jobs.exists():
         scheduler_jobs.write_text("jobs: []\n", encoding="utf-8")
         banner(f"Vaciado: {scheduler_jobs.name}")
     else:
         banner("(no existe, se omite): scheduler_jobs.yaml")
 
-    # 5. Python cache
-    clean_pycache(project_root / "harness")
-    clean_pycache(project_root / ".opencode")
 
+def _log_reset_summary() -> None:
+    """Registra el mensaje final de reset con los proximos pasos."""
     logger.info("")
     banner("[OK] Harness resetado. Listo para pegar en nuevo proyecto.")
     logger.info("")

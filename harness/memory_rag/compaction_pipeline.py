@@ -24,6 +24,27 @@ logger = logging.getLogger("harness.memory_rag.compaction_pipeline")
 _TOOL_LINE_MARKERS: tuple[str, ...] = ("tool result", "tool_result", "[tool")
 
 
+def _prune_lines(session_text: str, store: ArtifactStore) -> str:
+    """Evicta lineas de tool-result largas a artifacts y conserva el resto.
+
+    Args:
+        session_text: Texto completo de la sesion.
+        store: ArtifactStore donde persistir los outputs largos.
+
+    Returns:
+        Texto con previews+handles en lugar de outputs crudos.
+    """
+    kept_lines: list[str] = []
+    for line in session_text.splitlines():
+        lowered = line.lower()
+        if any(marker in lowered for marker in _TOOL_LINE_MARKERS) and len(line) > 500:
+            evicted = store.evict(line, force=True)
+            kept_lines.append(evicted.inline if evicted.persisted else line)
+        else:
+            kept_lines.append(line)
+    return "\n".join(kept_lines)
+
+
 def prune_then_summarize(
     session_text: str,
     budget_ratio: float = 0.6,
@@ -40,17 +61,7 @@ def prune_then_summarize(
         Texto compactado con previews+handles en lugar de outputs crudos.
     """
     active_store = store or ArtifactStore()
-    kept_lines: list[str] = []
-    for line in session_text.splitlines():
-        lowered = line.lower()
-        if any(marker in lowered for marker in _TOOL_LINE_MARKERS) and len(line) > 500:
-            # Tool output largo: ruido por construccion -> evict forzado
-            # (el threshold del store es para contenido general, no ruido).
-            evicted = active_store.evict(line, force=True)
-            kept_lines.append(evicted.inline if evicted.persisted else line)
-        else:
-            kept_lines.append(line)
-    pruned = "\n".join(kept_lines)
+    pruned = _prune_lines(session_text, active_store)
     compacted = structured_compact(pruned, budget_ratio)
     logger.info(
         "compaction_pipeline: %d -> %d chars (prune+summarize)",

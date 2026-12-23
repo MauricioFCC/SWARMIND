@@ -120,52 +120,71 @@ class DelegationEngine(_DelegationPlanMixin):
         rules_path = _find_routing_rules_path()
         if not rules_path:
             return
-
         data = _load_yaml_rules(rules_path)
         if not data:
             return
-
         self._routing_rules = data
-
         routing = data.get("routing_rules", data)
-        if isinstance(routing, dict):
-            intent_rules = routing.get("intent_routing", [])
-            for rule in intent_rules:
-                agent = rule.get("target_agent", "")
-                keywords = rule.get("keywords", [])
-                for kw in keywords:
-                    self._intent_map[kw.lower()] = agent
+        if not isinstance(routing, dict):
+            return
+        self._apply_intent_rules(routing)
+        self._apply_domain_routes(routing)
+        self._apply_departments(data.get("departments", {}))
 
-            domain_routes = routing.get("domain_routes", [])
-            for route in domain_routes:
-                domain = route.get("domain", "")
-                agents = route.get("agents", [])
-                if agents:
-                    self._intent_map[f"__domain_{domain}"] = agents[0]
+    def _apply_intent_rules(self, routing: dict[str, Any]) -> None:
+        """Aplica reglas YAML de intent_routing al intent_map.
 
-            departments = data.get("departments", {})
-            for dept_info in departments.values():
-                head = dept_info.get("head", "")
-                funciones = dept_info.get("funciones", [])
-                if head and funciones:
-                    if head not in self._capabilities:
-                        self._capabilities[head] = []
-                    for func in funciones:
-                        slug = func.lower().replace(" ", "_").replace("á", "a").replace(
-                            "é", "e"
-                        ).replace("í", "i").replace("ó", "o").replace("ú", "u")
-                        if slug not in self._capabilities[head]:
-                            self._capabilities[head].append(slug)
+        Args:
+            routing: Bloque routing_rules ya parseado.
+        """
+        for rule in routing.get("intent_routing", []):
+            agent = rule.get("target_agent", "")
+            for kw in rule.get("keywords", []):
+                self._intent_map[kw.lower()] = agent
 
-                miembros = dept_info.get("miembros", [])
-                for miembro in miembros:
-                    if miembro in self._capabilities:
-                        for func in funciones:
-                            slug = func.lower().replace(" ", "_").replace("á", "a").replace(
-                                "é", "e"
-                            ).replace("í", "i").replace("ó", "o").replace("ú", "u")
-                            if slug not in self._capabilities[miembro]:
-                                self._capabilities[miembro].append(slug)
+    def _apply_domain_routes(self, routing: dict[str, Any]) -> None:
+        """Aplica reglas YAML de domain_routes al intent_map.
+
+        Args:
+            routing: Bloque routing_rules ya parseado.
+        """
+        for route in routing.get("domain_routes", []):
+            domain = route.get("domain", "")
+            agents = route.get("agents", [])
+            if agents:
+                self._intent_map[f"__domain_{domain}"] = agents[0]
+
+    def _apply_departments(self, departments: dict[str, Any]) -> None:
+        """Registra capacidades de departamentos (head y miembros).
+
+        Args:
+            departments: Mapa nombre -> info de departamento del YAML.
+        """
+        for dept_info in departments.values():
+            head = dept_info.get("head", "")
+            funciones = dept_info.get("funciones", [])
+            if head and funciones:
+                self._extend_capabilities(head, funciones, create=True)
+            for miembro in dept_info.get("miembros", []):
+                if miembro in self._capabilities:
+                    self._extend_capabilities(miembro, funciones)
+
+    def _extend_capabilities(
+        self, agent: str, funciones: list[str], *, create: bool = False
+    ) -> None:
+        """Agrega slugs normalizados de funciones a las capacidades del agente.
+
+        Args:
+            agent: Nombre del agente (head o miembro).
+            funciones: Funciones departamentales a normalizar.
+            create: True para crear la lista si el agente no existe.
+        """
+        if create and agent not in self._capabilities:
+            self._capabilities[agent] = []
+        for func in funciones:
+            slug = _slugify_func(func)
+            if slug not in self._capabilities[agent]:
+                self._capabilities[agent].append(slug)
 
     def _try_import_router_v2(self) -> None:
         try:
@@ -247,15 +266,8 @@ class DelegationEngine(_DelegationPlanMixin):
         """
         scores: dict[str, float] = {"coordinator": 0.0}
         flattened = text.replace("-", "")
-        for agent, patterns in _PHRASE_TRIGGERS.items():
-            for pat in patterns:
-                normalized = pat.replace("-", "")
-                if normalized in flattened and not _is_negated(text, pat.split()[0]):
-                    scores[agent] = scores.get(agent, 0.0) + len(pat) * 2
-        for agent, words in _WORD_TRIGGERS.items():
-            for word in words:
-                if _is_whole_word(flattened, word) and not _is_negated(text, word):
-                    scores[agent] = scores.get(agent, 0.0) + len(word)
+        self._add_phrase_scores(text, flattened, scores)
+        self._add_word_scores(text, flattened, scores)
         for word in _GUARDIAN_SPLIT_WORDS:
             if word in flattened.split() and not _is_negated(text, word):
                 scores["guardian"] = scores.get("guardian", 0.0) + len(word)
@@ -263,6 +275,37 @@ class DelegationEngine(_DelegationPlanMixin):
             scores["guardian"] = scores.get("guardian", 0.0) + 4
         self._score_typos(text, scores)
         return scores
+
+    def _add_phrase_scores(
+        self, text: str, flattened: str, scores: dict[str, float]
+    ) -> None:
+        """Suma scores por triggers de frase no negados.
+
+        Args:
+            text: Mensaje normalizado.
+            flattened: Texto sin guiones.
+            scores: Mapa de scores a mutar.
+        """
+        for agent, patterns in _PHRASE_TRIGGERS.items():
+            for pat in patterns:
+                normalized = pat.replace("-", "")
+                if normalized in flattened and not _is_negated(text, pat.split()[0]):
+                    scores[agent] = scores.get(agent, 0.0) + len(pat) * 2
+
+    def _add_word_scores(
+        self, text: str, flattened: str, scores: dict[str, float]
+    ) -> None:
+        """Suma scores por triggers de palabra completos no negados.
+
+        Args:
+            text: Mensaje normalizado.
+            flattened: Texto sin guiones.
+            scores: Mapa de scores a mutar.
+        """
+        for agent, words in _WORD_TRIGGERS.items():
+            for word in words:
+                if _is_whole_word(flattened, word) and not _is_negated(text, word):
+                    scores[agent] = scores.get(agent, 0.0) + len(word)
 
     def _score_typos(self, text: str, scores: dict[str, float]) -> None:
         """Suma evidencia debil por typos cercanos a triggers conocidos."""
@@ -348,24 +391,36 @@ class DelegationEngine(_DelegationPlanMixin):
 
         # @rol: mensaje — ruteo explícito (backward compatible)
         mentions = re.findall(r"@(\w[\w-]*)", message)
-        if mentions:
-            for mention in mentions:
-                agent = self._resolve_agent_name(mention)
-                if agent:
-                    return agent
+        for mention in mentions:
+            agent = self._resolve_agent_name(mention)
+            if agent:
+                return agent
 
-        if self._router_v2 is not None:
-            try:
-                result = self._router_v2.route_message(message)
-                if isinstance(result, dict):
-                    return cast(str, result.get("agent", "coordinator"))
-                if isinstance(result, str) and result:
-                    return result
-            except Exception as _exc:  # noqa: BLE001
-                logger.warning("delegation_engine: %s", _exc)
-
-        # Auto-detección por contenido (NO requiere @)
+        handled, agent = self._route_via_router_v2(message)
+        if handled:
+            return agent
         return self.auto_route(message)
+
+    def _route_via_router_v2(self, message: str) -> tuple[bool, str]:
+        """Intenta enrutar el mensaje via router_v2.
+
+        Args:
+            message: Mensaje del usuario.
+
+        Returns:
+            Tupla (resuelto, agente); (False, "") si router_v2 no resolvio.
+        """
+        if self._router_v2 is None:
+            return False, ""
+        try:
+            result = self._router_v2.route_message(message)
+            if isinstance(result, dict):
+                return True, cast(str, result.get("agent", "coordinator"))
+            if isinstance(result, str) and result:
+                return True, result
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("delegation_engine: %s", exc)
+        return False, ""
 
     def _resolve_agent_name(self, name: str) -> str:
         """Resuelve alias (@pm, @swe) a nombre canónico usando descubrimiento recursivo.
@@ -390,3 +445,23 @@ class DelegationEngine(_DelegationPlanMixin):
     def set_task_manager(self, task_manager: TaskManager) -> None:
         """Attach a TaskManager instance after construction."""
         self._task_manager = task_manager
+
+
+def _slugify_func(func: str) -> str:
+    """Normaliza un nombre de funcion a slug ASCII con guiones bajos.
+
+    Args:
+        func: Nombre de la funcion.
+
+    Returns:
+        Slug en minusculas sin acentos.
+    """
+    return (
+        func.lower()
+        .replace(" ", "_")
+        .replace("á", "a")
+        .replace("é", "e")
+        .replace("í", "i")
+        .replace("ó", "o")
+        .replace("ú", "u")
+    )

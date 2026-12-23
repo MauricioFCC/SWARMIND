@@ -207,57 +207,41 @@ class SkillBundler:
         return domain
 
     def select_skills(self, domain: str, task: str | None = None) -> list[str]:
-        """
-        Seleccionar skills relevantes para un dominio.
-
-        WHAT: parte de las skills curadas del dominio y agrega las de testing y
-        documentacion solo si la tarea las menciona como palabra completa
-        (`keyword_match`), preservando el orden determinista y sin duplicados.
-        WHY: el filtro por substring inyectaba skills de documentacion ante
-        "docker" ("doc" es substring de "docker").
-
-        ABSTENCION: un dominio desconocido devuelve ``[]`` en lugar de fabricar la
-        lista "general"; el dominio explicito "general" sigue siendo un mapeo
-        curado valido.
-
-        HIDDEN-BODY (FR-C2): con ``task``, si el dominio es ambiguo (empate
-        cercano con otro) se desempata leyendo el cuerpo de los candidatos.
+        """Selecciona skills del dominio con filtros y desempate por tarea.
 
         Args:
-            domain: Dominio detectado.
+            domain: Dominio detectado (abstiene con ``[]`` si es desconocido).
             task: Tarea opcional para filtrado adicional y desempate.
 
         Returns:
-            Lista de skills ordenadas; ``[]`` si el dominio es desconocido
-            (contrato de abstencion).
+            Lista de skills ordenadas; ``[]`` si el dominio es desconocido.
         """
         if domain not in DOMAIN_SKILLS:
             return []
-
         if task:
             domain = self._resolve_ambiguous_domain(domain, task)
-
         skills = list(DOMAIN_SKILLS.get(domain, ()))
         if not skills:
             return []
-
         if task:
-            # Filtro por lenguaje/framework: una skill de Rust no aplica a una
-            # tarea Python (falso positivo del mapeo curado por dominio).
-            skills = [
-                skill
-                for skill in skills
-                if skill not in _LANGUAGE_SKILL_TRIGGERS
-                or match_keywords(task, _LANGUAGE_SKILL_TRIGGERS[skill])
-            ]
-            if match_keywords(task, _TASK_TEST_KEYWORDS) and "security-audit" not in skills:
-                skills.append("security-audit")
-            if match_keywords(task, _TASK_DOC_KEYWORDS):
-                for skill in _TASK_DOC_SKILLS:
-                    if skill not in skills:
-                        skills.append(skill)
-
+            skills = self._filter_skills_for_task(skills, task)
         return _deduplicate_near_duplicates(skills)
+
+    def _filter_skills_for_task(self, skills: list[str], task: str) -> list[str]:
+        """Filtra skills por lenguaje y agrega testing/documentacion si aplica."""
+        filtered = [
+            skill
+            for skill in skills
+            if skill not in _LANGUAGE_SKILL_TRIGGERS
+            or match_keywords(task, _LANGUAGE_SKILL_TRIGGERS[skill])
+        ]
+        if match_keywords(task, _TASK_TEST_KEYWORDS) and "security-audit" not in filtered:
+            filtered.append("security-audit")
+        if match_keywords(task, _TASK_DOC_KEYWORDS):
+            for skill in _TASK_DOC_SKILLS:
+                if skill not in filtered:
+                    filtered.append(skill)
+        return filtered
 
     def skill_for_agent(self, agent: str) -> str | None:
         """Devuelve la skill homonima del agente si existe en el registry.
@@ -294,27 +278,38 @@ class SkillBundler:
 
         domain = self.detect_domain(task)
         selected_skills = self.select_skills(domain, task)
+        agent_bundles = self._build_agent_bundles(available_agents, selected_skills)
+        return self._build_configs(agent_bundles, domain)
 
-        # Construir matriz de incidencia skills → agentes
+    def _build_agent_bundles(
+        self,
+        available_agents: list[str],
+        selected_skills: list[str],
+    ) -> dict[str, list[str]]:
+        """Construye la matriz de incidencia skill -> agente primario."""
         agent_bundles: dict[str, list[str]] = {a: [] for a in available_agents}
         for skill in selected_skills:
             primary_agent = SKILL_TO_AGENT.get(skill)
             if primary_agent and primary_agent in agent_bundles:
                 agent_bundles[primary_agent].append(skill)
+        return agent_bundles
 
-        # Crear configs solo para agentes con skills asignados
+    def _build_configs(
+        self,
+        agent_bundles: dict[str, list[str]],
+        domain: str,
+    ) -> list[AgentConfig]:
+        """Crea AgentConfig por agente aplicando skills por defecto si faltan."""
+        default_skills = {
+            "builder": ["rust-lang"],
+            "scientist": ["architecture"],
+            "guardian": ["security-audit"],
+            "evolve": [],
+        }
         configs = []
         for agent, skills in agent_bundles.items():
             if not skills:
-                # Asignar skill generico segun el agente
-                default_skills = {
-                    "builder": ["rust-lang"],
-                    "scientist": ["architecture"],
-                    "guardian": ["security-audit"],
-                    "evolve": [],
-                }
                 skills = default_skills.get(agent, [])
-            
             lead = skills[0] if skills else ""
             configs.append(AgentConfig(
                 name=agent,
@@ -322,7 +317,6 @@ class SkillBundler:
                 bundled_skills=skills,
                 domain=domain,
             ))
-
         return configs
 
     def get_skill_description(self, skill_name: str) -> str:

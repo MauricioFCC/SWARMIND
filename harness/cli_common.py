@@ -135,6 +135,22 @@ def parse_message(task: str) -> tuple[str | None, str]:
     if task.startswith("!"):
         return None, task
 
+    explicit = _parse_explicit_role(task)
+    if explicit is not None:
+        return explicit
+
+    return _auto_detect_role(task), task.strip()
+
+
+def _parse_explicit_role(task: str) -> tuple[str | None, str] | None:
+    """Extrae ``@rol: texto`` o ``@rol texto`` de la tarea.
+
+    Args:
+        task: Texto de entrada del usuario.
+
+    Returns:
+        Tuple ``(rol, texto)`` si hay mención explícita; ``None`` si no.
+    """
     # @rol: texto — ruteo explícito (backward compatible)
     match = re.match(r"@(\w[\w-]*)\s*:\s*(.*)", task.strip())
     if match:
@@ -144,19 +160,29 @@ def parse_message(task: str) -> tuple[str | None, str]:
     match = re.match(r"@(\w[\w-]*)\s+(.*)", task.strip())
     if match:
         return match.group(1), match.group(2).strip()
+    return None
 
+
+def _auto_detect_role(task: str) -> str:
+    """Detecta el rol por contenido delegando en ``DelegationEngine``.
+
+    Args:
+        task: Texto de la tarea sin mención explícita.
+
+    Returns:
+        Nombre del rol detectado o ``"coordinator"`` como fallback.
+    """
     # Auto-detección: sin @, detectar rol por contenido
     # Delegamos a DelegationEngine.auto_route()
     try:
         from harness.orchestrator.delegation_engine import DelegationEngine
         engine = DelegationEngine()
-        detected = engine.auto_route(task)
-        return detected, task.strip()
+        return engine.auto_route(task)
     except Exception as _exc:  # noqa: BLE001
         logger.warning("cli_common: %s", _exc)
 
     # Fallback: coordinator como default
-    return "coordinator", task.strip()
+    return "coordinator"
 
 
 def format_task_with_role(role: str, task: str) -> str:
@@ -207,87 +233,12 @@ def check_first_run(harness_root: Path) -> bool:
     logger.info("=" * 60)
     logger.info("")
 
-    # Paso 1: Nombre del proyecto
-    try:
-        project_name = input("  1. Nombre del proyecto [default: mi-proyecto]: ").strip()
-    except (EOFError, KeyboardInterrupt):
-        project_name = ""
-    if not project_name:
-        project_name = "mi-proyecto"
-
-    # Paso 2: Stack
-    print("\n  2. Stack tecnologico:")
-    print("     a) Python")
-    print("     b) Rust")
-    print("     c) Go")
-    print("     d) Node/TypeScript")
-    print("     e) Otro")
-    try:
-        stack = input("     Selecciona tu stack [a]: ").strip().lower() or "a"
-    except (EOFError, KeyboardInterrupt):
-        stack = "a"
-    stack_map = {"a": "Python", "b": "Rust", "c": "Go", "d": "Node/TypeScript", "e": "Otro"}
-    tech_stack = stack_map.get(stack, "Python")
-
-    # Paso 3: Dominio
-    print("\n  3. Dominio del proyecto:")
-    print("     a) Web")
-    print("     b) Trading")
-    print("     c) CLI/Herramienta")
-    print("     d) API/Microservicio")
-    print("     e) Otro")
-    try:
-        dom = input("     Selecciona el dominio [a]: ").strip().lower() or "a"
-    except (EOFError, KeyboardInterrupt):
-        dom = "a"
-    dom_map = {"a": "web", "b": "trading", "c": "cli", "d": "api", "e": "otro"}
-    domain = dom_map.get(dom, "web")
-
-    # Paso 4: Auto-configurar project_config.yaml
-    config_path = get_project_root() / ".opencode" / "config" / "project_config.yaml"
-    if config_path.exists():
-        config_content = config_path.read_text(encoding="utf-8")
-        config_content = config_content.replace('PROJECT_NAME: ""', f'PROJECT_NAME: "{project_name}"')
-        config_content = config_content.replace('DOMAIN: ""', f'DOMAIN: "{domain}"')
-        config_content = config_content.replace('TECH_STACK: ""', f'TECH_STACK: "{tech_stack}"')
-        config_path.write_text(config_content, encoding="utf-8")
-        logger.info("  project_config.yaml actualizado: %s (%s, %s)", project_name, tech_stack, domain)
-
-        try:
-            from harness.scripts.init import _load_domain_skills
-            _load_domain_skills()
-        except Exception as exc:  # noqa: BLE001
-            logger.info("  (No se pudo cargar skill de dominio: %s)", exc)
-
-    # Paso 5: Ejecutar init.py
-    logger.info("")
-    logger.info("  Ejecutando init.py para completar la configuracion...")
-    import subprocess as _subprocess
-    _subprocess.run([sys.executable, str(harness_root / "scripts" / "init.py")], cwd=get_project_root(), check=False)
-
-    # Paso 6: RAG Ingest
-    logger.info("")
-    try:
-        rag = input("  Ingerir codigo fuente ahora? [y/N]: ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        rag = ""
-    if rag == "y":
-        logger.info("  Ingestando codigo fuente...")
-        try:
-            import time as _t
-
-            from harness.memory_rag.doc_ingester import ingest_project_directory
-            _start = _t.time()
-            _stats = ingest_project_directory(str(get_project_root()))
-            _elapsed = _t.time() - _start
-            logger.info(
-                "  RAG ingest: %d archivos, %d chunks en %.1fs",
-                _stats.get("files_processed", 0),
-                _stats.get("chunks_inserted", 0),
-                _elapsed,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.info("  (RAG ingest difiere: %s)", exc)
+    project_name = _prompt_project_name()
+    tech_stack = _prompt_tech_stack()
+    domain = _prompt_domain()
+    _configure_project(project_name, tech_stack, domain)
+    _run_init_script(harness_root)
+    _prompt_and_run_rag_ingest()
 
     # Paso 7: Crear marker
     marker_file.write_text(f"initialized: {datetime.now(UTC).isoformat()}\nproject: {project_name}\n")
@@ -295,6 +246,126 @@ def check_first_run(harness_root: Path) -> bool:
     logger.info("  Harness configurado. Listo para usar!")
     logger.info("")
     return True
+
+
+def _read_input(prompt: str) -> str:
+    """Lee una linea de entrada sin romper ante EOF/Ctrl+C.
+
+    Args:
+        prompt: Texto del prompt mostrado al usuario.
+
+    Returns:
+        Linea limpia (``strip``) o string vacio si se cancela.
+    """
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def _prompt_project_name() -> str:
+    """Solicita el nombre del proyecto con default ``mi-proyecto``.
+
+    Returns:
+        Nombre elegido por el usuario o ``"mi-proyecto"``.
+    """
+    project_name = _read_input("  1. Nombre del proyecto [default: mi-proyecto]: ")
+    return project_name or "mi-proyecto"
+
+
+def _prompt_tech_stack() -> str:
+    """Muestra el menu de stacks y devuelve el nombre canonico elegido.
+
+    Returns:
+        Stack tecnologico seleccionado (default ``"Python"``).
+    """
+    print("\n  2. Stack tecnologico:")
+    print("     a) Python")
+    print("     b) Rust")
+    print("     c) Go")
+    print("     d) Node/TypeScript")
+    print("     e) Otro")
+    stack = _read_input("     Selecciona tu stack [a]: ").lower() or "a"
+    stack_map = {"a": "Python", "b": "Rust", "c": "Go", "d": "Node/TypeScript", "e": "Otro"}
+    return stack_map.get(stack, "Python")
+
+
+def _prompt_domain() -> str:
+    """Muestra el menu de dominios y devuelve el dominio canonico elegido.
+
+    Returns:
+        Dominio seleccionado (default ``"web"``).
+    """
+    print("\n  3. Dominio del proyecto:")
+    print("     a) Web")
+    print("     b) Trading")
+    print("     c) CLI/Herramienta")
+    print("     d) API/Microservicio")
+    print("     e) Otro")
+    dom = _read_input("     Selecciona el dominio [a]: ").lower() or "a"
+    dom_map = {"a": "web", "b": "trading", "c": "cli", "d": "api", "e": "otro"}
+    return dom_map.get(dom, "web")
+
+
+def _configure_project(project_name: str, tech_stack: str, domain: str) -> None:
+    """Actualiza ``project_config.yaml`` y carga skills de dominio.
+
+    Args:
+        project_name: Nombre del proyecto elegido.
+        tech_stack: Stack tecnologico canonico.
+        domain: Dominio canonico del proyecto.
+    """
+    config_path = get_project_root() / ".opencode" / "config" / "project_config.yaml"
+    if not config_path.exists():
+        return
+    config_content = config_path.read_text(encoding="utf-8")
+    config_content = config_content.replace('PROJECT_NAME: ""', f'PROJECT_NAME: "{project_name}"')
+    config_content = config_content.replace('DOMAIN: ""', f'DOMAIN: "{domain}"')
+    config_content = config_content.replace('TECH_STACK: ""', f'TECH_STACK: "{tech_stack}"')
+    config_path.write_text(config_content, encoding="utf-8")
+    logger.info("  project_config.yaml actualizado: %s (%s, %s)", project_name, tech_stack, domain)
+    try:
+        from harness.scripts.init import _load_domain_skills
+        _load_domain_skills()
+    except Exception as exc:  # noqa: BLE001
+        logger.info("  (No se pudo cargar skill de dominio: %s)", exc)
+
+
+def _run_init_script(harness_root: Path) -> None:
+    """Ejecuta ``scripts/init.py`` para completar la configuracion inicial.
+
+    Args:
+        harness_root: Ruta absoluta a ``harness/``.
+    """
+    logger.info("")
+    logger.info("  Ejecutando init.py para completar la configuracion...")
+    import subprocess as _subprocess
+    cmd = [sys.executable, str(harness_root / "scripts" / "init.py")]
+    _subprocess.run(cmd, cwd=get_project_root(), check=False)
+
+
+def _prompt_and_run_rag_ingest() -> None:
+    """Pregunta al usuario si desea ingerir el codigo y ejecuta el ingest."""
+    logger.info("")
+    rag = _read_input("  Ingerir codigo fuente ahora? [y/N]: ").lower()
+    if rag != "y":
+        return
+    logger.info("  Ingestando codigo fuente...")
+    try:
+        import time as _t
+
+        from harness.memory_rag.doc_ingester import ingest_project_directory
+        _start = _t.time()
+        _stats = ingest_project_directory(str(get_project_root()))
+        _elapsed = _t.time() - _start
+        logger.info(
+            "  RAG ingest: %d archivos, %d chunks en %.1fs",
+            _stats.get("files_processed", 0),
+            _stats.get("chunks_inserted", 0),
+            _elapsed,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.info("  (RAG ingest difiere: %s)", exc)
 
 
 # ---------------------------------------------------------------------------

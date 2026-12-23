@@ -52,6 +52,32 @@ def _valid_fm(name: str) -> str:
     )
 
 
+def _write_disk_skill(tmp_path: Path, name: str) -> None:
+    """Crea un directorio de skill en disco con su SKILL.md minimo."""
+    skill_dir = tmp_path / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Usar cuando el usuario pruebe el registro.\n---\n",
+        encoding="utf-8",
+    )
+
+
+def _write_registry(tmp_path: Path, names: tuple[str, ...]) -> Path:
+    """Escribe un skills_registry.yaml con los skills dados (dominio test)."""
+    lines = ["skills:"]
+    for name in names:
+        lines.extend([
+            f"  - name: {name}",
+            "    domain: test",
+            "    description: Usar cuando el usuario pruebe el registro.",
+            "    version: 1.0.0",
+            "    project_agnostic: true",
+        ])
+    registry = tmp_path / "skills_registry.yaml"
+    registry.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return registry
+
+
 # ===========================================================================
 # _parse_frontmatter
 # ===========================================================================
@@ -283,26 +309,8 @@ def test_compatibility_presente_sin_warning(tmp_path: Path, capsys: pytest.Captu
 def test_registry_sincronizado_con_disco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Registry lista los mismos skills que el directorio -> 0 errores."""
     for name in ("skill-a", "skill-b"):
-        (tmp_path / name).mkdir(parents=True)
-        (tmp_path / name / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: Usar cuando el usuario pruebe el registro.\n---\n",
-            encoding="utf-8",
-        )
-    registry = tmp_path / "skills_registry.yaml"
-    registry.write_text(
-        "skills:\n"
-        "  - name: skill-a\n"
-        "    domain: test\n"
-        "    description: Usar cuando el usuario pruebe el registro.\n"
-        "    version: 1.0.0\n"
-        "    project_agnostic: true\n"
-        "  - name: skill-b\n"
-        "    domain: test\n"
-        "    description: Usar cuando el usuario pruebe el registro.\n"
-        "    version: 1.0.0\n"
-        "    project_agnostic: true\n",
-        encoding="utf-8",
-    )
+        _write_disk_skill(tmp_path, name)
+    registry = _write_registry(tmp_path, ("skill-a", "skill-b"))
     monkeypatch.setattr(vs, "_SKILLS_DIR", tmp_path)
     monkeypatch.setattr(vs, "_REGISTRY", registry)
 
@@ -313,26 +321,8 @@ def test_registry_sincronizado_con_disco(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_registry_falta_skill_en_disco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Registry no lista un skill que existe en disco -> error."""
-    (tmp_path / "skill-a").mkdir(parents=True)
-    (tmp_path / "skill-a" / "SKILL.md").write_text(
-        "---\nname: skill-a\ndescription: Usar cuando el usuario pruebe el registro.\n---\n",
-        encoding="utf-8",
-    )
-    registry = tmp_path / "skills_registry.yaml"
-    registry.write_text(
-        "skills:\n"
-        "  - name: skill-a\n"
-        "    domain: test\n"
-        "    description: Usar cuando el usuario pruebe el registro.\n"
-        "    version: 1.0.0\n"
-        "    project_agnostic: true\n"
-        "  - name: skill-b\n"
-        "    domain: test\n"
-        "    description: Usar cuando el usuario pruebe el registro.\n"
-        "    version: 1.0.0\n"
-        "    project_agnostic: true\n",
-        encoding="utf-8",
-    )
+    _write_disk_skill(tmp_path, "skill-a")
+    registry = _write_registry(tmp_path, ("skill-a", "skill-b"))
     monkeypatch.setattr(vs, "_SKILLS_DIR", tmp_path)
     monkeypatch.setattr(vs, "_REGISTRY", registry)
 

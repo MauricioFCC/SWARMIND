@@ -113,33 +113,32 @@ class SkillMinifier:
         """
         before = len(content)
         frontmatter, body = self._split_frontmatter(content)
-
-        # Stage 1: Comprimir frontmatter
         compressed_fm = self._compress_frontmatter(frontmatter)
-
-        # Stage 2: Comprimir cuerpo
         compressed_body = self._compress_body(body)
-
-        # Reconstruir
         if compressed_fm:
             result = f"---\n{compressed_fm}\n---\n\n{compressed_body}"
         else:
             result = compressed_body
+        self._record_stats(before, result)
+        return result
 
-        # Stats
+    def _record_stats(self, before: int, result: str) -> None:
+        """Actualiza contadores y loguea la compresion de una minificacion.
+
+        Args:
+            before: Caracteres antes de comprimir.
+            result: Texto resultante de la compresion.
+        """
         after = len(result)
         self._stats["minifications"] += 1
         self._stats["total_chars_before"] += before
         self._stats["total_chars_after"] += after
         self._stats["total_chars_saved"] += (before - after)
-
         compression_pct = (1 - after / max(before, 1)) * 100
         logger.debug(
             "SkillMinifier: %d -> %d chars (%.1f%% compression)",
             before, after, compression_pct,
         )
-
-        return result
 
     def minify_file(self, src_path: str, dst_path: str | None = None) -> tuple[str, str]:
         """
@@ -195,61 +194,72 @@ class SkillMinifier:
     # ------------------------------------------------------------------
 
     def _compress_frontmatter(self, frontmatter: str) -> str:
-        """
-        Stage 1: Comprimir frontmatter (routing layer).
-        - Mantener solo tags esenciales (name, description, version, tags)
-        - Comprimir description a < max_description_chars
-        - Eliminar campos redundantes
+        """Comprime el frontmatter conservando solo tags esenciales.
+
+        Stage 1: recorta ``description`` a ``max_description_chars`` y elimina
+        campos redundantes; conserva arrays multilinea de tags permitidos.
+
+        Args:
+            frontmatter: Bloque YAML del frontmatter.
+
+        Returns:
+            Frontmatter comprimido.
         """
         if not frontmatter:
             return ""
-
-        lines = frontmatter.split("\n")
         compressed_lines: list[str] = []
         in_multiline = False
-
-        for line in lines:
-            line_stripped = line.strip()
-
-            # Manejo de listas YAML (tags, dependencies, etc.)
-            if in_multiline:
-                # Keep array items but compress if too many
-                if line_stripped.startswith("- "):
-                    compressed_lines.append(line)
-                    continue
-                in_multiline = False
-
-            # Detectar inicio de array
-            if ": " in line_stripped and line_stripped.count("[") > 0:
-                # Inline array - keep as is
-                pass
-
-            # Extraer key
-            if ":" in line_stripped:
-                key = line_stripped.split(":")[0].strip()
-
-                # Solo preservar tags esenciales
-                if key not in PRESERVED_TAGS:
-                    continue
-
-                # Comprimir description
-                if key == "description":
-                    value = line_stripped.split(":", 1)[1].strip().strip('"\'')
-                    compressed = self._compress_description(value)
-                    compressed_lines.append(f'  description: "{compressed}"')
-                    continue
-
-                # Mantener los demas tags esenciales
-                compressed_lines.append(line)
-
-                # Si es un tag que puede tener array multilinea, marcar
-                if key in ("tags", "dependencies", "variables", "inherit"):
-                    in_multiline = True
-
-            elif line_stripped and not line_stripped.startswith("#"):
-                compressed_lines.append(line)
-
+        for line in frontmatter.split("\n"):
+            in_multiline = self._compress_fm_line(line, in_multiline, compressed_lines)
         return "\n".join(compressed_lines)
+
+    def _compress_fm_line(
+        self,
+        line: str,
+        in_multiline: bool,
+        out: list[str],
+    ) -> bool:
+        """Procesa una linea de frontmatter y actualiza el estado multilinea.
+
+        Args:
+            line: Linea original del frontmatter.
+            in_multiline: Indica si la linea previa abrio un array YAML.
+            out: Lista acumuladora de lineas comprimidas.
+
+        Returns:
+            Nuevo estado multilinea tras procesar la linea.
+        """
+        line_stripped = line.strip()
+        if in_multiline and line_stripped.startswith("- "):
+            out.append(line)
+            return True
+        if ":" in line_stripped:
+            return self._compress_fm_key(line, line_stripped, out)
+        if line_stripped and not line_stripped.startswith("#"):
+            out.append(line)
+        return False
+
+    def _compress_fm_key(self, line: str, line_stripped: str, out: list[str]) -> bool:
+        """Procesa una linea de frontmatter con clave ``key: valor``.
+
+        Args:
+            line: Linea original del frontmatter.
+            line_stripped: Linea sin espacios en extremos.
+            out: Lista acumuladora de lineas comprimidas.
+
+        Returns:
+            True si la clave abre un array multilinea; False en otro caso.
+        """
+        key = line_stripped.split(":")[0].strip()
+        if key not in PRESERVED_TAGS:
+            return False
+        if key == "description":
+            value = line_stripped.split(":", 1)[1].strip().strip('"\'')
+            compressed = self._compress_description(value)
+            out.append(f'  description: "{compressed}"')
+            return False
+        out.append(line)
+        return key in ("tags", "dependencies", "variables", "inherit")
 
     def _compress_description(self, description: str) -> str:
         """
@@ -354,48 +364,105 @@ def minify_all_skills(
     if not base.exists():
         logger.warning("Skills directory not found: %s", skills_dir)
         return {}
-
     minifier = SkillMinifier()
-    results: dict[str, Any] = {}
-    total_before = 0
-    total_after = 0
+    results, total_before, total_after = _collect_minified_skills(
+        base, minifier, dry_run
+    )
+    results["_total"] = _total_entry(total_before, total_after, len(results))
+    return results
 
-    for skill_dir in base.iterdir():
-        if not skill_dir.is_dir():
-            continue
-        src = skill_dir / "SKILL.md"
-        dst = skill_dir / "SKILL.min.md"
-        if not src.exists():
-            continue
 
-        content = src.read_text(encoding="utf-8")
-        before = len(content)
-        minified = minifier.minify(content)
-        after = len(minified)
+def _total_entry(total_before: int, total_after: int, skills_count: int) -> dict[str, Any]:
+    """Construye el resumen agregado de compresion del lote.
 
-        # Skip if already a .min.md (evitamos loop)
-        if src.stem.endswith(".min"):
-            continue
+    Args:
+        total_before: Suma de caracteres antes en todos los skills.
+        total_after: Suma de caracteres despues en todos los skills.
+        skills_count: Cantidad de skills procesados.
 
-        if not dry_run:
-            dst.write_text(minified, encoding="utf-8")
-            logger.info("  Wrote %s (%.1f%%)", dst, (1 - after/max(before,1))*100)
-
-        total_before += before
-        total_after += after
-        results[skill_dir.name] = {
-            "before_chars": before,
-            "after_chars": after,
-            "compression_pct": round((1 - after / max(before, 1)) * 100, 1),
-        }
-
-    results["_total"] = {
+    Returns:
+        Dict con totales y porcentaje de compresion global.
+    """
+    return {
         "before_chars": total_before,
         "after_chars": total_after,
         "compression_pct": round(
             (1 - total_after / max(total_before, 1)) * 100, 1
         ),
-        "skills_count": len(results),
+        "skills_count": skills_count,
     }
 
-    return results
+
+def _collect_minified_skills(
+    base: Path, minifier: SkillMinifier, dry_run: bool
+) -> tuple[dict[str, Any], int, int]:
+    """Recorre el directorio de skills y minifica cada SKILL.md.
+
+    Args:
+        base: Directorio base de skills.
+        minifier: Instancia de ``SkillMinifier`` reutilizada.
+        dry_run: Si True, no escribe archivos ``SKILL.min.md``.
+
+    Returns:
+        Tuple ``(resultados_por_skill, total_antes, total_despues)``.
+    """
+    results: dict[str, Any] = {}
+    total_before = 0
+    total_after = 0
+    for skill_dir in base.iterdir():
+        if not skill_dir.is_dir():
+            continue
+        stats = _minify_skill_dir(skill_dir, minifier, dry_run)
+        if stats is None:
+            continue
+        before, after = stats
+        total_before += before
+        total_after += after
+        results[skill_dir.name] = _compression_entry(before, after)
+    return results, total_before, total_after
+
+
+def _minify_skill_dir(
+    skill_dir: Path, minifier: SkillMinifier, dry_run: bool
+) -> tuple[int, int] | None:
+    """Minifica el ``SKILL.md`` de un directorio de skill.
+
+    Args:
+        skill_dir: Directorio de un skill.
+        minifier: Instancia de ``SkillMinifier``.
+        dry_run: Si True, no escribe el resultado.
+
+    Returns:
+        ``(antes, despues)`` en caracteres o None si no aplica.
+    """
+    src = skill_dir / "SKILL.md"
+    if not src.exists():
+        return None
+    content = src.read_text(encoding="utf-8")
+    before = len(content)
+    minified = minifier.minify(content)
+    after = len(minified)
+    if src.stem.endswith(".min"):
+        return None
+    if not dry_run:
+        dst = skill_dir / "SKILL.min.md"
+        dst.write_text(minified, encoding="utf-8")
+        logger.info("  Wrote %s (%.1f%%)", dst, (1 - after / max(before, 1)) * 100)
+    return before, after
+
+
+def _compression_entry(before: int, after: int) -> dict[str, Any]:
+    """Construye el resumen de compresion de un skill.
+
+    Args:
+        before: Caracteres antes de minificar.
+        after: Caracteres despues de minificar.
+
+    Returns:
+        Dict con ``before_chars``, ``after_chars`` y ``compression_pct``.
+    """
+    return {
+        "before_chars": before,
+        "after_chars": after,
+        "compression_pct": round((1 - after / max(before, 1)) * 100, 1),
+    }

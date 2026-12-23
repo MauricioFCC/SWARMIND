@@ -181,12 +181,6 @@ def _apply_gene_mutation(
 ) -> RoutingGenome:
     """Aplica la mutacion de un unico gen (tipo de campo) del genoma.
 
-    Args:
-        genome: Genoma de partida.
-        kind: Campo a mutar (``_GENE_KINDS``).
-        neighbors: Mapa valor -> vecinos semanticos.
-        rng: Generador aleatorio inyectado.
-
     Returns:
         Genoma con el gen indicado mutado.
     """
@@ -215,14 +209,7 @@ def mutate(
 ) -> RoutingGenome:
     """Muta 1-2 genes del genoma de forma determinista con ``rng``.
 
-    Sustituye genes por vecinos semanticos, aplica jitter de temperatura y
-    presupuesto, cambia persona/topologia y reordena secuencias. Garantiza al
-    menos un cambio.
-
-    Args:
-        genome: Genoma baseline (champion).
-        neighbors: Mapa valor -> vecinos semanticos.
-        rng: Generador aleatorio inyectado (determinismo con seed).
+    Garantiza al menos un cambio en el genoma devuelto.
 
     Returns:
         Genoma mutado (distinto del original).

@@ -110,6 +110,29 @@ _DEFAULT_LEVELS: tuple[TDDLevel, ...] = (
 )
 
 
+def _level_matches(level: TDDLevel, canonical: TDDLevel) -> bool:
+    """Indica si un nivel conserva nivel, nombre, agentes y fase canonicos."""
+    return (level.level, level.name, level.agents, level.phase) == (
+        canonical.level,
+        canonical.name,
+        canonical.agents,
+        canonical.phase,
+    )
+
+
+def _level_mismatch_message(index: int, level: TDDLevel) -> str:
+    """Construye el mensaje WHAT+WHY+WHERE de un nivel no canonico."""
+    canonical = _DEFAULT_LEVELS[index]
+    return (
+        f"WHAT: El nivel {index} no coincide con la estructura canonica. "
+        f"WHY: Se esperaba nivel={canonical.level}, nombre={canonical.name!r}, "
+        f"agentes={canonical.agents}, fase={canonical.phase} "
+        f"(obtuvo nivel={level.level}, nombre={level.name!r}, "
+        f"agentes={level.agents}, fase={level.phase}). "
+        "WHERE: TDDStrictDAG.validate() en harness/orchestrator/workflows/tdd_strict.py."
+    )
+
+
 @dataclass(frozen=True)
 class TDDStrictDAG:
     """DAG TDD estricto de 3 niveles (ADR-0033) y su validacion de estructura.
@@ -123,12 +146,7 @@ class TDDStrictDAG:
     levels: tuple[TDDLevel, ...] = _DEFAULT_LEVELS
 
     def validate(self) -> tuple[bool, str]:
-        """Valida que la estructura del DAG es la canonica del ADR-0033.
-
-        Returns:
-            Tupla (valido, mensaje) donde valido es True si el DAG tiene
-            exactamente 3 niveles con nombre, fases y agentes correctos.
-        """
+        """Valida que la estructura del DAG es la canonica del ADR-0033."""
         if self.name != "tdd_strict":
             return False, (
                 "WHAT: El DAG no se llama 'tdd_strict'. "
@@ -142,21 +160,8 @@ class TDDStrictDAG:
                 "WHERE: TDDStrictDAG.validate() en harness/orchestrator/workflows/tdd_strict.py."
             )
         for index, level in enumerate(self.levels):
-            canonical = _DEFAULT_LEVELS[index]
-            if (level.level, level.name, level.agents, level.phase) != (
-                canonical.level,
-                canonical.name,
-                canonical.agents,
-                canonical.phase,
-            ):
-                return False, (
-                    f"WHAT: El nivel {index} no coincide con la estructura canonica. "
-                    f"WHY: Se esperaba nivel={canonical.level}, nombre={canonical.name!r}, "
-                    f"agentes={canonical.agents}, fase={canonical.phase} "
-                    f"(obtuvo nivel={level.level}, nombre={level.name!r}, "
-                    f"agentes={level.agents}, fase={level.phase}). "
-                    "WHERE: TDDStrictDAG.validate() en harness/orchestrator/workflows/tdd_strict.py."
-                )
+            if not _level_matches(level, _DEFAULT_LEVELS[index]):
+                return False, _level_mismatch_message(index, level)
         return True, (
             "WHAT: El DAG tdd_strict es estructuralmente valido. "
             "WHY: Los 3 niveles cumplen nombre, fases y agentes del ADR-0033. "
@@ -281,41 +286,45 @@ class TestConfidenceReport:
             f"con {self.pbt_failures} {noun} {verb}."
         )
 
+    def _render_metric_lines(self) -> list[str]:
+        """Devuelve las lineas de tests, PBT, mutacion y cobertura del reporte."""
+        return [
+            (
+                f"   • Tests Unitarios: {self.tests_passed}/{self.tests_total} "
+                f"Passing ({_fmt_pct(self.pass_rate)}%)"
+            ),
+            self._render_pbt(),
+            (
+                f"   • Mutation Score: {_fmt_pct(self.mutation_score)}% "
+                f"({self.mutation_verdict}, {self.surviving_mutants} mutantes "
+                "supervivientes aceptados como riesgo conocido)."
+            ),
+            f"   • Cobertura de Ramas Lógicas: {_fmt_pct(self.branch_coverage)}%",
+        ]
+
+    def _render_footer_lines(self, minutes: int, seconds: int) -> list[str]:
+        """Devuelve las lineas de ciclo autonomo y archivos modificados."""
+        return [
+            (
+                f"⏱️ Ciclo Autónomo: {self.sandbox_iterations} iteraciones "
+                f"en el SandboxLoop ({minutes} min {seconds} seg)."
+            ),
+            (
+                f"🛡️ Archivos modificados: {len(self.files_modified)} en `src/` "
+                "(Ocultos. Usa `!show code` solo si es estrictamente necesario para debug)."
+            ),
+        ]
+
     def render(self) -> str:
-        """Genera el Test Confidence Report en el formato canonico del ADR-0033.
-
-        El reporte NO muestra codigo fuente: solo metricas agregadas y el
-        conteo de archivos modificados en src/.
-
-        Returns:
-            Texto del reporte con la estructura exacta del ADR-0033.
-        """
+        """Genera el Test Confidence Report en el formato canonico del ADR-0033."""
         minutes, seconds = divmod(int(self.sandbox_duration_seconds), 60)
-        return "\n".join(
-            [
-                "✅ ESPECIFICACIÓN APROBADA (Fuente Única de Verdad)",
-                "📊 Métricas de Confianza:",
-                (
-                    f"   • Tests Unitarios: {self.tests_passed}/{self.tests_total} "
-                    f"Passing ({_fmt_pct(self.pass_rate)}%)"
-                ),
-                self._render_pbt(),
-                (
-                    f"   • Mutation Score: {_fmt_pct(self.mutation_score)}% "
-                    f"({self.mutation_verdict}, {self.surviving_mutants} mutantes "
-                    "supervivientes aceptados como riesgo conocido)."
-                ),
-                f"   • Cobertura de Ramas Lógicas: {_fmt_pct(self.branch_coverage)}%",
-                (
-                    f"⏱️ Ciclo Autónomo: {self.sandbox_iterations} iteraciones "
-                    f"en el SandboxLoop ({minutes} min {seconds} seg)."
-                ),
-                (
-                    f"🛡️ Archivos modificados: {len(self.files_modified)} en `src/` "
-                    "(Ocultos. Usa `!show code` solo si es estrictamente necesario para debug)."
-                ),
-            ]
-        )
+        lines = [
+            "✅ ESPECIFICACIÓN APROBADA (Fuente Única de Verdad)",
+            "📊 Métricas de Confianza:",
+            *self._render_metric_lines(),
+            *self._render_footer_lines(minutes, seconds),
+        ]
+        return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

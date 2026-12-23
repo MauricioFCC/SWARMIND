@@ -218,35 +218,40 @@ def test_ensure_running_false_on_timeout(mocker: MockerFixture, tmp_path: Path) 
     assert manager.ensure_running() is False
 
 
-def test_ensure_running_single_flight_two_threads_one_spawn(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
-    """Dos hilos concurrentes no lanzan dos llama-swap: un solo spawn (TOCTOU)."""
-    manager = _manager(tmp_path, start_timeout_s=1.0, poll_interval_s=0.01)
+def _run_single_flight_two_threads(
+    mocker: MockerFixture, manager: m.LlamaSwapManager
+) -> tuple[list[bool], MockerFixture]:
+    """Lanza dos hilos concurrentes y devuelve resultados y mock de spawn."""
     state = {"up": False}
-
     def fake_is_up() -> bool:
+        """Devuelve si el backend simulado ya esta arriba."""
         return state["up"]
-
     def fake_spawn() -> None:
-        time.sleep(0.05)  # ensancha la ventana de carrera
+        """Marca el backend arriba tras ensanchar la ventana de carrera."""
+        time.sleep(0.05)
         state["up"] = True
-
     mocker.patch.object(manager, "is_up", side_effect=fake_is_up)
     spawn = mocker.patch.object(manager, "_spawn", side_effect=fake_spawn)
     results: list[bool] = []
     barrier = threading.Barrier(2)
-
     def worker() -> None:
+        """Espera la barrera y ejecuta ensure_running."""
         barrier.wait(timeout=5)
         results.append(manager.ensure_running())
-
     threads = [threading.Thread(target=worker) for _ in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=5)
+    return results, spawn
 
+
+def test_ensure_running_single_flight_two_threads_one_spawn(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Dos hilos concurrentes no lanzan dos llama-swap: un solo spawn (TOCTOU)."""
+    manager = _manager(tmp_path, start_timeout_s=1.0, poll_interval_s=0.01)
+    results, spawn = _run_single_flight_two_threads(mocker, manager)
     assert results == [True, True]
     assert spawn.call_count == 1
 

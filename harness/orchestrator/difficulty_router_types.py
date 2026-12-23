@@ -77,23 +77,33 @@ def resolve_max_fanout(default: int = MAX_FANOUT_DEFAULT) -> int:
     try:
         value = int(raw.strip())
     except (TypeError, ValueError) as exc:
-        logger.warning(
-            "difficulty_router: WHAT: %s='%s' invalido: %s. "
-            "WHY: debe ser un entero >= 1. WHERE: resolve_max_fanout",
-            ENV_MAX_FANOUT,
-            raw,
-            exc,
-        )
+        _warn_invalid_fanout(raw, exc)
         return default
     if value < 1:
-        logger.warning(
-            "difficulty_router: WHAT: %s=%d < 1. "
-            "WHY: un fan-out no puede ser cero/negativo. WHERE: resolve_max_fanout",
-            ENV_MAX_FANOUT,
-            value,
-        )
+        _warn_nonpositive_fanout(value)
         return default
     return value
+
+
+def _warn_invalid_fanout(raw: str, exc: Exception) -> None:
+    """Registra warning cuando el fan-out de entorno no es entero."""
+    logger.warning(
+        "difficulty_router: WHAT: %s='%s' invalido: %s. "
+        "WHY: debe ser un entero >= 1. WHERE: resolve_max_fanout",
+        ENV_MAX_FANOUT,
+        raw,
+        exc,
+    )
+
+
+def _warn_nonpositive_fanout(value: int) -> None:
+    """Registra warning cuando el fan-out de entorno es menor que 1."""
+    logger.warning(
+        "difficulty_router: WHAT: %s=%d < 1. "
+        "WHY: un fan-out no puede ser cero/negativo. WHERE: resolve_max_fanout",
+        ENV_MAX_FANOUT,
+        value,
+    )
 
 
 class ScaleDecider:

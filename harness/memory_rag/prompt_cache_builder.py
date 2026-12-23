@@ -261,6 +261,31 @@ class PromptCacheBuilder:
         self._stats["cache_hit_eligible"] = prefix_tokens >= self._min_cache_prefix
         self._stats["static_prefix_hash"] = geometry_hash
 
+    def _anthropic_chat_messages(
+        self, system_content: str, messages: list[dict[str, str]],
+    ) -> list[dict[str, Any]]:
+        """Construye mensajes con marcador de cache para Anthropic.
+
+        Args:
+            system_content: Contenido del system prompt.
+            messages: Lista de mensajes de la conversacion.
+
+        Returns:
+            Lista de mensajes con el marcador efimero de cache.
+        """
+        result: list[dict[str, Any]] = [{
+            "role": "system",
+            "content": system_content,
+            CACHE_MARKER_EPHEMERAL: True,
+        }]
+        last_idx = len(messages) - 1
+        for i, msg in enumerate(messages):
+            if i == last_idx and len(messages) > 1:
+                result.append(msg)
+            else:
+                result.append({**msg, CACHE_MARKER_EPHEMERAL: True})
+        return result
+
     def build_chat_messages(
         self,
         system_content: str,
@@ -282,61 +307,28 @@ class PromptCacheBuilder:
             Messages list with cache markers.
         """
         if self._provider == "anthropic" and cache_system:
-            # Anthropic supports per-message cache control
-            result: list[dict[str, Any]] = []
-
-            # System message with cache breakpoint
-            result.append({
-                "role": "system",
-                "content": system_content,
-                CACHE_MARKER_EPHEMERAL: True,  # Anthropic cache marker
-            })
-
-            # User messages (last one gets no cache marker if short)
-            for i, msg in enumerate(messages):
-                if i == len(messages) - 1 and len(messages) > 1:
-                    # Last message: no cache marker (variable)
-                    result.append(msg)
-                else:
-                    result.append({
-                        **msg,
-                        CACHE_MARKER_EPHEMERAL: True,
-                    })
-
-            return result
-
-        elif self._provider == "openai":
-            # OpenAI: automatic prefix caching, just structure well
+            return self._anthropic_chat_messages(system_content, messages)
+        if self._provider == "openai":
             result = [{"role": "system", "content": system_content}]
             result.extend(messages)
             return result
-
-        else:
-            # Generic: no cache markers
-            return [{"role": "system", "content": system_content}] + messages
+        return [{"role": "system", "content": system_content}] + messages
 
     # ------------------------------------------------------------------
     # Cache optimization utilities
     # ------------------------------------------------------------------
 
-    def estimate_cache_savings(
-        self,
-        prompt: str,
-        num_calls: int = 100,
-    ) -> dict[str, Any]:
-        """
-        Estimate token savings from prompt caching.
+    @staticmethod
+    def _split_cache_tokens(prompt: str) -> tuple[int, int, int]:
+        """Calcula tokens totales, de prefijo estable y de sufijo variable.
 
         Args:
-            prompt: The full prompt to analyze.
-            num_calls: Number of calls to simulate.
+            prompt: Prompt completo a analizar.
 
         Returns:
-            Dict with savings estimates.
+            Tupla ``(total_tokens, stable_tokens, variable_tokens)``.
         """
         total_tokens = len(prompt) // 4
-
-        # Find cache boundary (between stable and variable)
         breakpoint_idx = prompt.find(f"[{CACHE_MARKER_BREAKPOINT}]")
         if breakpoint_idx >= 0:
             stable_tokens = len(prompt[:breakpoint_idx]) // 4
@@ -345,17 +337,26 @@ class PromptCacheBuilder:
             # Estimate: first 70% likely stable
             stable_tokens = int(total_tokens * 0.7)
             variable_tokens = total_tokens - stable_tokens
+        return total_tokens, stable_tokens, variable_tokens
 
+    def estimate_cache_savings(self, prompt: str, num_calls: int = 100) -> dict[str, Any]:
+        """Estima el ahorro de tokens al usar prompt caching.
+
+        Args:
+            prompt: Prompt completo a analizar.
+            num_calls: Numero de llamadas a simular.
+
+        Returns:
+            Diccionario con las estimaciones de ahorro.
+        """
+        total_tokens, stable_tokens, variable_tokens = self._split_cache_tokens(prompt)
         # Sin cache
         cost_without_cache = total_tokens * num_calls
-
         # Con cache (stable prefix cached, only pay for variable + generation)
         cost_with_cache = stable_tokens * 0.1 * num_calls + variable_tokens * num_calls
         # Nota: 0.1 = 90% discount on cached tokens (Anthropic pricing)
-
         savings = cost_without_cache - cost_with_cache
         savings_pct = (1 - cost_with_cache / max(cost_without_cache, 1)) * 100
-
         return {
             "total_tokens_per_call": total_tokens,
             "stable_prefix_tokens": stable_tokens,

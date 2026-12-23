@@ -233,63 +233,97 @@ class SecurityPolicyScanner:
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return []
-        findings: list[SecurityFinding] = []
         es_env = fpath.name == ".env"
         trackeado = self._is_git_tracked(fpath) if es_env else False
         # Un .env local ignorado por git no es deuda del repo: no se escanea su
         # contenido (sus rutas/secretos viven solo en la maquina del dev).
         if es_env and not trackeado:
             return []
-
+        findings: list[SecurityFinding] = []
         # 4) .env con credenciales TRACKEADO en git (no el .env local ignorado).
         if es_env and trackeado:
-            findings.append(SecurityFinding(
-                rule="ENV_TRACKEADO", file=self._rel(fpath),
-                line=0, severity="CRITICAL",
-                message="archivo .env con credenciales no debe trackearse "
-                        "(anadir a .gitignore)",
-            ))
-
+            findings.append(self._env_finding(fpath))
         for lineno, raw_line in enumerate(content.splitlines(), start=1):
             line = raw_line.strip()
             if not line or line.startswith(("#", "//")):
                 continue
-            # 1) Rutas personales (en cualquier archivo).
-            if _PERSONAL_PATH_RE.search(line):
-                findings.append(SecurityFinding(
-                    rule="PATHS_NO_PORTABLES", file=self._rel(fpath),
-                    line=lineno, severity="HIGH",
-                    message="ruta absoluta con nombre de usuario de la maquina; "
-                            "usa env var + Path.home()",
-                ))
-            # 2) $HOME literal en codigo Python (no en docs/placeholders). Las
-            #    rutas de shell (`install.sh`) usan $HOME legitimo del shell.
-            if fpath.suffix.lower() == ".py" and _HOME_LITERAL_RE.search(line):
-                findings.append(SecurityFinding(
-                    rule="HOME_LITERAL_PY", file=self._rel(fpath),
-                    line=lineno, severity="HIGH",
-                    message="'$HOME' literal no se expande en Path(); "
-                            "usa Path.home()",
-                ))
-            # 2b) $HOME con estructura personal (docs Y codigo): revela el
-            #     layout del equipo del desarrollador.
-            if _HOME_STRUCTURE_RE.search(line):
-                findings.append(SecurityFinding(
-                    rule="DOC_HOME_STRUCTURE", file=self._rel(fpath),
-                    line=lineno, severity="HIGH",
-                    message="'$HOME' con estructura personal (Documents, "
-                            "Mi unidad, DEV-SPACE...); usa placeholder "
-                            "generico ~/ o <HOME>/",
-                ))
-            # 3) Secretos (en cualquier archivo).
-            for rule_name, pattern in _SECRET_PATTERNS:
-                if pattern.search(line):
-                    findings.append(SecurityFinding(
-                        rule="SECRETO", file=self._rel(fpath),
-                        line=lineno, severity="CRITICAL",
-                        message=f"posible secreto hardcodeado ({rule_name})",
-                    ))
+            findings.extend(self._line_findings(fpath, lineno, line))
+        return findings
 
+    def _env_finding(self, fpath: Path) -> SecurityFinding:
+        """Construye el hallazgo de un ``.env`` trackeado en git.
+
+        Args:
+            fpath: Ruta del archivo ``.env``.
+
+        Returns:
+            ``SecurityFinding`` de severidad CRITICAL.
+        """
+        return self._finding(
+            fpath, 0, "ENV_TRACKEADO", "CRITICAL",
+            "archivo .env con credenciales no debe trackearse (anadir a .gitignore)",
+        )
+
+    def _finding(
+        self,
+        fpath: Path,
+        lineno: int,
+        rule: str,
+        severity: str,
+        message: str,
+    ) -> SecurityFinding:
+        """Crea un ``SecurityFinding`` con la ruta relativa del archivo.
+
+        Args:
+            fpath: Archivo donde ocurre la violacion.
+            lineno: Numero de linea (0 si aplica al archivo).
+            rule: Identificador de la regla.
+            severity: Severidad del hallazgo.
+            message: Mensaje legible de la violacion.
+
+        Returns:
+            ``SecurityFinding`` construido.
+        """
+        return SecurityFinding(
+            rule=rule, file=self._rel(fpath),
+            line=lineno, severity=severity, message=message,
+        )
+
+    def _line_findings(
+        self, fpath: Path, lineno: int, line: str
+    ) -> list[SecurityFinding]:
+        """Evalua una linea y devuelve los hallazgos de politica aplicables."""
+        findings: list[SecurityFinding] = []
+        if _PERSONAL_PATH_RE.search(line):
+            findings.append(self._finding(
+                fpath, lineno, "PATHS_NO_PORTABLES", "HIGH",
+                "ruta absoluta con nombre de usuario de la maquina; usa env var + Path.home()",
+            ))
+        if fpath.suffix.lower() == ".py" and _HOME_LITERAL_RE.search(line):
+            findings.append(self._finding(
+                fpath, lineno, "HOME_LITERAL_PY", "HIGH",
+                "'$HOME' literal no se expande en Path(); usa Path.home()",
+            ))
+        if _HOME_STRUCTURE_RE.search(line):
+            findings.append(self._finding(
+                fpath, lineno, "DOC_HOME_STRUCTURE", "HIGH",
+                "'$HOME' con estructura personal (Documents, Mi unidad, DEV-SPACE...); "
+                "usa placeholder generico ~/ o <HOME>/",
+            ))
+        findings.extend(self._secret_findings(fpath, lineno, line))
+        return findings
+
+    def _secret_findings(
+        self, fpath: Path, lineno: int, line: str
+    ) -> list[SecurityFinding]:
+        """Detecta secretos hardcodeados en una linea."""
+        findings: list[SecurityFinding] = []
+        for rule_name, pattern in _SECRET_PATTERNS:
+            if pattern.search(line):
+                findings.append(self._finding(
+                    fpath, lineno, "SECRETO", "CRITICAL",
+                    f"posible secreto hardcodeado ({rule_name})",
+                ))
         return findings
 
     def _rel(self, fpath: Path) -> str:

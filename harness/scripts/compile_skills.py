@@ -158,33 +158,34 @@ def minify_skill(md_content: str) -> str:
     return "\n".join(_dedupe_skill_blank_lines(state.minified))
 
 
-def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
-    """Compilar un skill individual. Retorna ruta del .min.md generado."""
-    src = skill_dir / "SKILL.md"
-    dst = skill_dir / "SKILL.min.md"
-
-    if not src.exists():
-        logger.warning("  SKILL.md not found in %s", skill_dir)
-        return None
-
-    content = src.read_text(encoding="utf-8")
-    minified = minify_skill(content)
-
-    original_tokens = len(content) // 4  # ~4 chars/token
+def _token_stats(original: str, minified: str) -> tuple[int, int, int]:
+    """Calcula tokens estimados de original/minificado y porcentaje ahorrado."""
+    original_tokens = len(original) // 4
     minified_tokens = len(minified) // 4
     savings_pct = (
         round((1 - minified_tokens / max(original_tokens, 1)) * 100)
         if original_tokens > 0
         else 0
     )
+    return original_tokens, minified_tokens, savings_pct
 
+
+def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
+    """Compilar un skill individual. Retorna ruta del .min.md generado."""
+    src = skill_dir / "SKILL.md"
+    dst = skill_dir / "SKILL.min.md"
+    if not src.exists():
+        logger.warning("  SKILL.md not found in %s", skill_dir)
+        return None
+    content = src.read_text(encoding="utf-8")
+    minified = minify_skill(content)
+    original_tokens, minified_tokens, savings_pct = _token_stats(content, minified)
     if dry_run:
         logger.info(
             "  [DRY-RUN] %s: %d -> %d tokens (%d%% savings)",
             skill_dir.name, original_tokens, minified_tokens, savings_pct,
         )
         return dst
-
     dst.write_text(minified, encoding="utf-8")
     logger.info(
         "  ✓ %s: %d -> %d tokens (%d%% savings) -> %s",
@@ -194,53 +195,37 @@ def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
     return dst
 
 
-def main() -> None:
+def _build_parser() -> argparse.ArgumentParser:
+    """Construye el parser CLI de compilacion de skills."""
     parser = argparse.ArgumentParser(
         description="Compilar skills .md a version minima .min.md"
     )
-    parser.add_argument(
-        "--role",
-        type=str,
-        default="",
-        help="Compilar solo un rol (ej: software-engineer)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Mostrar que se compilaria sin escribir archivos",
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Compilar todos los skills (default)",
-    )
-    args = parser.parse_args()
+    parser.add_argument("--role", type=str, default="", help="Compilar solo un rol (ej: software-engineer)")
+    parser.add_argument("--dry-run", action="store_true", help="Mostrar que se compilaria sin escribir archivos")
+    parser.add_argument("--all", action="store_true", help="Compilar todos los skills (default)")
+    return parser
 
-    if args.role:
-        skill_dir = SKILLS_DIR / args.role
-        if not skill_dir.exists():
-            logger.error("Skill directory not found: %s", skill_dir)
-            return
-        dirs = [skill_dir]
-    else:
-        dirs = find_skill_dirs()
 
-    if not dirs:
-        logger.warning("No skill directories found in %s", SKILLS_DIR)
-        return
+def _select_skill_dirs(role: str) -> list[Path] | None:
+    """Selecciona los directorios de skills a compilar segun --role."""
+    if not role:
+        return find_skill_dirs()
+    skill_dir = SKILLS_DIR / role
+    if not skill_dir.exists():
+        logger.error("Skill directory not found: %s", skill_dir)
+        return None
+    return [skill_dir]
 
-    logger.info(
-        "Compiling %d skill(s) from %s%s",
-        len(dirs), SKILLS_DIR,
-        " (DRY-RUN)" if args.dry_run else "",
-    )
 
+def _compile_skill_dirs(
+    dirs: list[Path], dry_run: bool
+) -> tuple[int, int, int]:
+    """Compila directorios y retorna (compilados, chars_original, chars_min)."""
     total_original = 0
     total_minified = 0
     compiled = 0
-
     for d in dirs:
-        result = compile_skill(d, dry_run=args.dry_run)
+        result = compile_skill(d, dry_run=dry_run)
         if result:
             compiled += 1
             src = d / "SKILL.md"
@@ -249,17 +234,39 @@ def main() -> None:
                 total_original += len(src.read_text(encoding="utf-8"))
             if dst.exists():
                 total_minified += len(dst.read_text(encoding="utf-8"))
+    return compiled, total_original, total_minified
 
-    if compiled > 0 and not args.dry_run:
-        total_savings = round(
-            (1 - total_minified / max(total_original, 1)) * 100
-        )
+
+def _log_compile_summary(
+    compiled: int, total_original: int, total_minified: int, dry_run: bool
+) -> None:
+    """Registra el resumen final de la compilacion de skills."""
+    if compiled > 0 and not dry_run:
+        total_savings = round((1 - total_minified / max(total_original, 1)) * 100)
         logger.info(
             "Done: %d skills compiled. Total savings: %d%% (%d -> %d chars)",
             compiled, total_savings, total_original, total_minified,
         )
-    elif args.dry_run:
+    elif dry_run:
         logger.info("Dry-run complete. Use without --dry-run to write files.")
+
+
+def main() -> None:
+    """Punto de entrada CLI de compilacion de skills."""
+    args = _build_parser().parse_args()
+    dirs = _select_skill_dirs(args.role)
+    if dirs is None:
+        return
+    if not dirs:
+        logger.warning("No skill directories found in %s", SKILLS_DIR)
+        return
+    logger.info(
+        "Compiling %d skill(s) from %s%s",
+        len(dirs), SKILLS_DIR,
+        " (DRY-RUN)" if args.dry_run else "",
+    )
+    compiled, total_original, total_minified = _compile_skill_dirs(dirs, args.dry_run)
+    _log_compile_summary(compiled, total_original, total_minified, args.dry_run)
 
 
 if __name__ == "__main__":

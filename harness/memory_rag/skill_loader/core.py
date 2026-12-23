@@ -120,26 +120,20 @@ class LazySkillLoader(_DiscoveryMixin, _TierMixin):
         """
         if not message:
             return ["general"]
-
         msg_lower = message.lower()
         scores: dict[str, int] = {}
-
         for domain, keywords in DOMAIN_KEYWORDS.items():
             score = sum(1 for kw in keywords if kw in msg_lower)
             if score > 0:
                 scores[domain] = score
-
         if not scores:
             return ["general"]
-
         # Sort by score descending
         sorted_domains = sorted(scores.items(), key=lambda x: x[1], reverse=True)
         result = [d for d, _ in sorted_domains]
-
         # Always include 'general' as fallback
         if "general" not in result:
             result.append("general")
-
         self._domain_cache[message[:100]] = result
         return result
 

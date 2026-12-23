@@ -40,26 +40,15 @@ MAX_TASK_CHARS = 120
 SESSION_BUDGET_RATIO = 0.6
 
 
-def build_reanchor(
-    principles: str,
-    agent: str,
-    skills: tuple[str, ...],
-    task: str,
-) -> str:
-    """Renderiza el bloque condensado de re-anclaje post-compaction.
+def _validate_reanchor_args(principles: str, agent: str) -> None:
+    """Valida que ``principles`` y ``agent`` no esten vacios.
 
     Args:
-        principles: Lineas N1 criticas (una regla por linea, formato
-            ``CODE: regla``). Obligatorio, no vacio.
-        agent: Nombre del agente activo (rol). Obligatorio, no vacio.
-        skills: Skills activas en la sesion (se listan hasta MAX_SKILLS_LISTED).
-        task: Tarea en curso (resumen corto; se recorta a MAX_TASK_CHARS).
-
-    Returns:
-        Bloque ``<<RE-ANCHOR>>`` condensado listo para re-inyectar.
+        principles: Lineas N1 criticas.
+        agent: Nombre del agente activo.
 
     Raises:
-        ValueError: Si ``principles`` o ``agent`` estan vacios (WHAT+WHY+WHERE).
+        ValueError: Si alguno de los dos argumentos esta vacio.
     """
     if not principles.strip():
         raise ValueError(
@@ -74,6 +63,22 @@ def build_reanchor(
             "WHY: el rol activo define el comportamiento post-compaction. "
             "WHERE: build_reanchor"
         )
+
+
+def _render_reanchor(
+    principles: str, agent: str, skills: tuple[str, ...], task: str
+) -> str:
+    """Renderiza y acota el bloque de re-anclaje condensado.
+
+    Args:
+        principles: Lineas N1 criticas.
+        agent: Nombre del agente activo.
+        skills: Skills activas en la sesion.
+        task: Tarea en curso.
+
+    Returns:
+        Bloque ``<<RE-ANCHOR>>`` condensado y acotado.
+    """
     lines: list[str] = [REANCHOR_MARKER, "Continuando con tu rol asignado:"]
     lines.append(f"ROL: {agent.strip()}")
     lines.append(f"TAREA: {_trim(task, MAX_TASK_CHARS)}")
@@ -91,6 +96,30 @@ def build_reanchor(
     return _trim(block, MAX_BLOCK_CHARS)
 
 
+def build_reanchor(
+    principles: str,
+    agent: str,
+    skills: tuple[str, ...],
+    task: str,
+) -> str:
+    """Renderiza el bloque condensado de re-anclaje post-compaction.
+
+    Args:
+        principles: Lineas N1 criticas (``CODE: regla`` por linea).
+        agent: Nombre del agente activo (rol).
+        skills: Skills activas en la sesion (hasta MAX_SKILLS_LISTED).
+        task: Tarea en curso (se recorta a MAX_TASK_CHARS).
+
+    Returns:
+        Bloque ``<<RE-ANCHOR>>`` condensado listo para re-inyectar.
+
+    Raises:
+        ValueError: Si ``principles`` o ``agent`` estan vacios.
+    """
+    _validate_reanchor_args(principles, agent)
+    return _render_reanchor(principles, agent, skills, task)
+
+
 def compact_with_reanchor(
     session_text: str,
     principles: str,
@@ -100,12 +129,6 @@ def compact_with_reanchor(
     budget_ratio: float = SESSION_BUDGET_RATIO,
 ) -> tuple[str, str]:
     """Compacta la sesion y antepon el bloque de re-anclaje (SC-aware).
-
-    WHAT: Envuelve ``structured_compact`` y garantiza que las reglas
-    criticas sigan presentes tras la compactacion (antes del texto).
-    WHY: El summary por si solo retiene ~17% de las restricciones; el
-    bloque las restaura a >90% sin depender del compactor.
-    WHERE: Pipeline de compaction del harness; hook post-compaction.
 
     Args:
         session_text: Texto completo de la sesion a compactar.
@@ -123,9 +146,7 @@ def compact_with_reanchor(
     """
     block = build_reanchor(principles, agent, skills, task)
     compacted = structured_compact(session_text, budget_ratio)
-    if not compacted:
-        compacted = ""
-    restored = f"{block}\n\n{compacted}"
+    restored = f"{block}\n\n{compacted or ''}"
     return restored, block
 
 

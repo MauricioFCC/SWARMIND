@@ -22,6 +22,29 @@ from harness.orchestrator.multi_harness.converter_base import (
 logger = logging.getLogger(__name__)
 
 
+def _codex_config_lines() -> list[str]:
+    """Devuelve las lineas de configuracion de .codex/config.toml."""
+    return [
+        "[project]",
+        'name = "Swarmind"',
+        'version = "3.0.0"',
+        "",
+        "[agent]",
+        'model = "o4-mini"',
+        "max_tokens = 32000",
+        'prompts_dir = ".codex/prompts"',
+        "",
+        "[tools]",
+        "sandbox = false",
+        "code_execution = true",
+        "",
+        "[settings]",
+        "danger_mode = false",
+        'ignore_patterns = ["node_modules/", "__pycache__/", ".git/", "*.cover"]',
+        "",
+    ]
+
+
 class CodexAdapter(HarnessConverter):
     """Adaptador para exportar agentes Swarmind a Codex CLI."""
 
@@ -97,41 +120,13 @@ class CodexAdapter(HarnessConverter):
         )
 
     def export_config(self, dry_run: bool = False) -> ExportResult:
-        """Genera .codex/config.toml con configuracion de Codex CLI.
-
-        Args:
-            dry_run: Si es True, solo simula la operacion.
-
-        Returns:
-            ExportResult con el resultado.
-        """
-        config_lines: list[str] = [
-            "[project]",
-            'name = "Swarmind"',
-            'version = "3.0.0"',
-            "",
-            "[agent]",
-            'model = "o4-mini"',
-            "max_tokens = 32000",
-            'prompts_dir = ".codex/prompts"',
-            "",
-            "[tools]",
-            "sandbox = false",
-            "code_execution = true",
-            "",
-            "[settings]",
-            "danger_mode = false",
-            'ignore_patterns = ["node_modules/", "__pycache__/", ".git/", "*.cover"]',
-            "",
-        ]
-
+        """Genera .codex/config.toml con configuracion de Codex CLI."""
         if dry_run:
             logger.info("[Codex] DRY-RUN: config.toml generado")
             return ExportResult(success=True, files_exported=1)
-
         config_path: Path = self._target_path("config.toml")
         try:
-            config_path.write_text("\n".join(config_lines), encoding="utf-8")
+            config_path.write_text("\n".join(_codex_config_lines()), encoding="utf-8")
             logger.info("[Codex] config.toml generado: %s", config_path)
             return ExportResult(success=True, files_exported=1, target_dir=config_path.parent)
         except OSError as exc:

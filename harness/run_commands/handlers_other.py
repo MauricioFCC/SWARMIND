@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import harness.run_commands as _rc
 from harness.self_update import (
@@ -17,27 +18,50 @@ def _handle_rag_ingest(store, cmd: str) -> None:
     """Handle ``!rag ingest [--dir <path>] [--docs]``."""
     from harness.memory_rag.doc_ingester import ingest_project_directory
 
+    directory, include_docs = _resolve_rag_ingest_target(cmd)
+    if not directory.is_dir():
+        _rc.logger.info("[RAG] Directorio no encontrado: %s", directory)
+        return
+    _run_rag_ingest(directory, include_docs, ingest_project_directory)
+
+
+def _resolve_rag_ingest_target(cmd: str) -> tuple[Path, bool]:
+    """Parsea ``--dir`` y ``--docs`` de ``!rag ingest``.
+
+    Args:
+        cmd: Comando completo.
+
+    Returns:
+        Tuple ``(directorio, incluir_docs)`` a ingerir.
+    """
     parts = cmd.split()
     target_dir = None
     if "--dir" in parts:
         idx = parts.index("--dir")
         target_dir = parts[idx + 1] if idx + 1 < len(parts) else None
     include_docs = "--docs" in parts
-
     if target_dir:
         directory = Path(target_dir).resolve()
     else:
         # Default: project root (excluye harness/ y .opencode/ por RAG_EXCLUDE)
         directory = Path(__file__).resolve().parent.parent.parent
+    return directory, include_docs
 
-    if not directory.is_dir():
-        _rc.logger.info("[RAG] Directorio no encontrado: %s", directory)
-        return
 
+def _run_rag_ingest(
+    directory: Path, include_docs: bool, ingest_fn: Any
+) -> None:
+    """Ejecuta el ingest RAG y registra el resultado o el error.
+
+    Args:
+        directory: Directorio fuente a ingerir.
+        include_docs: Si True incluye documentacion.
+        ingest_fn: Funcion de ingest inyectada.
+    """
     _rc.logger.info("[RAG] Ingestando desde: %s (docs=%s)", directory, include_docs)
     start = _rc.time.time()
     try:
-        stats = ingest_project_directory(
+        stats = ingest_fn(
             str(directory), show_progress=True, include_docs=include_docs
         )
         elapsed = _rc.time.time() - start
@@ -149,6 +173,15 @@ def _handle_db_migrate(store, cmd: str) -> None:
         for imp in imports:
             _rc.logger.info(f"[DB] Migrando '{imp['name']}'...")
             result = migrator.migrate(imp["path"])
+    _log_migration_result(result)
+
+
+def _log_migration_result(result: dict[str, Any]) -> None:
+    """Registra el resumen de una migracion de base de datos.
+
+    Args:
+        result: Diccionario devuelto por ``DBMigrator.migrate``.
+    """
     if result.get("migrated_collections"):
         _rc.logger.info("[DB] Migradas: {}".format(", ".join(result["migrated_collections"])))
     if result.get("created"):
@@ -255,24 +288,47 @@ def _handle_update(cmd: str, harness_root: Path | None) -> None:
     log_path = repo / ".swarmind" / "update_log.jsonl"
     accion, allow_downgrade, justification = _parse_update_args(cmd)
     if accion == "audit":
-        violations = audit_log(log_path)
-        _rc.logger.info(
-            "!update audit | violaciones=%d %s",
-            len(violations),
-            violations[:5],
-        )
+        _log_update_audit(log_path)
         return
-    if not (repo / ".git").exists():
-        from harness.self_update.install import read_stamp
-
-        if read_stamp(repo) is not None:
-            _handle_install_update(repo, accion)
-            return
+    if not (repo / ".git").exists() and _handle_install_update_if_stamped(repo, accion):
+        return
     check = check_remote(repo) if accion in {"check", "apply"} else None
     if accion == "check":
         _log_update_check(check)
         return
     _apply_update_with_guards(repo, log_path, check, allow_downgrade, justification)
+
+
+def _log_update_audit(log_path: Path) -> None:
+    """Registra las violaciones del journal de actualizaciones.
+
+    Args:
+        log_path: Ruta al archivo ``update_log.jsonl``.
+    """
+    violations = audit_log(log_path)
+    _rc.logger.info(
+        "!update audit | violaciones=%d %s",
+        len(violations),
+        violations[:5],
+    )
+
+
+def _handle_install_update_if_stamped(repo: Path, accion: str) -> bool:
+    """Despacha a la ruta de instalacion si existe sello de version.
+
+    Args:
+        repo: Directorio de la instalacion.
+        accion: Accion solicitada (``check`` o ``apply``).
+
+    Returns:
+        True si la instalacion tenia sello y fue atendida.
+    """
+    from harness.self_update.install import read_stamp
+
+    if read_stamp(repo) is not None:
+        _handle_install_update(repo, accion)
+        return True
+    return False
 
 
 def _handle_install_update(repo: Path, accion: str) -> None:
@@ -285,17 +341,36 @@ def _handle_install_update(repo: Path, accion: str) -> None:
     from harness.self_update import apply_install, check_install
 
     if accion == "check":
-        check = check_install(repo)
-        _rc.logger.info(
-            "!update install | estado=%s local=%s remote=%s branch=%s detalle=%s",
-            check.state.value,
-            check.local_commit[:7] or "?",
-            check.remote_commit[:7] or "?",
-            check.branch or "?",
-            check.detail,
-        )
+        _log_install_check(check_install(repo))
         return
     result = apply_install(repo)
+    _log_install_apply(result)
+    if result.action == "failed":
+        _rc.logger.error("!update install | apply fallo: %s", result.detail)
+
+
+def _log_install_check(check: Any) -> None:
+    """Registra el estado de una instalacion frente al remoto.
+
+    Args:
+        check: Resultado de ``check_install``.
+    """
+    _rc.logger.info(
+        "!update install | estado=%s local=%s remote=%s branch=%s detalle=%s",
+        check.state.value,
+        check.local_commit[:7] or "?",
+        check.remote_commit[:7] or "?",
+        check.branch or "?",
+        check.detail,
+    )
+
+
+def _log_install_apply(result: Any) -> None:
+    """Registra el resultado de aplicar una actualizacion instalada.
+
+    Args:
+        result: Resultado de ``apply_install``.
+    """
     _rc.logger.info(
         "!update install | accion=%s changed=%s detail=%s from=%s to=%s",
         result.action,
@@ -304,8 +379,6 @@ def _handle_install_update(repo: Path, accion: str) -> None:
         result.from_commit[:7] or "?",
         result.to_commit[:7] or "?",
     )
-    if result.action == "failed":
-        _rc.logger.error("!update install | apply fallo: %s", result.detail)
 
 
 def _parse_update_args(cmd: str) -> tuple[str, bool, str]:

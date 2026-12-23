@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -90,19 +90,18 @@ class AnyDocConverter:
             return False
         return True
 
-    def convert(self, path: Path) -> str:
-        """Convierte un documento binario a Markdown con ``anydoc.to_markdown``.
+    @staticmethod
+    def _load_anydoc(path: Path) -> Any:
+        """Importa ``anydoc`` de forma lazy o lanza un error legible.
 
         Args:
-            path: Ruta del documento binario a convertir.
+            path: Ruta del documento a convertir.
 
         Returns:
-            Texto Markdown resultante.
+            Modulo ``anydoc`` importado.
 
         Raises:
-            DocumentConversionError: Si ``anydoc`` no esta instalado, si el
-                formato no es soportado (ConvertError), o si el archivo es
-                invalido (ValueError).
+            DocumentConversionError: Si ``anydoc`` no esta instalado.
         """
         try:
             import anydoc
@@ -113,7 +112,21 @@ class AnyDocConverter:
                 "anydoc no esta instalado (firecrawl-anydoc). "
                 "Instala con: uv add firecrawl-anydoc",
             ) from exc
+        return anydoc
 
+    def convert(self, path: Path) -> str:
+        """Convierte un documento binario a Markdown con ``anydoc.to_markdown``.
+
+        Args:
+            path: Ruta del documento binario a convertir.
+
+        Returns:
+            Texto Markdown resultante.
+
+        Raises:
+            DocumentConversionError: Si falla la importacion o la conversion.
+        """
+        anydoc = self._load_anydoc(path)
         try:
             return anydoc.to_markdown(str(path))
         except anydoc.ConvertError as exc:
@@ -125,8 +138,6 @@ class AnyDocConverter:
             logger.warning("Conversion fallida: %s", reason)
             raise DocumentConversionError(path, reason) from exc
         except OSError as exc:
-            # anydoc delega en el sistema de archivos: archivo inexistente,
-            # sin permisos, etc. (WHAT+WHY+WHERE en el error lanzado).
             reason = f"OSError al leer {path.name}: {exc}"
             logger.warning("Conversion fallida: %s", reason)
             raise DocumentConversionError(path, reason) from exc

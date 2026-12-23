@@ -96,35 +96,25 @@ def _scan_files(directory: Path, extensions: list[str] | None = None) -> list[Pa
 def _categorise(path: Path) -> str:
     """Assign a category based on file path."""
     rel = str(path.relative_to(ROOT)).lower().replace("\\", "/")
-
-    if rel.startswith(".opencode/skills"):
-        return "Skills"
-    if rel.startswith(".opencode/agents"):
-        return "Agents (.opencode/)"
-    if rel.startswith("harness/orchestrator/hitl"):
-        return "Orchestrator"
-    if rel.startswith("harness/orchestrator"):
-        return "Orchestrator"
-    if rel.startswith("harness/memory_rag"):
-        return "Memory & RAG"
-    if rel.startswith("harness/model_router"):
-        return "Model Router"
-    if rel.startswith("harness/evolve_loop"):
-        return "Evolve Loop"
-    if rel.startswith("harness/gateway"):
-        return "Gateway"
-    if rel.startswith("harness/scripts"):
-        return "Scripts"
-    if rel.startswith("harness/tools_sandbox"):
-        return "Tools & MCP"
-    if rel.startswith("harness/db/"):
-        return "DB & Migrations"
-    if rel.startswith("harness/"):
-        return "Core"
-    if rel.startswith("docs/"):
-        return "Documentation"
-    if rel.startswith(".opencode/"):
-        return "OpenCode Config"
+    rules = (
+        (".opencode/skills", "Skills"),
+        (".opencode/agents", "Agents (.opencode/)"),
+        ("harness/orchestrator/hitl", "Orchestrator"),
+        ("harness/orchestrator", "Orchestrator"),
+        ("harness/memory_rag", "Memory & RAG"),
+        ("harness/model_router", "Model Router"),
+        ("harness/evolve_loop", "Evolve Loop"),
+        ("harness/gateway", "Gateway"),
+        ("harness/scripts", "Scripts"),
+        ("harness/tools_sandbox", "Tools & MCP"),
+        ("harness/db/", "DB & Migrations"),
+        ("harness/", "Core"),
+        ("docs/", "Documentation"),
+        (".opencode/", "OpenCode Config"),
+    )
+    for prefix, category in rules:
+        if rel.startswith(prefix):
+            return category
     return "Other"
 
 
@@ -133,71 +123,71 @@ def _categorise(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+_CATEGORY_ORDER = (
+    "Core", "Agents (.opencode/)", "Skills", "Orchestrator",
+    "Memory & RAG", "Evolve Loop", "Model Router", "Tools & MCP",
+    "Gateway", "DB & Migrations", "Scripts", "Documentation",
+    "OpenCode Config", "Other",
+)
+
+_QUICK_REFERENCE_LINES = (
+    "| Comando | Descripcion |",
+    "|---------|-------------|",
+    "| `@rol: mensaje` | Delegacion directa a un agente |",
+    "| `!evolve mutate @<a> \"<t>\"` | Mutar y evaluar prompt de agente |",
+    "| `!schedule add <n> --cron \"<c>\" --task \"<t>\"` | Programar job cron |",
+    "| `!schedule add <n> --interval \"30 min\" --task \"<t>\"` | Programar job por intervalo |",
+    "| `!schedule list` | Listar jobs programados |",
+    "| `!db migrate` | Migrar BDs desde `harness/db/import/` |",
+    "| `!db migrate --path <ruta>` | Migrar BD especifica |",
+    "| `!db list-imports` | Listar BDs disponibles para importar |",
+    "| `!db stats` | Estadisticas de la BD activa |",
+    "| `!db rollback <backup>` | Restaurar desde backup |",
+    "| `--daemon` | Iniciar scheduler en background |",
+    "| `--force-cloud` | Override: forzar modo cloud en ModelRouter |",
+    "| `--auto-pilot` | Desactivar HITL (entornos de confianza) |",
+    "| `--hitl-sensitive` | HITL solo para acciones criticas |",
+    "| `--gateway cli` | Modo gateway interactivo |",
+    "| `python harness/scripts/init.py` | Bootstrap del proyecto |",
+    "| `python harness/scripts/check_ollama.py` | Health check de Ollama |",
+)
+
+
+def _categorised_files() -> dict[str, list[Path]]:
+    """Agrupa los archivos escaneados por categoria."""
+    categorised: dict[str, list[Path]] = {}
+    for f in _scan_files(ROOT):
+        categorised.setdefault(_categorise(f), []).append(f)
+    return categorised
+
+
 def generate_llms_txt() -> str:
     """Generate the curated llms.txt index."""
-    files = _scan_files(ROOT)
-    categorised: dict[str, list[Path]] = {}
-    for f in files:
-        cat = _categorise(f)
-        categorised.setdefault(cat, []).append(f)
-
-    # Sort categories
-    category_order = [
-        "Core", "Agents (.opencode/)", "Skills", "Orchestrator",
-        "Memory & RAG", "Evolve Loop", "Model Router", "Tools & MCP",
-        "Gateway", "DB & Migrations", "Scripts", "Documentation",
-        "OpenCode Config", "Other",
-    ]
-
+    categorised = _categorised_files()
     lines: list[str] = [
         "# Swarmind Harness",
         "> LLMs.txt — contexto curado para LLMs (generado automaticamente)",
         "",
         "## Core",
     ]
-
-    for cat in category_order:
+    for cat in _CATEGORY_ORDER:
         if cat not in categorised:
             continue
         lines.append(f"## {cat}")
         lines.append("")
         for f in categorised[cat]:
             rel = str(f.relative_to(ROOT)).replace("\\", "/")
-            # Get first heading as title
             title = _get_title(f) or rel
             lines.append(f"- [{title}]({rel})")
         lines.append("")
-
-    # Add quick reference
     lines.append("## Quick Reference")
     lines.append("")
-    lines.append("| Comando | Descripcion |")
-    lines.append("|---------|-------------|")
-    lines.append("| `@rol: mensaje` | Delegacion directa a un agente |")
-    lines.append("| `!evolve mutate @<a> \"<t>\"` | Mutar y evaluar prompt de agente |")
-    lines.append("| `!schedule add <n> --cron \"<c>\" --task \"<t>\"` | Programar job cron |")
-    lines.append("| `!schedule add <n> --interval \"30 min\" --task \"<t>\"` | Programar job por intervalo |")
-    lines.append("| `!schedule list` | Listar jobs programados |")
-    lines.append("| `!db migrate` | Migrar BDs desde `harness/db/import/` |")
-    lines.append("| `!db migrate --path <ruta>` | Migrar BD especifica |")
-    lines.append("| `!db list-imports` | Listar BDs disponibles para importar |")
-    lines.append("| `!db stats` | Estadisticas de la BD activa |")
-    lines.append("| `!db rollback <backup>` | Restaurar desde backup |")
-    lines.append("| `--daemon` | Iniciar scheduler en background |")
-    lines.append("| `--force-cloud` | Override: forzar modo cloud en ModelRouter |")
-    lines.append("| `--auto-pilot` | Desactivar HITL (entornos de confianza) |")
-    lines.append("| `--hitl-sensitive` | HITL solo para acciones criticas |")
-    lines.append("| `--gateway cli` | Modo gateway interactivo |")
-    lines.append("| `python harness/scripts/init.py` | Bootstrap del proyecto |")
-    lines.append("| `python harness/scripts/check_ollama.py` | Health check de Ollama |")
+    lines.extend(_QUICK_REFERENCE_LINES)
     lines.append("")
-
     content = "\n".join(lines)
-
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     Path(str(LLMS_TXT)).write_text(content, encoding="utf-8")
     logger.info(f"[OK] {LLMS_TXT} — {len(content)} caracteres")
-
     return content
 
 
@@ -206,40 +196,36 @@ def generate_llms_txt() -> str:
 # ---------------------------------------------------------------------------
 
 
+def _read_section(filepath: Path) -> tuple[str, int]:
+    """Lee un archivo y devuelve (seccion_con_header, chars_seccion)."""
+    rel = str(filepath.relative_to(ROOT)).replace("\\", "/")
+    header = f"\n--- FILE: {rel} ---\n\n"
+    try:
+        content = filepath.read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        content = f"[ERROR: could not read {rel}]"
+    section = f"{header}{content}"
+    return section, len(section)
+
+
 def generate_llms_full_txt() -> str:
     """Generate the full concatenation of all scanned files (capped at MAX_CHARS)."""
-    files = _scan_files(ROOT)
     sections: list[str] = []
     total_chars = 0
-
-    for filepath in files:
-        rel = str(filepath.relative_to(ROOT)).replace("\\", "/")
-        header = f"\n--- FILE: {rel} ---\n\n"
-
-        try:
-            content = filepath.read_text(encoding="utf-8")
-        except Exception:  # noqa: BLE001
-            content = f"[ERROR: could not read {rel}]"
-
-        section = f"{header}{content}"
-        section_chars = len(section)
-
+    for filepath in _scan_files(ROOT):
+        section, section_chars = _read_section(filepath)
         if total_chars + section_chars > MAX_CHARS:
             remaining = MAX_CHARS - total_chars
             if remaining > 200:
                 sections.append(section[:remaining])
             break
-
         sections.append(section)
         total_chars += section_chars
-
     full = "".join(sections)
     estimated_tokens = len(full) // 4
-
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     Path(str(LLMS_FULL_TXT)).write_text(full, encoding="utf-8")
     logger.info(f"[OK] {LLMS_FULL_TXT} — {len(full)} caracteres, ~{estimated_tokens} tokens estimados")
-
     return full
 
 

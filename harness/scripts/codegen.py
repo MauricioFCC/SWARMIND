@@ -19,11 +19,12 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
-TEMPLATES: dict[str, dict] = {
+TEMPLATES: dict[str, dict[str, Any]] = {
     "rust-cli": {
         "desc": "Rust CLI tool with clap",
         "ext": "rs",
@@ -232,43 +233,46 @@ def cmd_list() -> None:
         print(f"  {name:<20s} {tmpl['desc']}")
 
 
-def cmd_generate(args: argparse.Namespace) -> None:
-    """Generate code from template."""
-    template_name = args.template
-    if template_name not in TEMPLATES:
-        logger.error("Unknown template '%s'. Use 'list' to see available.", template_name)
-        sys.exit(1)
-
-    tmpl = TEMPLATES[template_name]
-    name = args.name or "example"
-    out_dir = Path(args.dir or name)
-
-    # Convert name variants
-    Name = name[0].upper() + name[1:] if name else "Example"
-    title = args.title or Name
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+def _write_template_files(
+    tmpl: dict[str, Any], args: argparse.Namespace,
+    name: str, Name: str, title: str, out_dir: Path,
+) -> int:
+    """Escribe los archivos de la plantilla y devuelve cuantos genero."""
     generated = 0
     for relpath, content in tmpl["files"].items():
-        filepath = out_dir / relpath.format(name=name, Name=Name, title=title, description=args.description or Name)
+        filepath = out_dir / relpath.format(
+            name=name, Name=Name, title=title, description=args.description or Name
+        )
         filepath.parent.mkdir(parents=True, exist_ok=True)
-
         formatted = content.format(
             name=name.lower(),
             Name=Name,
             title=title,
             description=args.description or Name,
         )
-
         filepath.write_text(formatted)
         generated += 1
         logger.info("  Created %s", filepath)
+    return generated
 
+
+def cmd_generate(args: argparse.Namespace) -> None:
+    """Generate code from template."""
+    template_name = args.template
+    if template_name not in TEMPLATES:
+        logger.error("Unknown template '%s'. Use 'list' to see available.", template_name)
+        sys.exit(1)
+    tmpl = TEMPLATES[template_name]
+    name = args.name or "example"
+    out_dir = Path(args.dir or name)
+    Name = name[0].upper() + name[1:] if name else "Example"
+    title = args.title or Name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    generated = _write_template_files(tmpl, args, name, Name, title, out_dir)
     logger.info("Generated %d files for '%s' in %s/", generated, template_name, out_dir)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Codegen — quick boilerplate generation")
     parser.add_argument("template", nargs="?", help="Template name (rust-cli, go-api, python-fastapi, ts-react)")
     parser.add_argument("--name", "-n", default="example", help="Project/component name")

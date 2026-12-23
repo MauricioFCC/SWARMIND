@@ -252,6 +252,25 @@ def fits_in_vram(
         ValueError: Si need <= 0, free negativo o safety fuera de (0,1].
     """
     resolved_safety = safety if safety is not None else GpuBudget.from_env().vram_safety
+    _validate_fits_args(need_mb, free_mb, resolved_safety)
+    if free_mb is None:
+        logger.warning("vram_guard: sin dato de VRAM, se permite (ciego)")
+        return True
+    return need_mb <= free_mb * resolved_safety
+
+
+def _validate_fits_args(
+    need_mb: int, free_mb: int | None, safety: float
+) -> None:
+    """Valida argumentos de ``fits_in_vram`` (rangos y margen).
+
+    Args:
+        need_mb: MB necesarios (> 0).
+        free_mb: MB libres (None permitido; negativo inválido).
+        safety: Margen 0..1 ya resuelto.
+    Raises:
+        ValueError: Si need <= 0, free negativo o safety fuera de (0, 1].
+    """
     if need_mb <= 0:
         raise ValueError(
             f"WHAT: need_mb invalido: {need_mb}. "
@@ -264,13 +283,9 @@ def fits_in_vram(
             "WHY: no puede ser negativo. "
             "WHERE: fits_in_vram"
         )
-    if not (0.0 < resolved_safety <= 1.0):
+    if not (0.0 < safety <= 1.0):
         raise ValueError(
-            f"WHAT: safety invalido: {resolved_safety}. "
+            f"WHAT: safety invalido: {safety}. "
             "WHY: debe estar en (0, 1]. "
             "WHERE: fits_in_vram"
         )
-    if free_mb is None:
-        logger.warning("vram_guard: sin dato de VRAM, se permite (ciego)")
-        return True
-    return need_mb <= free_mb * resolved_safety

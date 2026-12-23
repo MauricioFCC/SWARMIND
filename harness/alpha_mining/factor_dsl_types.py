@@ -163,35 +163,62 @@ def validate_expr(expr: Expr, max_nodes: int | None = None) -> None:
         ValueError: Si la forma, aritad, ventana o complejidad son invalidas.
     """
     if expr.op is None:
-        if expr.field is None or expr.children or expr.window is not None:
-            raise ValueError(
-                "WHAT: hoja invalida (se exige field sin hijos ni ventana). "
-                "WHY: el AST debe ser una hoja limpia. WHERE: validate_expr."
-            )
+        _validate_leaf(expr)
         return
-    expected = _ARITY[expr.op]
-    if len(expr.children) != expected:
-        raise ValueError(
-            f"WHAT: operador '{expr.op.value}' con {len(expr.children)} hijos, "
-            f"se esperan {expected}. WHY: aritad del registro DSL. "
-            "WHERE: validate_expr."
-        )
-    if expr.op in _WINDOWED and not MIN_WINDOW <= (expr.window or 0) <= MAX_WINDOW:
-        raise ValueError(
-            f"WHAT: ventana {expr.window} fuera de [{MIN_WINDOW}, {MAX_WINDOW}] "
-            f"para '{expr.op.value}'. WHY: rolling invalido. WHERE: validate_expr."
-        )
-    if expr.op not in _WINDOWED and expr.window is not None:
-        raise ValueError(
-            f"WHAT: '{expr.op.value}' no admite ventana. WHY: es elemento a "
-            "elemento. WHERE: validate_expr."
-        )
+    _validate_node(expr)
     for child in expr.children:
         validate_expr(child, max_nodes)
     if max_nodes is not None and complexity(expr) > max_nodes:
         raise ValueError(
             f"WHAT: AST con {complexity(expr)} nodos > maximo {max_nodes}. "
             "WHY: complexity control (anti-overfitting). WHERE: validate_expr."
+        )
+
+
+def _validate_leaf(expr: Expr) -> None:
+    """Valida una hoja del AST (field sin hijos ni ventana).
+
+    Args:
+        expr: Nodo hoja a validar.
+
+    Raises:
+        ValueError: Si la hoja no tiene field o trae hijos/ventana.
+    """
+    if expr.field is None or expr.children or expr.window is not None:
+        raise ValueError(
+            "WHAT: hoja invalida (se exige field sin hijos ni ventana). "
+            "WHY: el AST debe ser una hoja limpia. WHERE: validate_expr."
+        )
+
+
+def _validate_node(expr: Expr) -> None:
+    """Valida aridad y ventana de un nodo interno del AST.
+
+    Args:
+        expr: Nodo interno (``op`` no es None).
+
+    Raises:
+        ValueError: Si la aridad o la ventana no cumplen el registro DSL.
+    """
+    op = expr.op
+    if op is None:
+        return
+    expected = _ARITY[op]
+    if len(expr.children) != expected:
+        raise ValueError(
+            f"WHAT: operador '{op.value}' con {len(expr.children)} hijos, "
+            f"se esperan {expected}. WHY: aritad del registro DSL. "
+            "WHERE: validate_expr."
+        )
+    if op in _WINDOWED and not MIN_WINDOW <= (expr.window or 0) <= MAX_WINDOW:
+        raise ValueError(
+            f"WHAT: ventana {expr.window} fuera de [{MIN_WINDOW}, {MAX_WINDOW}] "
+            f"para '{op.value}'. WHY: rolling invalido. WHERE: validate_expr."
+        )
+    if op not in _WINDOWED and expr.window is not None:
+        raise ValueError(
+            f"WHAT: '{op.value}' no admite ventana. WHY: es elemento a "
+            "elemento. WHERE: validate_expr."
         )
 
 
@@ -254,13 +281,43 @@ def parse_expr(data: Mapping[str, Any]) -> Expr:
             "WHERE: parse_expr."
         ) from None
     if "field" in data:
-        try:
-            return Expr.leaf(Field(str(data["field"])))
-        except ValueError as exc:
-            raise ValueError(
-                f"WHAT: campo desconocido '{data['field']}'. WHY: registro "
-                f"cerrado de Fields. WHERE: parse_expr ({exc})."
-            ) from exc
+        return _parse_leaf(data)
+    return _parse_node(data)
+
+
+def _parse_leaf(data: Mapping[str, Any]) -> Expr:
+    """Construye una hoja validada desde un mapping con ``field``.
+
+    Args:
+        data: Mapping con la clave ``field``.
+
+    Returns:
+        Hoja validada.
+
+    Raises:
+        ValueError: Si el campo no pertenece al registro ``Field``.
+    """
+    try:
+        return Expr.leaf(Field(str(data["field"])))
+    except ValueError as exc:
+        raise ValueError(
+            f"WHAT: campo desconocido '{data['field']}'. WHY: registro "
+            f"cerrado de Fields. WHERE: parse_expr ({exc})."
+        ) from exc
+
+
+def _parse_node(data: Mapping[str, Any]) -> Expr:
+    """Construye un nodo interno validado desde un mapping con ``op``.
+
+    Args:
+        data: Mapping con ``op``, ``children`` y opcional ``window``.
+
+    Returns:
+        AST validado equivalente.
+
+    Raises:
+        ValueError: Si el operador, los hijos o la ventana son invalidos.
+    """
     try:
         op = Operator(str(data.get("op", "")))
     except ValueError as exc:

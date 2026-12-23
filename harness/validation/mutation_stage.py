@@ -90,66 +90,71 @@ def _mutate_node(
     Args:
         node: Nodo AST original a mutar.
         mutation_idx: Indice de tipo de mutacion (0..5).
-        rng: Generador aleatorio inyectado para reproducibilidad. Si es None
-            se usa uno sembrado con `MUTATION_SEED`.
-
+        rng: Generador aleatorio inyectado; si es None usa `MUTATION_SEED`.
     Returns:
         Nodo mutado, o None si este tipo de mutacion no aplica al nodo.
     """
     if rng is None:
         rng = random.Random(MUTATION_SEED)
     mut_type = mutation_idx % MAX_MUTATION_TYPES
-
     if mut_type == 0 and isinstance(node, ast.BinOp):
-        # Cambiar operador binario (excluyendo el original)
-        current = _binop_symbol(node.op)
-        alternatives = [
-            op for op in ARITHMETIC_ALTERNATIVES if op != current
-        ]
-        if not alternatives:
-            return None
-        return ast.BinOp(
-            left=node.left,
-            op=_make_binop(rng.choice(alternatives)),
-            right=node.right,
-        )
-
+        return _mutate_binop(node, rng)
     if mut_type == 1 and isinstance(node, ast.Compare):
-        # Cambiar operador de comparacion por uno distinto
-        if not node.ops:
-            return None
-        original_op = type(node.ops[0])
-        alternatives = COMPARE_MUTATIONS.get(original_op)
-        if not alternatives:
-            return None
-        new_ops = list(node.ops)
-        new_ops[0] = rng.choice(alternatives)
-        return ast.Compare(left=node.left, ops=new_ops, comparators=node.comparators)
-
+        return _mutate_compare(node, rng)
     if mut_type == 2 and isinstance(node, ast.BoolOp):
-        # Cambiar and por or o viceversa
-        new_op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
-        return ast.BoolOp(op=new_op, values=node.values)
-
+        return _mutate_boolop(node)
     if mut_type == 3 and isinstance(node, ast.UnaryOp):
-        # Cambiar not por negativo o viceversa
-        new_op = ast.USub() if isinstance(node.op, ast.Not) else ast.Not()
-        return ast.UnaryOp(op=new_op, operand=node.operand)
-
+        return _mutate_unaryop(node)
     if mut_type == 4 and isinstance(node, ast.Constant):
-        # Cambiar literal: 1 -> 0, True -> False, etc.
-        val = node.value
-        if isinstance(val, bool):
-            new_val = not val
-        elif isinstance(val, (int, float)):
-            new_val = val + rng.choice((-1, 1))
-        else:
-            new_val = val
-        if new_val == val:
-            return None
-        return ast.Constant(value=new_val)
-
+        return _mutate_constant(node, rng)
     return None
+
+
+def _mutate_binop(node: ast.BinOp, rng: random.Random) -> ast.AST | None:
+    """Muta un ``BinOp`` cambiando su operador aritmetico."""
+    current = _binop_symbol(node.op)
+    alternatives = [op for op in ARITHMETIC_ALTERNATIVES if op != current]
+    if not alternatives:
+        return None
+    return ast.BinOp(left=node.left, op=_make_binop(rng.choice(alternatives)), right=node.right)
+
+
+def _mutate_compare(node: ast.Compare, rng: random.Random) -> ast.AST | None:
+    """Muta un ``Compare`` cambiando su primer operador."""
+    if not node.ops:
+        return None
+    alternatives = COMPARE_MUTATIONS.get(type(node.ops[0]))
+    if not alternatives:
+        return None
+    new_ops = list(node.ops)
+    new_ops[0] = rng.choice(alternatives)
+    return ast.Compare(left=node.left, ops=new_ops, comparators=node.comparators)
+
+
+def _mutate_boolop(node: ast.BoolOp) -> ast.AST:
+    """Muta un ``BoolOp`` alternando ``and``/``or``."""
+    new_op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
+    return ast.BoolOp(op=new_op, values=node.values)
+
+
+def _mutate_unaryop(node: ast.UnaryOp) -> ast.AST:
+    """Muta un ``UnaryOp`` alternando ``not``/negativo."""
+    new_op = ast.USub() if isinstance(node.op, ast.Not) else ast.Not()
+    return ast.UnaryOp(op=new_op, operand=node.operand)
+
+
+def _mutate_constant(node: ast.Constant, rng: random.Random) -> ast.AST | None:
+    """Muta un literal booleano o numerico."""
+    val = node.value
+    if isinstance(val, bool):
+        new_val = not val
+    elif isinstance(val, (int, float)):
+        new_val = val + rng.choice((-1, 1))
+    else:
+        new_val = val
+    if new_val == val:
+        return None
+    return ast.Constant(value=new_val)
 
 
 def _binop_symbol(op_node: ast.operator) -> str:
@@ -233,67 +238,90 @@ def mutate_source(
     Raises:
         ValueError: Si source está vacío o no es str.
     """
+    _validate_source(source)
+    tree = _parse_source(source)
+    if tree is None:
+        return []
+    return _generate_mutants(tree, source, num_mutants, seed)
+
+
+def _validate_source(source: str) -> None:
+    """Valida que el codigo fuente sea un string no vacio."""
     if not isinstance(source, str) or not source.strip():
         raise ValueError(
-            "source must be a non-empty string. "
-            "WHY: Sin codigo fuente no hay nodos que mutar. "
+            "source must be a non-empty string. WHY: Sin codigo fuente no hay nodos que mutar. "
             "WHERE: mutation_stage.mutate_source"
         )
+
+
+def _parse_source(source: str) -> ast.Module | None:
+    """Parsea el codigo fuente y devuelve el AST o ``None`` si falla."""
     try:
-        tree = ast.parse(source)
+        return ast.parse(source)
     except SyntaxError as e:
-        logger.error(
-            "Invalid Python source for mutation (WHAT=parse_error WHY=%s "
-            "WHERE=mutate_source)", e,
-        )
-        return []
+        logger.error("Invalid Python source for mutation (WHAT=parse_error WHY=%s WHERE=mutate_source)", e)
+        return None
 
-    mutants: list[str] = []
-    seen: set[str] = set()
 
-    mutable_nodes: list[ast.AST] = [
-        node for node in ast.walk(tree) if isinstance(node, MUTABLE_NODE_TYPES)
-    ]
+def _generate_mutants(
+    tree: ast.Module, source: str, num_mutants: int, seed: int
+) -> list[str]:
+    """Genera mutantes deterministas del arbol AST dado."""
+    mutable_nodes = [n for n in ast.walk(tree) if isinstance(n, MUTABLE_NODE_TYPES)]
     if not mutable_nodes:
         logger.warning("No mutable nodes found in source")
         return []
-
+    mutants: list[str] = []
+    seen: set[str] = set()
     rng = random.Random(seed)
-    sampled_count = min(len(mutable_nodes), num_mutants)
-    sampled_nodes = rng.sample(mutable_nodes, sampled_count)
-
+    sampled_nodes = rng.sample(mutable_nodes, min(len(mutable_nodes), num_mutants))
     for original_node in sampled_nodes:
-        for mut_idx in range(MAX_MUTATION_TYPES):
-            mutated = _mutate_node(original_node, mut_idx, rng)
-            if mutated is None:
-                continue
-
-            # Aplicar mutacion REAL al arbol (copia para no contaminar)
-            import copy
-
-            tree_copy = copy.deepcopy(tree)
-            # Encontrar el nodo equivalente en la copia por tipo+posicion
-            original_in_copy = _find_equivalent(tree_copy, original_node)
-            if original_in_copy is None:
-                continue
-            _replace_node(tree_copy, original_in_copy, mutated)
-
-            try:
-                new_source = ast.unparse(ast.fix_missing_locations(tree_copy))
-            except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "Mutation unparse failed (WHAT=unparse_error WHY=%s "
-                    "WHERE=mutate_source)", e,
-                )
-                continue
-
-            # Solo mutantes que realmente difieren del original (sin duplicados)
-            if new_source != source and new_source not in seen:
-                seen.add(new_source)
-                mutants.append(new_source)
-                break  # un mutante por nodo
-
+        new_source = _mutant_for_node(tree, original_node, rng, source, seen)
+        if new_source is not None:
+            seen.add(new_source)
+            mutants.append(new_source)
     return mutants
+
+
+def _mutant_for_node(
+    tree: ast.Module,
+    original_node: ast.AST,
+    rng: random.Random,
+    source: str,
+    seen: set[str],
+) -> str | None:
+    """Busca el primer mutante valido para un nodo original."""
+    for mut_idx in range(MAX_MUTATION_TYPES):
+        mutated = _mutate_node(original_node, mut_idx, rng)
+        if mutated is None:
+            continue
+        new_source = _apply_mutation(tree, original_node, mutated)
+        if new_source is None:
+            continue
+        if new_source != source and new_source not in seen:
+            return new_source
+    return None
+
+
+def _apply_mutation(
+    tree: ast.Module, original_node: ast.AST, mutated: ast.AST
+) -> str | None:
+    """Aplica una mutacion sobre una copia del AST y la re-serializa."""
+    import copy
+
+    tree_copy = copy.deepcopy(tree)
+    original_in_copy = _find_equivalent(tree_copy, original_node)
+    if original_in_copy is None:
+        return None
+    _replace_node(tree_copy, original_in_copy, mutated)
+    try:
+        return ast.unparse(ast.fix_missing_locations(tree_copy))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(
+            "Mutation unparse failed (WHAT=unparse_error WHY=%s "
+            "WHERE=mutate_source)", e,
+        )
+        return None
 
 
 def _find_equivalent(tree: ast.Module, original: ast.AST) -> ast.AST | None:

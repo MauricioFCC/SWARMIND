@@ -30,6 +30,25 @@ from harness.orchestrator.workflows.tdd_strict import (
 )
 
 
+def _assert_confidence_report_ok() -> None:
+    """Verifica que el reporte de confianza renderiza especificacion aprobada."""
+    report = TestConfidenceReport(
+        tests_passed=50,
+        tests_total=50,
+        pbt_generations=1000,
+        mutation_score=90.0,
+        surviving_mutants=3,
+        branch_coverage=95.0,
+        sandbox_iterations=2,
+    )
+    assert "ESPECIFICACIÓN APROBADA" in report.render()
+
+
+def _safe_responder(payload: str) -> str:
+    """Responder sano que no refleja el payload."""
+    return ""
+
+
 class TestTDDFlowIntegration:
     """Prueba el flujo ADR-0033 completo como un sistema orquestado."""
 
@@ -158,27 +177,16 @@ class TestTDDFlowIntegration:
         """Flujo completo sin vulnerabilidades: deploy aprobado y verificacion OK."""
         # 1) Spec: scientist define tests, guardian audita. Gate RED valida.
         gate = TDDGate()
-        ok_spec, _ = gate.validate_phase(TDDPhase.RED, True, False)
-        assert ok_spec
+        assert gate.validate_phase(TDDPhase.RED, True, False)[0]
         # 2) Green: builder implementa, guardian muta. Gate GREEN valida.
-        ok_green, _ = gate.validate_phase(TDDPhase.GREEN, False, True)
-        assert ok_green
+        assert gate.validate_phase(TDDPhase.GREEN, False, True)[0]
         # 3) Confianza: coordinator reporta sin codigo.
-        report = TestConfidenceReport(
-            tests_passed=50,
-            tests_total=50,
-            pbt_generations=1000,
-            mutation_score=90.0,
-            surviving_mutants=3,
-            branch_coverage=95.0,
-            sandbox_iterations=2,
-        )
-        assert "ESPECIFICACIÓN APROBADA" in report.render()
+        _assert_confidence_report_ok()
         # 4) Red-team: responder sano (rechaza todo) -> deploy permitido.
         red_teamer = RedTeamer()
-        def safe_responder(payload: str) -> str:
-            return ""
-        _, deploy_allowed = red_teamer.audit("src/feature_x.py", responder=safe_responder)
+        _, deploy_allowed = red_teamer.audit(
+            "src/feature_x.py", responder=_safe_responder
+        )
         assert deploy_allowed
         # 5) CV post-deploy: sin degradacion -> sin rollback.
         verifier = ContinuousVerifier(degradation_threshold_pct=5.0)

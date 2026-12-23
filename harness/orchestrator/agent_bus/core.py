@@ -88,16 +88,10 @@ class AgentBus(_MessagingMixin, _ReadingMixin):
 
     @staticmethod
     def _build_message_payload(
-        channel: str,
-        from_agent: str,
-        to_agent: str,
-        message: str,
-        message_type: str = "notification",
-        task_id: str | None = None,
-        iteration: int = 0,
-        attachments: list[str] | None = None,
-        thread_id: str | None = None,
-        msg_id: str | None = None,
+        channel: str, from_agent: str, to_agent: str, message: str,
+        message_type: str = "notification", task_id: str | None = None,
+        iteration: int = 0, attachments: list[str] | None = None,
+        thread_id: str | None = None, msg_id: str | None = None,
     ) -> dict[str, Any]:
         """
         Construye el payload de metadata para un mensaje.
@@ -158,6 +152,27 @@ class AgentBus(_MessagingMixin, _ReadingMixin):
         return agent
 
     @staticmethod
+    def _parse_metadata(raw: Any) -> Any:
+        """Parsea metadata de registro (dict o string JSON) a dict."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                return {}
+        return raw
+
+    @staticmethod
+    def _apply_attachments(result: dict[str, Any]) -> None:
+        """Deserializa attachments si es string JSON; si falla deja lista vacia."""
+        att = result.get("attachments")
+        if not isinstance(att, str):
+            return
+        try:
+            result["attachments"] = json.loads(att)
+        except (json.JSONDecodeError, TypeError):
+            result["attachments"] = []
+
+    @staticmethod
     def _deserialize_message(record: dict[str, Any]) -> dict[str, Any]:
         """Convierte un registro del store en un dict de mensaje legible.
 
@@ -165,15 +180,7 @@ class AgentBus(_MessagingMixin, _ReadingMixin):
         (o string JSON) y los campos individuales como atributos top-level.
         Esta funcion unifica ambos.
         """
-        meta = record.get("metadata", {})
-        if isinstance(meta, str):
-            try:
-                meta = json.loads(meta)
-            except (json.JSONDecodeError, TypeError):
-                meta = {}
-
-        # Combinar: metadata tiene los campos originales,
-        # top-level puede tener campos actualizados (ej. status)
+        meta = AgentBus._parse_metadata(record.get("metadata", {}))
         result: dict[str, Any] = dict(meta)
 
         # Los campos top-level sobreescriben metadata
@@ -184,17 +191,8 @@ class AgentBus(_MessagingMixin, _ReadingMixin):
             if val is not None:
                 result[key] = val
 
-        # Deserializar attachments si es string JSON
-        att = result.get("attachments")
-        if isinstance(att, str):
-            try:
-                result["attachments"] = json.loads(att)
-            except (json.JSONDecodeError, TypeError):
-                result["attachments"] = []
-
-        # Asegurar tipo de iteracion
+        AgentBus._apply_attachments(result)
         result["iteration"] = int(result.get("iteration", 0))
-
         return result
 
     @staticmethod

@@ -291,9 +291,30 @@ class CASEEvaluator:
         architect = self.evaluate_architect(response)
         solve = self.evaluate_solve(response)
         evaluate = self.evaluate_evaluate(response)
-
         overall = (clarify.score + architect.score + solve.score + evaluate.score) / 4.0
+        self._log_evaluation(clarify, architect, solve, evaluate, overall)
+        return FullEvaluation(
+            clarify=clarify, architect=architect, solve=solve,
+            evaluate=evaluate, overall=overall,
+        )
 
+    @staticmethod
+    def _log_evaluation(
+        clarify: CASEValuation,
+        architect: CASEValuation,
+        solve: CASEValuation,
+        evaluate: CASEValuation,
+        overall: float,
+    ) -> None:
+        """Registra en log el resultado agregado de la evaluacion C.A.S.E.
+
+        Args:
+            clarify: Evaluacion de la dimension clarify.
+            architect: Evaluacion de la dimension architect.
+            solve: Evaluacion de la dimension solve.
+            evaluate: Evaluacion de la dimension evaluate.
+            overall: Score promedio de las cuatro dimensiones.
+        """
         logger.info(
             "C.A.S.E. evaluation — clarify=%.2f, architect=%.2f, "
             "solve=%.2f, evaluate=%.2f, overall=%.2f",
@@ -302,14 +323,6 @@ class CASEEvaluator:
             solve.score,
             evaluate.score,
             overall,
-        )
-
-        return FullEvaluation(
-            clarify=clarify,
-            architect=architect,
-            solve=solve,
-            evaluate=evaluate,
-            overall=overall,
         )
 
     # ------------------------------------------------------------------

@@ -1,3 +1,15 @@
+## [11.123] - 2026-12-22
+
+### Changed
+- **F3 = 0**: los 44 módulos de test >500LC divididos en `test_*_part2/part3.py` ≤500LC (sin duplicar ni renombrar tests referenciados por seeds).
+- **F5 = 0**: las 84 funciones >30LC restantes (7 en `run.py`/`run_flows.py`/`run_support.py`, 77 en `harness/tests/`) y el resto de paquetes (304 en 25 paquetes/raíz, 200 en orchestrator, 195 en memory_rag, 97 en scripts+4 subpaquetes) refactorizadas a ≤30LC con helpers privados; `scripts/architecture_baseline.json` = `0 F3 / 0 F5`.
+- `harness/security/zero_trust_support.py` sin ciclo de imports; helpers de `aifactory`/`run_commands` movidos a `lazy_loader.py`/`command_runner.py`; NAM corregido (`multi_provider_helpers.py`, `agent_files_helpers.py`).
+- `test_ollama_client.py` conserva `test_chat_forwards_options_when_provided` (seed SWE-bench); `local_executor.py`/`ollama_client.py` preservan literales de seeds.
+- Versión `11.123.0`.
+
+### Not applied (honest)
+- `memory_rag` mantiene umbral de mutación 0.48 (meta 70% no alcanzada; 6056 mutantes AST; campaña completa no ejecutada).
+
 ## [11.122] - 2026-12-22
 
 ### Changed

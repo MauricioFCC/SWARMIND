@@ -112,46 +112,95 @@ class ConclusionGate:
                 checklist o si hay checks desconocidos (WHAT falta/sobra /
                 WHY sin omisiones silenciosas / WHERE argumentos).
         """
-        if not conclusion or not conclusion.strip():
-            raise ValueError(
-                "ValueError: la conclusion esta vacia. WHY: no se puede "
-                "atacar un enunciado inexistente. WHERE: ConclusionGate."
-                "submit (argumento 'conclusion')."
-            )
-        missing = [c for c in ADVERSARIAL_CHECKS if c not in attack_results]
-        if missing:
-            raise ValueError(
-                f"ValueError: faltan resultados de los checks {missing}. "
-                "WHY: ninguna omision silenciosa; todo ataque debe ejecutarse "
-                "y registrarse. WHERE: ConclusionGate.submit "
-                "(argumento 'attack_results')."
-            )
-        unknown = set(attack_results) - set(ADVERSARIAL_CHECKS)
-        if unknown:
-            raise ValueError(
-                f"ValueError: checks desconocidos {sorted(unknown)}. WHY: solo "
-                "se aceptan los 10 ataques del checklist canonico. WHERE: "
-                "ConclusionGate.submit (argumento 'attack_results')."
-            )
+        _validate_conclusion(conclusion)
+        _validate_attack_results(attack_results)
         failed = tuple(c for c in ADVERSARIAL_CHECKS if not attack_results[c])
         if not failed:
-            return GateResult(
-                conclusion=conclusion,
-                verdict=Verdict.ACCEPT,
-                failed_checks=(),
-                confidence_factor=1.0,
-            )
-        factor = round(
-            1.0 - _CONFIDENCE_PENALTY_PER_FAILURE * len(failed), 4
+            return _accept_result(conclusion)
+        return _failed_result(conclusion, failed)
+
+
+def _validate_conclusion(conclusion: str) -> None:
+    """Valida que la conclusion no este vacia.
+
+    Args:
+        conclusion: Enunciado a validar.
+
+    Raises:
+        ValueError: Si la conclusion esta vacia.
+    """
+    if not conclusion or not conclusion.strip():
+        raise ValueError(
+            "ValueError: la conclusion esta vacia. WHY: no se puede "
+            "atacar un enunciado inexistente. WHERE: ConclusionGate."
+            "submit (argumento 'conclusion')."
         )
-        logger.warning(
-            "ConclusionGate: '%s' cayo ante %d/%d ataques %s; factor=%.2f",
-            conclusion[:60], len(failed), len(ADVERSARIAL_CHECKS),
-            list(failed), factor,
+
+
+def _validate_attack_results(attack_results: dict[str, bool]) -> None:
+    """Valida que esten todos los checks y no haya desconocidos.
+
+    Args:
+        attack_results: Mapa check -> sobrevive.
+
+    Raises:
+        ValueError: Si falta algun check o hay checks desconocidos.
+    """
+    missing = [c for c in ADVERSARIAL_CHECKS if c not in attack_results]
+    if missing:
+        raise ValueError(
+            f"ValueError: faltan resultados de los checks {missing}. "
+            "WHY: ninguna omision silenciosa; todo ataque debe ejecutarse "
+            "y registrarse. WHERE: ConclusionGate.submit "
+            "(argumento 'attack_results')."
         )
-        return GateResult(
-            conclusion=conclusion,
-            verdict=Verdict.REVISE_CONFIDENCE,
-            failed_checks=failed,
-            confidence_factor=max(factor, 0.0),
+    unknown = set(attack_results) - set(ADVERSARIAL_CHECKS)
+    if unknown:
+        raise ValueError(
+            f"ValueError: checks desconocidos {sorted(unknown)}. WHY: solo "
+            "se aceptan los 10 ataques del checklist canonico. WHERE: "
+            "ConclusionGate.submit (argumento 'attack_results')."
         )
+
+
+def _accept_result(conclusion: str) -> GateResult:
+    """Construye el resultado ACCEPT sin penalizacion.
+
+    Args:
+        conclusion: Enunciado aceptado.
+
+    Returns:
+        ``GateResult`` con veredicto ACCEPT.
+    """
+    return GateResult(
+        conclusion=conclusion,
+        verdict=Verdict.ACCEPT,
+        failed_checks=(),
+        confidence_factor=1.0,
+    )
+
+
+def _failed_result(
+    conclusion: str, failed: tuple[str, ...]
+) -> GateResult:
+    """Construye el resultado REVISE_CONFIDENCE con factor y warning.
+
+    Args:
+        conclusion: Enunciado evaluado.
+        failed: Checks que la conclusion no supero.
+
+    Returns:
+        ``GateResult`` con factor de confianza recalculado.
+    """
+    factor = round(1.0 - _CONFIDENCE_PENALTY_PER_FAILURE * len(failed), 4)
+    logger.warning(
+        "ConclusionGate: '%s' cayo ante %d/%d ataques %s; factor=%.2f",
+        conclusion[:60], len(failed), len(ADVERSARIAL_CHECKS),
+        list(failed), factor,
+    )
+    return GateResult(
+        conclusion=conclusion,
+        verdict=Verdict.REVISE_CONFIDENCE,
+        failed_checks=failed,
+        confidence_factor=max(factor, 0.0),
+    )

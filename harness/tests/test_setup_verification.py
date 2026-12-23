@@ -115,6 +115,26 @@ def test_harness_include_cubre_self_update_y_failure_registry() -> None:
         assert required in include, f"Falta '{required}' en _HARNESS_INCLUDE"
 
 
+def _dependencias_no_propagadas(src: Path) -> set[str]:
+    """Paquetes referenciados por codigo propagado que no viajan al global."""
+    propagados = set(sync_opencode_global._HARNESS_INCLUDE)
+    for entry in sync_opencode_global._HARNESS_FILES:
+        if (src / entry).is_dir():
+            propagados.add(entry)
+    fuentes: list[Path] = [p for p in src.glob("*.py") if p.is_file()]
+    for pkg in propagados:
+        fuentes.extend(p for p in (src / pkg).rglob("*.py") if p.is_file())
+    patron = re.compile(r"harness\.([a-z_][a-z0-9_]*)")
+    rotos: set[str] = set()
+    for archivo in fuentes:
+        texto = archivo.read_text(encoding="utf-8", errors="ignore")
+        for nombre in patron.findall(texto):
+            es_paquete = (src / nombre).is_dir() and (src / nombre / "__init__.py").is_file()
+            if es_paquete and nombre not in propagados:
+                rotos.add(nombre)
+    return rotos
+
+
 def test_harness_include_sin_drift_de_dependencias() -> None:
     """Ningun paquete del motor importado por codigo propagado queda fuera.
 
@@ -124,25 +144,7 @@ def test_harness_include_sin_drift_de_dependencias() -> None:
     apunte a un paquete tambien propagado. Sin esto, el harness global lanza
     ImportError en runtime por dependencias fantasma (drift silencioso).
     """
-    src = ROOT / "harness"
-    propagados = set(sync_opencode_global._HARNESS_INCLUDE)
-    for entry in sync_opencode_global._HARNESS_FILES:
-        if (src / entry).is_dir():
-            propagados.add(entry)
-
-    # Codigo que viaja al global: archivos raiz + subpaquetes propagados.
-    fuentes: list[Path] = [p for p in src.glob("*.py") if p.is_file()]
-    for pkg in propagados:
-        fuentes.extend(p for p in (src / pkg).rglob("*.py") if p.is_file())
-
-    patron = re.compile(r"harness\.([a-z_][a-z0-9_]*)")
-    rotos: set[str] = set()
-    for archivo in fuentes:
-        for nombre in patron.findall(archivo.read_text(encoding="utf-8", errors="ignore")):
-            es_paquete = (src / nombre).is_dir() and (src / nombre / "__init__.py").is_file()
-            if es_paquete and nombre not in propagados:
-                rotos.add(nombre)
-
+    rotos = _dependencias_no_propagadas(ROOT / "harness")
     assert not rotos, (
         "Dependencias del motor NO propagadas al global (drift): "
         f"{sorted(rotos)}. Anadelas a _HARNESS_INCLUDE o excluya el importador."

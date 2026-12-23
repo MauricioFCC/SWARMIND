@@ -139,31 +139,42 @@ class PipelineMACU:
             ValueError: Si task_id ya existe o dependencia ciclica.
         """
         async with self._lock:
-            if task.task_id in self._tasks:
-                raise ValueError(f"Task ID duplicado: {task.task_id}")
-
-            # Validar dependencias
-            for dep_id in task.depends_on:
-                if dep_id not in self._tasks:
-                    raise ValueError(f"Dependencia inexistente: {dep_id}")
-                if dep_id == task.task_id:
-                    raise ValueError(f"Dependencia ciclica: {task.task_id} depende de si mismo")
-
-            self._tasks[task.task_id] = task
-            self._dependencies[task.task_id] = set(task.depends_on)
-
-            # Registrar dependientes
-            for dep_id in task.depends_on:
-                if dep_id not in self._dependents:
-                    self._dependents[dep_id] = set()
-                self._dependents[dep_id].add(task.task_id)
-
-            # Marcar como READY si no tiene dependencias
+            self._validate_new_task(task)
+            self._register_task(task)
             if not task.depends_on:
                 task.status = TaskStatus.READY
                 logger.debug("[MACU] Tarea READY: %s", task.name)
-
         return task.task_id
+
+    def _validate_new_task(self, task: PipelineTask) -> None:
+        """Valida ID unico y dependencias existentes de una tarea nueva.
+
+        Args:
+            task: Tarea a validar.
+
+        Raises:
+            ValueError: Si el ID ya existe o una dependencia es invalida.
+        """
+        if task.task_id in self._tasks:
+            raise ValueError(f"Task ID duplicado: {task.task_id}")
+        for dep_id in task.depends_on:
+            if dep_id not in self._tasks:
+                raise ValueError(f"Dependencia inexistente: {dep_id}")
+            if dep_id == task.task_id:
+                raise ValueError(f"Dependencia ciclica: {task.task_id} depende de si mismo")
+
+    def _register_task(self, task: PipelineTask) -> None:
+        """Registra la tarea y actualiza los mapas de dependencias.
+
+        Args:
+            task: Tarea ya validada.
+        """
+        self._tasks[task.task_id] = task
+        self._dependencies[task.task_id] = set(task.depends_on)
+        for dep_id in task.depends_on:
+            if dep_id not in self._dependents:
+                self._dependents[dep_id] = set()
+            self._dependents[dep_id].add(task.task_id)
 
     async def get_ready_tasks(self) -> list[PipelineTask]:
         """Retorna las tareas listas para ejecutar (ready frontier).
@@ -211,50 +222,90 @@ class PipelineMACU:
             Lista de nuevas tareas generadas por replanning (si aplica).
         """
         new_tasks: list[PipelineTask] = []
-
         async with self._lock:
             task = self._tasks.get(task_id)
             if task is None:
                 return []
-
-            task.status = TaskStatus.COMPLETED
-            task.result = result
-            task.completed_at = time.time()
-
-            logger.info("[MACU] Tarea COMPLETED: %s (%.1fs)",
-                        task.name, task.completed_at - (task.started_at or task.created_at))
-
-            # Replanificar si hay funcion
+            self._complete_task(task, result)
             if self._replan_fn:
-                try:
-                    new_tasks = self._replan_fn(task_id, result) or []
-                    for new_task in new_tasks:
-                        if new_task.task_id not in self._tasks:
-                            self._tasks[new_task.task_id] = new_task
-                            self._dependencies[new_task.task_id] = set(new_task.depends_on)
-                            for dep_id in new_task.depends_on:
-                                if dep_id not in self._dependents:
-                                    self._dependents[dep_id] = set()
-                                self._dependents[dep_id].add(new_task.task_id)
-                            # Si no tiene dependencias, ready
-                            if not new_task.depends_on:
-                                new_task.status = TaskStatus.READY
-                except Exception as exc:  # noqa: BLE001
-                    logger.error("[MACU] Error en replanning para %s: %s", task_id, exc)
-
-            # Actualizar dependencias de tareas downstream
-            downstream: set[str] = self._dependents.get(task_id, set())
-            for dep_id in downstream:
-                dep_task = self._tasks.get(dep_id)
-                if dep_task and dep_task.status == TaskStatus.PENDING:
-                    # Remover esta dependencia
-                    self._dependencies[dep_id].discard(task_id)
-                    # Si ya no tiene dependencias, ready
-                    if not self._dependencies[dep_id]:
-                        dep_task.status = TaskStatus.READY
-                        logger.debug("[MACU] Tarea READY (dep satisfecha): %s", dep_task.name)
-
+                new_tasks = self._replan(self._replan_fn, task_id, result)
+            self._mark_downstream_ready(task_id)
         return new_tasks
+
+    def _complete_task(self, task: PipelineTask, result: Any) -> None:
+        """Marca una tarea como COMPLETED y registra su duracion.
+
+        Args:
+            task: Tarea completada.
+            result: Resultado de la ejecucion.
+        """
+        task.status = TaskStatus.COMPLETED
+        task.result = result
+        task.completed_at = time.time()
+        logger.info(
+            "[MACU] Tarea COMPLETED: %s (%.1fs)",
+            task.name,
+            task.completed_at - (task.started_at or task.created_at),
+        )
+
+    def _replan(
+        self,
+        replan_fn: Callable[[str, Any], list[PipelineTask]],
+        task_id: str,
+        result: Any,
+    ) -> list[PipelineTask]:
+        """Ejecuta replan_fn y registra las nuevas tareas generadas.
+
+        Args:
+            replan_fn: Funcion de replanificacion.
+            task_id: ID de la tarea completada.
+            result: Resultado de la ejecucion.
+
+        Returns:
+            Lista de nuevas tareas devueltas por replan_fn.
+        """
+        new_tasks: list[PipelineTask] = []
+        try:
+            new_tasks = replan_fn(task_id, result) or []
+            for new_task in new_tasks:
+                self._register_replanned_task(new_task)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[MACU] Error en replanning para %s: %s", task_id, exc)
+        return new_tasks
+
+    def _register_replanned_task(self, new_task: PipelineTask) -> None:
+        """Registra una tarea replanificada si su ID es nuevo.
+
+        Args:
+            new_task: Tarea generada por replanning.
+        """
+        if new_task.task_id in self._tasks:
+            return
+        self._tasks[new_task.task_id] = new_task
+        self._dependencies[new_task.task_id] = set(new_task.depends_on)
+        for dep_id in new_task.depends_on:
+            if dep_id not in self._dependents:
+                self._dependents[dep_id] = set()
+            self._dependents[dep_id].add(new_task.task_id)
+        if not new_task.depends_on:
+            new_task.status = TaskStatus.READY
+
+    def _mark_downstream_ready(self, task_id: str) -> None:
+        """Actualiza dependencias de tareas downstream de una completada.
+
+        Args:
+            task_id: ID de la tarea completada.
+        """
+        downstream: set[str] = self._dependents.get(task_id, set())
+        for dep_id in downstream:
+            dep_task = self._tasks.get(dep_id)
+            if dep_task and dep_task.status == TaskStatus.PENDING:
+                self._dependencies[dep_id].discard(task_id)
+                if not self._dependencies[dep_id]:
+                    dep_task.status = TaskStatus.READY
+                    logger.debug(
+                        "[MACU] Tarea READY (dep satisfecha): %s", dep_task.name
+                    )
 
     async def mark_failed(self, task_id: str, error: str) -> None:
         """Marca una tarea como FAILED y sus dependientes como CANCELLED.
@@ -301,47 +352,80 @@ class PipelineMACU:
         pipeline_id: str = f"pipeline_{uuid.uuid4().hex[:8]}"
         start_time: float = time.time()
         logger.info("[MACU] Pipeline iniciado: %s (%d tareas)", pipeline_id, len(self._tasks))
+        await self._run_loop(dispatch_fn)
+        return await self._build_result(pipeline_id, start_time)
 
+    async def _run_loop(
+        self, dispatch_fn: Callable[[PipelineTask], Any]
+    ) -> None:
+        """Ejecuta el bucle de ready frontier hasta estado terminal.
+
+        Args:
+            dispatch_fn: Funcion que ejecuta una tarea.
+        """
         while True:
-            # Obtener ready frontier
             ready: list[PipelineTask] = await self.get_ready_tasks()
             if not ready:
-                # Verificar si todas las tareas estan terminales
-                async with self._lock:
-                    all_terminal: bool = all(
-                        t.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
-                        for t in self._tasks.values()
-                    )
-                if all_terminal:
+                if await self._all_terminal():
                     break
-                # Esperar un poco antes de reintentar
                 await asyncio.sleep(0.1)
                 continue
+            await self._run_frontier(ready, dispatch_fn)
 
-            # Ejecutar ready frontier en paralelo
-            async def _execute_one(task: PipelineTask) -> tuple:
-                await self.mark_running(task.task_id)
-                try:
-                    result: Any = await dispatch_fn(task) if inspect.iscoroutinefunction(dispatch_fn) else dispatch_fn(task)
-                    new_tasks: list[PipelineTask] = await self.mark_completed(task.task_id, result)
-                    return task.task_id, result, new_tasks
-                except Exception as exc:  # noqa: BLE001
-                    await self.mark_failed(task.task_id, str(exc))
-                    return task.task_id, None, []
+    async def _all_terminal(self) -> bool:
+        """Indica si todas las tareas del DAG estan en estado terminal.
 
-            await asyncio.gather(*[_execute_one(t) for t in ready])
-
-        # Construir resultado
-        total_time: float = time.time() - start_time
+        Returns:
+            True si no quedan tareas PENDING/READY/RUNNING.
+        """
         async with self._lock:
-            completed: int = sum(1 for t in self._tasks.values() if t.status == TaskStatus.COMPLETED)
-            failed: int = sum(1 for t in self._tasks.values() if t.status == TaskStatus.FAILED)
-            cancelled: int = sum(1 for t in self._tasks.values() if t.status == TaskStatus.CANCELLED)
-            outputs: dict[str, Any] = {
-                tid: t.result for tid, t in self._tasks.items()
-                if t.status == TaskStatus.COMPLETED and t.result is not None
-            }
+            return all(
+                t.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
+                for t in self._tasks.values()
+            )
 
+    async def _run_frontier(
+        self,
+        ready: list[PipelineTask],
+        dispatch_fn: Callable[[PipelineTask], Any],
+    ) -> None:
+        """Ejecuta en paralelo las tareas del ready frontier.
+
+        Args:
+            ready: Tareas listas a ejecutar.
+            dispatch_fn: Funcion que ejecuta una tarea.
+        """
+
+        async def _execute_one(task: PipelineTask) -> tuple:
+            """Ejecuta una tarea del frontier y maneja su exito o fallo."""
+            await self.mark_running(task.task_id)
+            try:
+                if inspect.iscoroutinefunction(dispatch_fn):
+                    result: Any = await dispatch_fn(task)
+                else:
+                    result = dispatch_fn(task)
+                new_tasks = await self.mark_completed(task.task_id, result)
+                return task.task_id, result, new_tasks
+            except Exception as exc:  # noqa: BLE001
+                await self.mark_failed(task.task_id, str(exc))
+                return task.task_id, None, []
+
+        await asyncio.gather(*[_execute_one(t) for t in ready])
+
+    async def _build_result(
+        self, pipeline_id: str, start_time: float
+    ) -> PipelineResult:
+        """Construye el PipelineResult con conteos y outputs finales.
+
+        Args:
+            pipeline_id: Identificador del pipeline.
+            start_time: Timestamp de inicio de la ejecucion.
+
+        Returns:
+            PipelineResult con resumen de la ejecucion.
+        """
+        total_time: float = time.time() - start_time
+        completed, failed, cancelled, outputs = await self._collect_result_counts()
         result: PipelineResult = PipelineResult(
             pipeline_id=pipeline_id,
             total_tasks=len(self._tasks),
@@ -351,13 +435,35 @@ class PipelineMACU:
             total_time=total_time,
             outputs=outputs,
         )
-
         logger.info(
             "[MACU] Pipeline completado: %s — %d/%d ok, %d failed, %d cancelled (%.1fs)",
             pipeline_id, completed, len(self._tasks), failed, cancelled, total_time,
         )
-
         return result
+
+    async def _collect_result_counts(
+        self,
+    ) -> tuple[int, int, int, dict[str, Any]]:
+        """Cuenta tareas por estado terminal y outputs completados.
+
+        Returns:
+            (completed, failed, cancelled, outputs).
+        """
+        async with self._lock:
+            completed: int = sum(
+                1 for t in self._tasks.values() if t.status == TaskStatus.COMPLETED
+            )
+            failed: int = sum(
+                1 for t in self._tasks.values() if t.status == TaskStatus.FAILED
+            )
+            cancelled: int = sum(
+                1 for t in self._tasks.values() if t.status == TaskStatus.CANCELLED
+            )
+            outputs: dict[str, Any] = {
+                tid: t.result for tid, t in self._tasks.items()
+                if t.status == TaskStatus.COMPLETED and t.result is not None
+            }
+        return completed, failed, cancelled, outputs
 
     def get_task(self, task_id: str) -> PipelineTask | None:
         """Retorna una tarea por su ID.

@@ -151,32 +151,106 @@ def plan_eviction(
         entries: Entradas normalizadas con ``id`` y ``metadata``.
         policy: Politica de calor.
         now: Instante de referencia (default UTC actual).
-        collection: Coleccion evaluada (para el half-life por coleccion).
+        collection: Coleccion evaluada (half-life por coleccion).
 
     Returns:
         Lista de ids a marcar.
     """
     reference = now or dt.datetime.now(dt.UTC)
     half_life = policy.half_life_for(collection)
-    targets: list[str] = []
+    return [
+        str(entry_id)
+        for entry in entries
+        if (entry_id := _eviction_target(entry, policy, reference, half_life)) is not None
+    ]
+
+
+def _eviction_target(
+    entry: dict[str, Any],
+    policy: HeatPolicy,
+    reference: dt.datetime,
+    half_life: float,
+) -> str | None:
+    """Devuelve el id si la entrada debe evacuarse; None en caso contrario.
+
+    Args:
+        entry: Entrada normalizada con ``id`` y ``metadata``.
+        policy: Politica de calor.
+        reference: Instante de referencia UTC.
+        half_life: Vida media efectiva en dias.
+
+    Returns:
+        Id de la entrada si es fria y antigua; None si se conserva.
+    """
+    entry_id = entry.get("id")
+    if not entry_id:
+        return None
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    stamp = meta.get("last_accessed") or entry.get("created_at")
+    age = _age_days(stamp, reference)
+    if age is None or age < policy.evict_after_days:
+        return None
+    score = heat_score(int(meta.get("access_count", 0) or 0), stamp, reference, half_life)
+    return str(entry_id) if score < policy.min_heat else None
+
+
+def _heat_meta(
+    entry: dict[str, Any], policy: HeatPolicy, reference: dt.datetime,
+    half_life: float, evict_ids: set[str], segments: dict[str, int],
+) -> dict[str, Any]:
+    """Calcula la metadata actualizada (heat, segmento, evicted) de una entrada.
+
+    Args:
+        entry: Entrada normalizada.
+        policy: Politica de calor.
+        reference: Instante de referencia UTC.
+        half_life: Vida media efectiva en dias.
+        evict_ids: Ids a marcar como evacuados.
+        segments: Contador mutable por segmento.
+
+    Returns:
+        Metadata actualizada con ``heat_score`` y ``heat_segment``.
+    """
+    meta = dict(entry.get("metadata") or {})
+    stamp = meta.get("last_accessed") or entry.get("created_at")
+    age = _age_days(stamp, reference)
+    segment = segment_for(age if age is not None else 0.0, policy)
+    segments[segment] += 1
+    meta["heat_score"] = heat_score(
+        int(meta.get("access_count", 0) or 0), stamp, reference, half_life
+    )
+    meta["heat_segment"] = segment
+    if str(entry.get("id")) in evict_ids:
+        meta["evicted"] = True
+    return meta
+
+
+def _heat_updates(
+    entries: list[dict[str, Any]],
+    policy: HeatPolicy,
+    reference: dt.datetime,
+    half_life: float,
+    evict_ids: set[str],
+    segments: dict[str, int],
+) -> list[dict[str, Any]]:
+    """Construye actualizaciones ``{id, text, metadata}`` de la coleccion.
+
+    Args:
+        entries: Entradas normalizadas; policy: politica de calor.
+        reference: Instante UTC; half_life: vida media en dias.
+        evict_ids: Ids a evacuar; segments: contador por segmento.
+
+    Returns:
+        Lista de actualizaciones para ``update_records``.
+    """
+    updates: list[dict[str, Any]] = []
     for entry in entries:
-        entry_id = entry.get("id")
-        if not entry_id:
-            continue
-        meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
-        stamp = meta.get("last_accessed") or entry.get("created_at")
-        age = _age_days(stamp, reference)
-        if age is None or age < policy.evict_after_days:
-            continue
-        score = heat_score(
-            int(meta.get("access_count", 0) or 0),
-            stamp,
-            reference,
-            half_life,
-        )
-        if score < policy.min_heat:
-            targets.append(str(entry_id))
-    return targets
+        meta = _heat_meta(entry, policy, reference, half_life, evict_ids, segments)
+        if entry.get("id"):
+            updates.append(
+                {"id": str(entry["id"]), "text": str(entry.get("text") or ""), "metadata": meta}
+            )
+    return updates
 
 
 def apply_heat_policy(
@@ -202,33 +276,11 @@ def apply_heat_policy(
     entries = list(store.entries(collection))
     evict_ids = set(plan_eviction(entries, active, reference, collection))
     segments = {"stm": 0, "mtm": 0, "ltm": 0}
-    updates: list[dict[str, Any]] = []
-    for entry in entries:
-        meta = dict(entry.get("metadata") or {})
-        stamp = meta.get("last_accessed") or entry.get("created_at")
-        age = _age_days(stamp, reference)
-        segment = segment_for(age if age is not None else 0.0, active)
-        segments[segment] += 1
-        meta["heat_score"] = heat_score(
-            int(meta.get("access_count", 0) or 0), stamp, reference, half_life
-        )
-        meta["heat_segment"] = segment
-        if str(entry.get("id")) in evict_ids:
-            meta["evicted"] = True
-        if entry.get("id"):
-            updates.append(
-                {
-                    "id": str(entry["id"]),
-                    "text": str(entry.get("text") or ""),
-                    "metadata": meta,
-                }
-            )
+    updates = _heat_updates(entries, active, reference, half_life, evict_ids, segments)
     if updates:
         store.update_records(collection, updates)
-    logger.info(
-        "heat policy '%s': %d evaluadas, %d evadidas, segmentos=%s",
-        collection, len(entries), len(evict_ids), segments,
-    )
+    logger.info("heat policy '%s': %d evaluadas, %d evadidas, segmentos=%s",
+                collection, len(entries), len(evict_ids), segments)
     return HeatReport(scanned=len(entries), evicted=len(evict_ids), segments=segments)
 
 

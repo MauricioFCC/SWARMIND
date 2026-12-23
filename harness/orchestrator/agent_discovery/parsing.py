@@ -53,29 +53,24 @@ def _try_import_yaml():
         return None
 
 
-@functools.lru_cache(maxsize=128)
-def _parse_frontmatter(content: str, filename: str) -> dict[str, Any] | None:
-    """
-    Parsea frontmatter YAML entre marcadores ---.
-
-    Si no hay frontmatter o falla el parseo, retorna None.
-
-    Cacheado por (content, filename) — cada archivo se parsea una sola vez.
-    """
-    content_stripped = content.lstrip()
+def _extract_frontmatter(content_stripped: str) -> str | None:
+    """Extrae la cadena YAML entre los delimitadores ---, o None si falta."""
     if not content_stripped.startswith("---"):
         return None
-
     # Encontrar el --- de cierre
     end_idx = content_stripped.find("---", 3)
     if end_idx == -1:
         return None
+    return content_stripped[3:end_idx]
 
-    yaml_str = content_stripped[3:end_idx]
+
+def _load_yaml_frontmatter(
+    yaml_str: str, filename: str
+) -> dict[str, Any] | None:
+    """Carga YAML con PyYAML opcional; warning y None si falla o no es dict."""
     yaml_module = _try_import_yaml()
     if yaml_module is None:
         return None
-
     try:
         fm = yaml_module.safe_load(yaml_str)
     except Exception as exc:  # noqa: BLE001
@@ -86,8 +81,26 @@ def _parse_frontmatter(content: str, filename: str) -> dict[str, Any] | None:
             filename,
         )
         return None
-
     if not isinstance(fm, dict):
+        return None
+    return fm
+
+
+@functools.lru_cache(maxsize=128)
+def _parse_frontmatter(content: str, filename: str) -> dict[str, Any] | None:
+    """
+    Parsea frontmatter YAML entre marcadores ---.
+
+    Si no hay frontmatter o falla el parseo, retorna None.
+
+    Cacheado por (content, filename) — cada archivo se parsea una sola vez.
+    """
+    content_stripped = content.lstrip()
+    yaml_str = _extract_frontmatter(content_stripped)
+    if yaml_str is None:
+        return None
+    fm = _load_yaml_frontmatter(yaml_str, filename)
+    if fm is None:
         return None
 
     return {
@@ -105,6 +118,79 @@ def _parse_frontmatter(content: str, filename: str) -> dict[str, Any] | None:
 # Inference from file content (when no frontmatter)
 # ---------------------------------------------------------------------------
 
+_INFERRED_ALIASES: dict[str, str] = {
+    "project-manager": "pm",
+    "software-engineer": "swe",
+    "security-engineer": "sec",
+    "data-architect": "data",
+    "devops-sre": "devops",
+    "frontend-engineer": "frontend",
+    "mobile-engineer": "mobile",
+    "ai-engineer": "ai",
+    "quality-gate": "qa",
+    "documentation-specialist": "docs",
+    "requirements-analyst": "ra",
+    "enterprise-architect": "architect",
+    "quant-developer": "quant",
+    "quant-scientist": "scientist",
+    "risk-manager": "risk",
+    "trading-operations": "ops",
+    "context-engineer": "context",
+    "tool-mcp-engineer": "mcp",
+    "evolve-researcher": "evolve",
+    "evolve-engineer": "evolve",
+    "evolve-analyzer": "evolve",
+}
+
+
+def _infer_domain(content_lower: str) -> str:
+    """Infiere dominio por keywords de contenido (gana el de mas matches)."""
+    domain = "universal"
+    max_matches = 0
+    for keywords, dom in _DOMAIN_KEYWORDS:
+        matches = sum(1 for kw in keywords if kw in content_lower)
+        if matches > max_matches:
+            max_matches = matches
+            domain = dom
+    return domain
+
+
+def _infer_triggers(content: str) -> list[str]:
+    """Infiere triggers desde menciones @rol, !comandos y patrones de texto."""
+    triggers: list[str] = []
+    trigger_patterns = [
+        r"@(\w[\w-]*)",           # @rol mentions
+        r"!(\w[\w-]*)",           # !comandos
+        r"(?:cuando|when|trigger)\s*(?:\:|on)\s*(.+?)[\n\.]",
+    ]
+    for pattern in trigger_patterns:
+        for match in re.finditer(pattern, content):
+            triggers.append(match.group(1).strip())
+    return triggers
+
+
+def _infer_capabilities(content_lower: str) -> list[str]:
+    """Infiere capacidades unicas segun keywords de contenido."""
+    capabilities: list[str] = []
+    seen_caps: set = set()
+    for pattern, cap in _CAPABILITY_KEYWORDS:
+        if re.search(pattern, content_lower) and cap not in seen_caps:
+            capabilities.append(cap)
+            seen_caps.add(cap)
+    return capabilities
+
+
+def _infer_description(content: str) -> str:
+    """Infiere descripcion: primera linea util tras el titulo, max 120 chars."""
+    description = ""
+    for line in content.split("\n"):
+        line = line.strip()
+        if line and not line.startswith("#") and not line.startswith("---") and not line.startswith("!"):
+            description = line[:120]
+            break
+    return description
+
+
 def _infer_from_content(filename_stem: str, content: str) -> dict[str, Any]:
     """
     Infiere nombre, dominio, triggers y capacidades desde el filename y contenido.
@@ -118,68 +204,12 @@ def _infer_from_content(filename_stem: str, content: str) -> dict[str, Any]:
     """
     name = filename_stem
     content_lower = content.lower()
-
-    # Inferir dominio por keywords en contenido
-    domain = "universal"
-    max_matches = 0
-    for keywords, dom in _DOMAIN_KEYWORDS:
-        matches = sum(1 for kw in keywords if kw in content_lower)
-        if matches > max_matches:
-            max_matches = matches
-            domain = dom
-
-    # Inferir triggers: primeras lineas de contenido relevantes
-    triggers: list[str] = []
-    trigger_patterns = [
-        r"@(\w[\w-]*)",           # @rol mentions
-        r"!(\w[\w-]*)",           # !comandos
-        r"(?:cuando|when|trigger)\s*(?:\:|on)\s*(.+?)[\n\.]",
-    ]
-    for pattern in trigger_patterns:
-        for match in re.finditer(pattern, content):
-            triggers.append(match.group(1).strip())
-
-    # Inferir capacidades desde keywords
-    capabilities: list[str] = []
-    seen_caps: set = set()
-    for pattern, cap in _CAPABILITY_KEYWORDS:
-        if re.search(pattern, content_lower) and cap not in seen_caps:
-            capabilities.append(cap)
-            seen_caps.add(cap)
-
+    domain = _infer_domain(content_lower)
+    triggers = _infer_triggers(content)
+    capabilities = _infer_capabilities(content_lower)
     # Inferir alias: primera palabra del filename sin guiones
-    alias_map = {
-        "project-manager": "pm",
-        "software-engineer": "swe",
-        "security-engineer": "sec",
-        "data-architect": "data",
-        "devops-sre": "devops",
-        "frontend-engineer": "frontend",
-        "mobile-engineer": "mobile",
-        "ai-engineer": "ai",
-        "quality-gate": "qa",
-        "documentation-specialist": "docs",
-        "requirements-analyst": "ra",
-        "enterprise-architect": "architect",
-        "quant-developer": "quant",
-        "quant-scientist": "scientist",
-        "risk-manager": "risk",
-        "trading-operations": "ops",
-        "context-engineer": "context",
-        "tool-mcp-engineer": "mcp",
-        "evolve-researcher": "evolve",
-        "evolve-engineer": "evolve",
-        "evolve-analyzer": "evolve",
-    }
-    aliases = [alias_map.get(name, name.split("-")[0])]
-
-    # Inferir descripcion: primera linea despues del titulo
-    description = ""
-    for line in content.split("\n"):
-        line = line.strip()
-        if line and not line.startswith("#") and not line.startswith("---") and not line.startswith("!"):
-            description = line[:120]
-            break
+    aliases = [_INFERRED_ALIASES.get(name, name.split("-")[0])]
+    description = _infer_description(content)
 
     return {
         "name": name,
@@ -194,6 +224,35 @@ def _infer_from_content(filename_stem: str, content: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Agent profile parsing
 # ---------------------------------------------------------------------------
+
+def _read_profile_content(md_file: Path) -> str | None:
+    """Lee el .agent.min.md precompilado si existe, o el .md original."""
+    # Prefer pre-compiled agent prompt (.agent.min.md) si existe
+    compiled_path = md_file.with_suffix(".agent.min.md")
+    source_path = compiled_path if compiled_path.exists() else md_file
+    try:
+        return source_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "agent_discovery: WHAT=no se pudo leer perfil; WHY=%s; "
+            "WHERE=parse_agent_profile; archivo=%s",
+            exc,
+            source_path,
+        )
+        return None
+
+
+def _merge_inferred_fields(
+    agent: dict[str, Any], inferred: dict[str, Any]
+) -> None:
+    """Completa campos faltantes del frontmatter con los inferidos."""
+    for key in ("triggers", "capabilities", "aliases", "domain"):
+        if not agent.get(key) and inferred.get(key):
+            agent[key] = inferred[key]
+    # Si falta description, usar la inferida
+    if not agent.get("description") and inferred.get("description"):
+        agent["description"] = inferred["description"]
+
 
 def parse_agent_profile(md_file: Path) -> dict[str, Any] | None:
     """
@@ -212,42 +271,15 @@ def parse_agent_profile(md_file: Path) -> dict[str, Any] | None:
     """
     if not md_file.exists() or md_file.suffix.lower() != ".md":
         return None
-
-    # Prefer pre-compiled agent prompt (.agent.min.md) si existe
-    compiled_path = md_file.with_suffix('.agent.min.md')
-    if compiled_path.exists():
-        source_path = compiled_path
-    else:
-        source_path = md_file
-
-    try:
-        content = source_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning(
-            "agent_discovery: WHAT=no se pudo leer perfil; WHY=%s; "
-            "WHERE=parse_agent_profile; archivo=%s",
-            exc,
-            source_path,
-        )
+    content = _read_profile_content(md_file)
+    if content is None:
         return None
-
     filename_stem = md_file.stem
-
     # 1. Intentar parsear frontmatter YAML
     agent = _parse_frontmatter(content, filename_stem)
-
     # 2. Inferir desde filename y contenido (campos faltantes)
     inferred = _infer_from_content(filename_stem, content)
-
     if agent:
-        # Merge: frontmatter tiene prioridad, pero inferimos campos faltantes
-        for key in ("triggers", "capabilities", "aliases", "domain"):
-            if not agent.get(key) and inferred.get(key):
-                agent[key] = inferred[key]
-        # Si falta description, usar la inferida
-        if not agent.get("description") and inferred.get("description"):
-            agent["description"] = inferred["description"]
+        _merge_inferred_fields(agent, inferred)
         return agent
-
-    # 3. Fallback total: solo datos inferidos
     return inferred

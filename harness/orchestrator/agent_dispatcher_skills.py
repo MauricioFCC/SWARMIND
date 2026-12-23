@@ -64,68 +64,81 @@ class _AgentDispatcherSkillsMixin:
         import yaml  # noqa: F401
 
         query_lower = task_description.lower()
+        registry_match = self._match_registry_skill(task_description, query_lower)
+        if registry_match is not None:
+            return registry_match
 
-        # --- 1. Check YAML registry ---
-        registry_match = SkillGenerator.find_in_registry(query_lower)
-        if registry_match and not apply_hard_veto([registry_match], task_description):
-            # Veto duro (Codex #34712): la description del candidato contiene un
-            # anti-trigger cuya clausula menciona la tarea -> se excluye antes
-            # del rank (no se inyecta una skill que explicita "No usar para X").
-            logger.info(
-                "hard-veto: skill '%s' vetada para la tarea (anti-trigger)",
-                registry_match.get("name"),
-            )
-            registry_match = None
-        if registry_match:
-            skill_path = registry_match.get("path", "") or _resolve_skill_path_by_name(
-                str(registry_match.get("name", ""))
-            )
-            content = self._read_skill_md(skill_path) if skill_path else ""
-            inherited, inherited_ok = _resolve_inherit_meta(skill_path)
-            # Hidden-body (FR-C2): la metadata es asimetrica; se puntua el
-            # CUERPO real y se combina 0.5/0.5 con la similitud del match YAML.
-            body = read_skill_body(skill_path)
-            body_score = _body_keyword_score(body, tokenize(task_description))
-            similarity = (
-                combine_hidden_body_score(_YAML_MATCH_SIMILARITY, body_score)
-                if body
-                else _YAML_MATCH_SIMILARITY
-            )
-            logger.info(
-                "Skill found in YAML registry: %s (path=%s, body_score=%.2f)",
-                registry_match.get("name"),
-                skill_path,
-                body_score,
-            )
-            return {
-                **registry_match,
-                "content": content,
-                "similarity": similarity,  # YAML keyword + hidden-body
-                "body_score": body_score,
-                "inherited": inherited,
-                "inherited_ok": inherited_ok,
-            }
-
-        # --- 2. Search LanceDB procedural_skills ---
         if self._vector_store is not None:
-            lancedb_match = self._search_lancedb_skills(query_lower)
-            if lancedb_match and lancedb_match.get("similarity", 0) >= self._similarity_threshold():
-                if not apply_hard_veto([lancedb_match], task_description):
-                    logger.info(
-                        "hard-veto: skill '%s' vetada para la tarea (anti-trigger)",
-                        lancedb_match.get("name"),
-                    )
-                    return None
+            lancedb_match, decided = self._match_lancedb_skill(
+                task_description, query_lower
+            )
+            if decided:
                 return lancedb_match
 
         logger.debug("No skill found for: %s", task_description[:80])
         return None
 
+    def _match_registry_skill(
+        self, task_description: str, query_lower: str
+    ) -> dict[str, Any] | None:
+        """Busca en YAML registry; aplica veto duro y construye el resultado."""
+        registry_match = SkillGenerator.find_in_registry(query_lower)
+        if not registry_match:
+            return None
+        if not apply_hard_veto([registry_match], task_description):
+            logger.info(
+                "hard-veto: skill '%s' vetada para la tarea (anti-trigger)",
+                registry_match.get("name"),
+            )
+            return None
+        return self._build_registry_skill(registry_match, task_description)
+
+    def _build_registry_skill(
+        self, registry_match: dict[str, Any], task_description: str
+    ) -> dict[str, Any]:
+        """Completa el match YAML con contenido, herencia y score de cuerpo."""
+        skill_path = registry_match.get("path", "") or _resolve_skill_path_by_name(
+            str(registry_match.get("name", ""))
+        )
+        content = self._read_skill_md(skill_path) if skill_path else ""
+        inherited, inherited_ok = _resolve_inherit_meta(skill_path)
+        body = read_skill_body(skill_path)
+        body_score = _body_keyword_score(body, tokenize(task_description))
+        similarity = (
+            combine_hidden_body_score(_YAML_MATCH_SIMILARITY, body_score)
+            if body
+            else _YAML_MATCH_SIMILARITY
+        )
+        logger.info(
+            "Skill found in YAML registry: %s (path=%s, body_score=%.2f)",
+            registry_match.get("name"), skill_path, body_score,
+        )
+        return {
+            **registry_match,
+            "content": content,
+            "similarity": similarity,  # YAML keyword + hidden-body
+            "body_score": body_score,
+            "inherited": inherited,
+            "inherited_ok": inherited_ok,
+        }
+
+    def _match_lancedb_skill(
+        self, task_description: str, query_lower: str
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Busca en LanceDB; retorna (match, decidido) aplicando veto duro."""
+        lancedb_match = self._search_lancedb_skills(query_lower)
+        if lancedb_match and lancedb_match.get("similarity", 0) >= self._similarity_threshold():
+            if not apply_hard_veto([lancedb_match], task_description):
+                logger.info(
+                    "hard-veto: skill '%s' vetada para la tarea (anti-trigger)",
+                    lancedb_match.get("name"),
+                )
+                return None, True
+            return lancedb_match, True
+        return None, False
+
     def dispatch(
-        self,
-        agent_role: str,
-        task_description: str,
-        *,
+        self, agent_role: str, task_description: str, *,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
         """
@@ -147,10 +160,19 @@ class _AgentDispatcherSkillsMixin:
         """
         self._stats["total_dispatches"] += 1
         trace = trace_id or uuid.uuid4().hex
-
         skill = self.find_skill_for_task(task_description)
+        result = self._build_dispatch_base(agent_role, task_description, trace)
+        self._apply_skill_or_scratch(result, skill, agent_role)
+        self._record_dispatch_telemetry(task_description, result["skill_context"])
+        self._emit_dispatch(trace, result)
+        return result
 
-        result: dict[str, Any] = {
+    @staticmethod
+    def _build_dispatch_base(
+        agent_role: str, task_description: str, trace: str
+    ) -> dict[str, Any]:
+        """Construye el resultado base del dispatch (sin skill aplicado)."""
+        return {
             "agent": agent_role,
             "task": task_description,
             "used_skill": False,
@@ -159,6 +181,10 @@ class _AgentDispatcherSkillsMixin:
             "trace_id": trace,
         }
 
+    def _apply_skill_or_scratch(
+        self, result: dict[str, Any], skill: dict[str, Any] | None, agent_role: str
+    ) -> None:
+        """Inyecta el skill en el resultado o registra el fallback from_scratch."""
         if skill is not None and skill.get("similarity", 0) >= self._similarity_threshold():
             result["used_skill"] = True
             result["skill_context"] = skill.get("content", "")
@@ -179,10 +205,6 @@ class _AgentDispatcherSkillsMixin:
                 agent_role,
                 self._similarity_threshold() * 100,
             )
-
-        self._record_dispatch_telemetry(task_description, result["skill_context"])
-        self._emit_dispatch(trace, result)
-        return result
 
     def _emit_dispatch(self, trace: str, result: Mapping[str, Any]) -> None:
         """Publica ``agent.dispatch`` con el ``trace_id`` correlacionado."""
@@ -229,7 +251,16 @@ class _AgentDispatcherSkillsMixin:
         """
         if self._drift_manager is not None:
             self._drift_manager.record_outcome(skill_name, success=success, used=True)
-        # Feedback en colecciones de valor (best-effort; jamas lanza).
+        self._score_skill_outcome(
+            skill_name, success=success, agent_role=agent_role,
+            state_snapshot=state_snapshot,
+        )
+
+    def _score_skill_outcome(
+        self, skill_name: str, *, success: bool, agent_role: str | None,
+        state_snapshot: dict[str, Any] | None,
+    ) -> None:
+        """Registra el outcome en feedback_scorer (best-effort; jamas lanza)."""
         try:
             score_outcome(
                 self._vector_store, skill_name,
@@ -262,6 +293,10 @@ class _AgentDispatcherSkillsMixin:
         """
         if self._telemetry is None:
             return
+        self._emit_dispatch_usage(task_description, skill_context)
+
+    def _emit_dispatch_usage(self, task_description: str, skill_context: str) -> None:
+        """Envia el uso estimado de tokens a la telemetria (best-effort)."""
         cached = estimate_tokens(skill_context, minimum=0)
         dynamic = estimate_tokens(task_description, minimum=0)
         try:
@@ -284,16 +319,7 @@ class _AgentDispatcherSkillsMixin:
         if self._vector_store is None:
             return None
 
-        # Build embedding for query
-        dim = 384
-        vec = np.zeros(dim, dtype=np.float32)
-        for i, ch in enumerate(query.encode("utf-8", errors="replace")):
-            idx = (i * 7 + ch) % dim
-            vec[idx] += 1.0
-        norm = np.linalg.norm(vec)
-        if norm > 0:
-            vec /= norm
-
+        vec = self._query_embedding(query)
         try:
             results = self._vector_store.search(
                 COLLECTION_PROCEDURAL_SKILLS, vec, top_k=3
@@ -304,15 +330,28 @@ class _AgentDispatcherSkillsMixin:
 
         if not results:
             return None
+        return self._build_lancedb_skill(query, results[0])
 
-        # Take best result with metadata
-        best = results[0]
+    @staticmethod
+    def _query_embedding(query: str) -> np.ndarray:
+        """Construye el embedding determinista de 384 dims para la consulta."""
+        # Build embedding for query
+        dim = 384
+        vec = np.zeros(dim, dtype=np.float32)
+        for i, ch in enumerate(query.encode("utf-8", errors="replace")):
+            idx = (i * 7 + ch) % dim
+            vec[idx] += 1.0
+        norm = np.linalg.norm(vec)
+        if norm > 0:
+            vec /= norm
+        return vec
+
+    def _build_lancedb_skill(self, query: str, best: dict[str, Any]) -> dict[str, Any] | None:
+        """Convierte el mejor resultado LanceDB en dict de skill con hidden-body."""
         meta = best.get("metadata", {})
         score = best.get("score", 0.0)
-
         if score < self._similarity_threshold():
             return None
-
         skill_name = meta.get("name", "")
         skill_path = str(
             Path(str(REGISTRY_PATH)).parent / "auto" / f"{skill_name}.md"

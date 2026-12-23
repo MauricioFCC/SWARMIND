@@ -152,15 +152,11 @@ class AIFactory(_PipelineMixin, _LayerExecutorMixin):
 
     @staticmethod
     def _build_result(
-        input_text: str,
-        output: str | None,
-        status: FactoryStatus,
-        layers: list[LayerTrace],
-        pipeline_start: float,
+        input_text: str, output: str | None, status: FactoryStatus,
+        layers: list[LayerTrace], pipeline_start: float,
         eval_report: EvalReport | None = None,
         guardrail_results: list[dict[str, Any]] | None = None,
-        pipeline_id: str = "",
-        error: str | None = None,
+        pipeline_id: str = "", error: str | None = None,
     ) -> FactoryResult:
         """Construye un FactoryResult con los parametros dados.
 
@@ -180,13 +176,8 @@ class AIFactory(_PipelineMixin, _LayerExecutorMixin):
         """
         total_latency = (time.perf_counter() - pipeline_start) * 1000
         return FactoryResult(
-            input=input_text,
-            output=output,
-            status=status,
-            layers=layers,
+            input=input_text, output=output, status=status, layers=layers,
             latency_ms=round(total_latency, 2),
-            eval_report=eval_report,
-            guardrail_results=guardrail_results or [],
-            pipeline_id=pipeline_id,
-            error=error,
+            eval_report=eval_report, guardrail_results=guardrail_results or [],
+            pipeline_id=pipeline_id, error=error,
         )

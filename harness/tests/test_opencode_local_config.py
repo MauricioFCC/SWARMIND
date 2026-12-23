@@ -16,6 +16,7 @@ Fuente del contrato (2026-10-08): `README.md:106`, `docs/src/es/README.md:123`,
 `docs/src/es/roadmap/estado.md:20`, `harness/model_router/backend_config.py`.
 """
 
+
 from __future__ import annotations
 
 import json
@@ -24,35 +25,42 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent.parent
+
+
 CONFIG_PATH = ROOT / ".opencode" / "opencode.json"
 
-#: Provider local OpenAI-compatible servido por llama.cpp / llama-swap.
+
 EXPECTED_PROVIDER = "llamacpp"
-#: Esquema oficial del archivo de configuracion de opencode.
+
+
 EXPECTED_SCHEMA = "https://opencode.ai/config.json"
-#: Endpoint del proxy llama-swap (protocolo OpenAI `/v1`).
+
+
 EXPECTED_BASE_URL = "http://127.0.0.1:11434/v1"
-#: Hosts aceptados por el contrato local (loopback).
+
+
 EXPECTED_HOSTS = frozenset({"127.0.0.1", "localhost"})
-#: Puerto del backend local (SSOT: `backend_config.DEFAULT_BASE_URL`).
+
+
 EXPECTED_PORT = 11434
-#: Path del endpoint OpenAI-compatible.
+
+
 EXPECTED_PATH = "/v1"
-#: Modelo por defecto = ORACULO cloud (politica LOCAL TRIVIAL: el oraculo
-#: resuelve el trabajo; el local solo small_model hasta mejor hardware).
+
+
 EXPECTED_DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash"
-#: Modelo pequeno local para tareas triviales (unico local medianamente
-#: funcional: 9B distill; benchmark data/signals).
+
+
 EXPECTED_SMALL_MODEL = "llamacpp/mimo-v2-6-distill-qwen-9b-gguf-iq4-xs"
-#: Provider cloud del coordinator (guia/oraculo; NO es un worker local).
+
+
 EXPECTED_CLOUD_PROVIDER = "opencode-go"
-#: Presupuesto GPU (anti-TDR): cada modelo debe caber en <7000MB y se cargan
-#: de a UNO por vez (llama-swap swap + purga al cambiar de modelo).
+
+
 MAX_MODEL_VRAM_MB = 7000
-#: Huella de VRAM por modelo (espejo `FALLBACK_VRAM_MB`; CAPACITY=KV en RAM).
+
+
 MODEL_VRAM_MB = {
     "mimo-v2-6-distill-qwen-9b-gguf-iq4-xs": 6400,
     "phi-4-mini-reasoning-q4-k-m": 2600,
@@ -60,7 +68,8 @@ MODEL_VRAM_MB = {
     "qwen3-embedding-0-6b": 3800,
     "ternary-bonsai-2-27b-ptq1-0": 5700,
 }
-#: Espejo de `llama-swap.yaml`: flota 5 modelos (9B/KV + ternary decision).
+
+
 EXPECTED_MODELS = frozenset(
     {
         "mimo-v2-6-distill-qwen-9b-gguf-iq4-xs",
@@ -70,15 +79,12 @@ EXPECTED_MODELS = frozenset(
         "ternary-bonsai-2-27b-ptq1-0",
     }
 )
-#: Proveedores retirados que NO deben reaparecer en la config.
+
+
 STALE_PROVIDERS = frozenset({"ollama"})
-#: Literal del endpoint retirado (Ollama directo) que no debe reaparecer.
+
+
 STALE_BASE_URL_MARKER = "localhost:11434"
-
-
-# ---------------------------------------------------------------------------
-# Carga y acceso tipado a la config
-# ---------------------------------------------------------------------------
 
 
 def _read_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
@@ -174,11 +180,6 @@ def _model_name(model_ref: Any) -> str | None:
     if not isinstance(model_ref, str) or "/" not in model_ref:
         return None
     return model_ref.split("/", 1)[1]
-
-
-# ---------------------------------------------------------------------------
-# Checker puro: cada funcion devuelve las violaciones (lista vacia = OK)
-# ---------------------------------------------------------------------------
 
 
 def check_json_schema(config: Mapping[str, Any]) -> list[str]:
@@ -422,11 +423,6 @@ def _valid_config_v1() -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Invariantes sobre el archivo REAL
-# ---------------------------------------------------------------------------
-
-
 def test_config_is_valid_json() -> None:
     """El archivo parsea como JSON y declara el `$schema` oficial."""
     config = _read_config()
@@ -473,132 +469,3 @@ def test_declared_models_under_vram_cap() -> None:
     assert declared, "debe haber al menos un modelo local declarado"
     assert all(MODEL_VRAM_MB[name] < MAX_MODEL_VRAM_MB for name in declared)
     assert check_models_under_vram_cap(config) == []
-
-
-def test_agent_models_are_declared_local() -> None:
-    """Cada agente usa el oraculo cloud O un modelo local DECLARADO.
-
-    Politica LOCAL SOLO TRIVIAL (2026-10-10): TODOS los agentes (workers) van
-    al oraculo cloud (`opencode-go/deepseek-v4.1-flash`) porque los LLM
-    locales carecen de calidad frontier; el local (mimo) se reserva para
-    small_model (tareas triviales). Si un agente apunta a `llamacpp`, su
-    modelo DEBE estar declarado en la flota.
-    """
-    config = _read_config()
-    agents = _agent_entries(config)
-    assert agents, "debe declararse al menos un agente"
-    declared = _declared_models(config)
-    for name, spec in agents.items():
-        model = spec.get("model")
-        prefix = _model_prefix(model)
-        if prefix == EXPECTED_CLOUD_PROVIDER:
-            # Politica LOCAL SOLO TRIVIAL: todos los agentes pueden ir al oraculo.
-            continue
-        assert prefix == EXPECTED_PROVIDER, (
-            f"agente {name!r} no usa el provider local '{EXPECTED_PROVIDER}' "
-            f"ni el cloud '{EXPECTED_CLOUD_PROVIDER}': {model!r}"
-        )
-        assert _model_name(model) in declared, (
-            f"agente {name!r} apunta a un modelo no declarado: {model!r}"
-        )
-
-
-def test_no_stale_ollama_provider() -> None:
-    """No queda provider `ollama` ni el literal `localhost:11434`."""
-    config = _read_config()
-    raw_text = CONFIG_PATH.read_text(encoding="utf-8")
-
-    assert STALE_PROVIDERS.isdisjoint(_provider_ids(config))
-    assert STALE_BASE_URL_MARKER not in raw_text
-    assert check_no_stale_ollama_provider(config) == []
-    assert check_no_stale_base_url(raw_text) == []
-
-
-def test_default_model_is_declared() -> None:
-    """`model` es el oraculo cloud; el small es provider `llamacpp` declarado."""
-    config = _read_config()
-
-    assert check_default_model_is_declared(config) == []
-    declared = _declared_models(config)
-    assert _model_prefix(config.get("model")) == EXPECTED_CLOUD_PROVIDER
-    assert _model_name(_small_model_ref(config)) in declared
-    assert _model_prefix(_small_model_ref(config)) == EXPECTED_PROVIDER
-
-
-def test_read_config_missing_file_raises(tmp_path: Path) -> None:
-    """`_read_config` falla con mensaje WHAT+WHY+WHERE si el archivo no existe."""
-    missing = tmp_path / "opencode.json"
-
-    with pytest.raises(FileNotFoundError, match="WHAT.*WHY.*WHERE") as exc_info:
-        _read_config(missing)
-
-    assert str(missing) in str(exc_info.value)
-
-
-# ---------------------------------------------------------------------------
-# Adversarial / mutation-style: el checker debe RECHAZAR configs rotas
-# ---------------------------------------------------------------------------
-
-
-class TestCheckerRejectsMutations:
-    """Mutation-style: mutaciones del baseline deben ser RECHAZADAS.
-
-    Prueba que el checker no es un no-op (anti-greenwashing): si cualquiera de
-    sus checks se neutraliza, el mutante sobrevive y el test adversarial falla.
-    """
-
-    def test_valid_baseline_passes(self) -> None:
-        """El baseline valido (V2 nativo) produce cero violaciones."""
-        config = _valid_config()
-
-        assert check_local_config(config, raw_text=json.dumps(config)) == []
-
-    def test_valid_baseline_v1_still_accepted(self) -> None:
-        """Compatibilidad V1: una config en forma legada sigue validando."""
-        config = _valid_config_v1()
-
-        assert check_local_config(config, raw_text=json.dumps(config)) == []
-
-    def test_rejects_unknown_provider_prefix(self) -> None:
-        """(a) Prefijo de provider inexistente es rechazado."""
-        config = _valid_config()
-        config["model"] = f"ghost/{_model_name(EXPECTED_DEFAULT_MODEL)}"
-
-        assert check_model_prefix(config)
-        assert check_local_config(config)
-
-    def test_rejects_missing_port_11434(self) -> None:
-        """(b) baseURL sin puerto 11434 es rechazada."""
-        config = _valid_config()
-        config["providers"][EXPECTED_PROVIDER]["settings"]["baseURL"] = "http://127.0.0.1:9999/v1"
-
-        assert check_base_url(config)
-        assert check_local_config(config)
-
-    def test_rejects_undeclared_model(self) -> None:
-        """(c) Modelo por defecto no declarado es rechazado (prefijo valido)."""
-        config = _valid_config()
-        config["model"] = f"{EXPECTED_PROVIDER}/modelo-fantasma"
-
-        assert check_model_prefix(config) == []
-        assert check_default_model_is_declared(config)
-        assert check_local_config(config)
-
-    def test_rejects_stale_ollama_provider(self) -> None:
-        """(d) Provider `ollama` residual es rechazado."""
-        config = _valid_config()
-        config["providers"]["ollama"] = {
-            "package": "aisdk:@ai-sdk/openai-compatible",
-            "settings": {"baseURL": f"{STALE_BASE_URL_MARKER}/v1"},
-        }
-
-        assert check_no_stale_ollama_provider(config)
-        assert check_local_config(config)
-
-    def test_rejects_stale_base_url_literal(self) -> None:
-        """(d') Literal `localhost:11434` residual es rechazado."""
-        config = _valid_config()
-        stale_text = json.dumps(config) + f"  // {STALE_BASE_URL_MARKER}"
-
-        assert check_no_stale_base_url(stale_text)
-        assert check_local_config(config, raw_text=stale_text)

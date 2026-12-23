@@ -41,6 +41,7 @@ from .colors import (
     _safe_print,
     _warn,
 )
+from .command_runner import run_with_events
 from .handlers_extra import (
     _apply_model_routing,
     _check_hitl,
@@ -197,20 +198,10 @@ def run_command(
     """
     bus = kwargs.pop("bus", None)
     trace_id = kwargs.pop("trace_id", None) or uuid.uuid4().hex
-    _emit_command(bus, "command.start", cmd, trace_id)
-    try:
-        result = _resolve_and_run(cmd, harness_root, kwargs)
-    except Exception as exc:
-        _emit_command(
-            bus,
-            "command.error",
-            cmd,
-            trace_id,
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        raise
-    _emit_command(bus, "command.end", cmd, trace_id)
-    return result
+    return run_with_events(
+        cmd, harness_root, kwargs, bus, trace_id,
+        resolve_fn=_resolve_and_run, emit_fn=_emit_command,
+    )
 
 
 def _resolve_and_run(

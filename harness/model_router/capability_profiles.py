@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger("harness.model_router.capability_profiles")
 
@@ -211,27 +212,65 @@ def load_profiles(yaml_path: str | Path | None) -> tuple[CapabilityProfile, ...]
     if not path.is_file():
         logger.debug("capability_profiles: sin YAML local (%s), solo builtin", path)
         return tuple(profiles)
-    try:
-        import yaml  # type: ignore[import-not-found]
-
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # noqa: BLE001 - YAML opcional, fallback a builtin
-        logger.warning("capability_profiles: YAML ilegible (%s), solo builtin", exc)
+    data = _load_yaml_optional(path)
+    if data is None:
         return tuple(profiles)
     overrides = data.get("models", {}) if isinstance(data, dict) else {}
     by_id = {p.model_id: p for p in profiles}
+    _apply_overrides(by_id, overrides)
+    logger.info("capability_profiles: %d overrides desde %s", len(overrides), path)
+    return tuple(by_id.values())
+
+
+def _load_yaml_optional(path: Path) -> object | None:
+    """Lee el YAML local de perfiles; None si es ilegible o falla PyYAML.
+
+    Args:
+        path: Ruta del YAML local.
+
+    Returns:
+        Contenido parseado o None para conservar solo builtin.
+    """
+    try:
+        import yaml  # type: ignore[import-not-found]
+
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - YAML opcional, fallback a builtin
+        logger.warning("capability_profiles: YAML ilegible (%s), solo builtin", exc)
+        return None
+
+
+def _apply_overrides(
+    by_id: dict[str, CapabilityProfile], overrides: Any
+) -> None:
+    """Aplica parches de caps/trust del YAML a los perfiles builtin.
+
+    Args:
+        by_id: Mapa mutable model_id -> perfil builtin/actualizado.
+        overrides: Bloque ``models`` del YAML.
+    """
     for model_id, patch in overrides.items():
         if not isinstance(patch, dict) or model_id not in by_id:
             continue
-        base = by_id[model_id]
-        merged_caps = dict(base.caps)
-        caps_patch = patch.get("caps", {})
-        if isinstance(caps_patch, dict):
-            merged_caps.update({k: float(v) for k, v in caps_patch.items()})
-        trust = float(patch.get("trust", base.trust))
-        by_id[model_id] = CapabilityProfile(
-            model_id=base.model_id, params_b=base.params_b,
-            quant=base.quant, caps=merged_caps, trust=trust,
-        )
-    logger.info("capability_profiles: %d overrides desde %s", len(overrides), path)
-    return tuple(by_id.values())
+        by_id[model_id] = _patched_profile(by_id[model_id], patch)
+
+
+def _patched_profile(base: CapabilityProfile, patch: dict[str, Any]) -> CapabilityProfile:
+    """Construye un perfil con caps y trust parcheados sobre ``base``.
+
+    Args:
+        base: Perfil builtin de partida.
+        patch: Dict con ``caps`` y/o ``trust`` opcionales.
+
+    Returns:
+        Nuevo CapabilityProfile con overrides aplicados.
+    """
+    merged_caps = dict(base.caps)
+    caps_patch = patch.get("caps", {})
+    if isinstance(caps_patch, dict):
+        merged_caps.update({k: float(v) for k, v in caps_patch.items()})
+    trust = float(patch.get("trust", base.trust))
+    return CapabilityProfile(
+        model_id=base.model_id, params_b=base.params_b,
+        quant=base.quant, caps=merged_caps, trust=trust,
+    )

@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, cast
 
 logger = logging.getLogger("harness.model_router.unsloth_client")
 
@@ -77,7 +78,7 @@ class UnslothConfig:
     api_key: str | None = None
 
 
-def _get(path: str, base_url: str, api_key: str | None, timeout: float) -> dict:
+def _get(path: str, base_url: str, api_key: str | None, timeout: float) -> dict[str, Any]:
     """GET JSON contra el servidor (WHAT+WHY+WHERE en errores).
 
     Args:
@@ -93,30 +94,56 @@ def _get(path: str, base_url: str, api_key: str | None, timeout: float) -> dict:
         UnslothError: Si no responde, timeout o HTTP != 200.
     """
     import json
-
     url = _validate_http_url(base_url.rstrip("/") + path, base_url)
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        # URL ya validada a http/https en _validate_http_url (B310/SSRF).
         with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
             if response.status != 200:
-                raise UnslothError(
-                    f"WHAT: HTTP {response.status} en {url}. "
-                    f"WHY: el servidor rechazo la peticion. "
-                    f"WHERE: UnslothClient ({base_url})"
-                )
-            return json.loads(response.read().decode("utf-8"))
+                raise _response_http_error(response.status, url, base_url)
+            return cast(dict[str, Any], json.loads(response.read().decode("utf-8")))
     except UnslothError:
         raise
     except Exception as exc:
-        raise UnslothError(
-            f"WHAT: sin respuesta de {url} ({exc}). "
-            f"WHY: servidor apagado o puerto distinto (dinamico por sesion). "
-            f"WHERE: UnslothClient ({base_url})"
-        ) from exc
+        raise _connection_error(url, base_url, exc) from exc
+
+
+def _response_http_error(status: int, url: str, base_url: str) -> UnslothError:
+    """Construye el error de status HTTP distinto de 200.
+
+    Args:
+        status: Código HTTP recibido.
+        url: URL consultada.
+        base_url: Base configurada (contexto de error).
+
+    Returns:
+        UnslothError con WHAT/WHY/WHERE.
+    """
+    return UnslothError(
+        f"WHAT: HTTP {status} en {url}. "
+        f"WHY: el servidor rechazo la peticion. "
+        f"WHERE: UnslothClient ({base_url})"
+    )
+
+
+def _connection_error(url: str, base_url: str, exc: Exception) -> UnslothError:
+    """Construye el error de fallo de conexión o parseo.
+
+    Args:
+        url: URL consultada.
+        base_url: Base configurada (contexto de error).
+        exc: Excepción original capturada.
+
+    Returns:
+        UnslothError con WHAT/WHY/WHERE.
+    """
+    return UnslothError(
+        f"WHAT: sin respuesta de {url} ({exc}). "
+        f"WHY: servidor apagado o puerto distinto (dinamico por sesion). "
+        f"WHERE: UnslothClient ({base_url})"
+    )
 
 
 def discover_base_url(
@@ -250,6 +277,22 @@ class UnslothClient:
                 "WHY: sin prompt no hay generacion. "
                 "WHERE: UnslothClient.generate"
             )
+        request = self._build_generate_request(model, prompt, max_tokens)
+        payload = _post_generate(request, timeout_s, self._config.base_url)
+        message = _extract_generate_message(payload, self._config.base_url)
+        return _message_text(message)
+
+    def _build_generate_request(self, model: str, prompt: str, max_tokens: int) -> urllib.request.Request:
+        """Arma la petición POST de chat completions con body y headers.
+
+        Args:
+            model: Id del modelo.
+            prompt: Prompt de usuario.
+            max_tokens: Tope de tokens de salida.
+
+        Returns:
+            Petición urllib lista para urlopen.
+        """
         import json
 
         body = json.dumps({
@@ -260,7 +303,7 @@ class UnslothClient:
         headers = {"Content-Type": "application/json"}
         if self._config.api_key:
             headers["Authorization"] = f"Bearer {self._config.api_key}"
-        request = urllib.request.Request(
+        return urllib.request.Request(
             _validate_http_url(
                 self._config.base_url.rstrip("/") + "/v1/chat/completions",
                 self._config.base_url,
@@ -268,33 +311,91 @@ class UnslothClient:
             data=body,
             headers=headers,
         )
-        try:
-            # URL ya validada a http/https en _validate_http_url (B310/SSRF).
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:  # nosec B310
-                if response.status != 200:
-                    raise UnslothError(
-                        f"WHAT: HTTP {response.status} generando. "
-                        f"WHY: el servidor rechazo la generacion. "
-                        f"WHERE: UnslothClient ({self._config.base_url})"
-                    )
-                payload = json.loads(response.read().decode("utf-8"))
-        except UnslothError:
-            raise
-        except Exception as exc:
-            raise UnslothError(
-                f"WHAT: fallo generando ({exc}). "
-                f"WHY: servidor caido o timeout. "
-                f"WHERE: UnslothClient ({self._config.base_url})"
-            ) from exc
-        try:
-            message = payload["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise UnslothError(
-                f"WHAT: respuesta sin choices/message. "
-                f"WHY: formato inesperado del servidor. "
-                f"WHERE: UnslothClient ({self._config.base_url})"
-            ) from exc
-        content = message.get("content") or ""
-        if content:
-            return str(content)
-        return str(message.get("reasoning_content") or "")
+
+
+def _post_generate(
+    request: urllib.request.Request, timeout_s: float, base_url: str
+) -> dict[str, Any]:
+    """Envía la petición de generación y traduce fallos a UnslothError.
+    Args:
+        request: Petición urllib ya construida.
+        timeout_s: Timeout en segundos.
+        base_url: Base configurada (contexto de error).
+    Returns:
+        Payload JSON de la respuesta.
+    Raises:
+        UnslothError: Si el status no es 200 o falla la comunicación.
+    """
+    import json
+
+    try:
+        # URL ya validada a http/https en _validate_http_url (B310/SSRF).
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:  # nosec B310
+            if response.status != 200:
+                raise UnslothError(
+                    f"WHAT: HTTP {response.status} generando. "
+                    f"WHY: el servidor rechazo la generacion. "
+                    f"WHERE: UnslothClient ({base_url})"
+                )
+            return cast(dict[str, Any], json.loads(response.read().decode("utf-8")))
+    except UnslothError:
+        raise
+    except Exception as exc:
+        raise _generation_error(base_url, exc) from exc
+
+
+def _generation_error(base_url: str, exc: Exception) -> UnslothError:
+    """Construye el UnslothError de fallo durante la generación.
+
+    Args:
+        base_url: Base configurada (contexto de error).
+        exc: Excepción original capturada.
+
+    Returns:
+        UnslothError con WHAT/WHY/WHERE.
+    """
+    return UnslothError(
+        f"WHAT: fallo generando ({exc}). "
+        f"WHY: servidor caido o timeout. "
+        f"WHERE: UnslothClient ({base_url})"
+    )
+
+
+def _extract_generate_message(
+    payload: dict[str, Any], base_url: str
+) -> dict[str, Any]:
+    """Extrae ``choices[0].message`` o lanza UnslothError accionable.
+
+    Args:
+        payload: Respuesta JSON del servidor.
+        base_url: Base configurada (contexto de error).
+
+    Returns:
+        Mensaje del asistente.
+
+    Raises:
+        UnslothError: Si la respuesta no trae choices/message.
+    """
+    try:
+        return cast(dict[str, Any], payload["choices"][0]["message"])
+    except (KeyError, IndexError, TypeError) as exc:
+        raise UnslothError(
+            f"WHAT: respuesta sin choices/message. "
+            f"WHY: formato inesperado del servidor. "
+            f"WHERE: UnslothClient ({base_url})"
+        ) from exc
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    """Devuelve content o reasoning_content del mensaje.
+
+    Args:
+        message: Mensaje del asistente.
+
+    Returns:
+        Texto del mensaje (content tiene prioridad).
+    """
+    content = message.get("content") or ""
+    if content:
+        return str(content)
+    return str(message.get("reasoning_content") or "")

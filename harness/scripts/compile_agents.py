@@ -216,32 +216,33 @@ def minify_agent(md_content: str) -> str:
     return "\n".join(_dedupe_blank_lines(state.minified))
 
 
-def compile_agent(agent_file: Path, dry_run: bool = False) -> Path | None:
-    """Compilar un agent profile individual. Retorna ruta del .agent.min.md generado."""
-    dst = agent_file.with_suffix('.agent.min.md')
-
-    if not agent_file.exists():
-        logger.warning("  Agent file not found: %s", agent_file)
-        return None
-
-    content = agent_file.read_text(encoding="utf-8")
-    minified = minify_agent(content)
-
-    original_tokens = len(content) // 4  # ~4 chars/token
+def _token_stats(original: str, minified: str) -> tuple[int, int, int]:
+    """Calcula tokens estimados de original/minificado y porcentaje ahorrado."""
+    original_tokens = len(original) // 4
     minified_tokens = len(minified) // 4
     savings_pct = (
         round((1 - minified_tokens / max(original_tokens, 1)) * 100)
         if original_tokens > 0
         else 0
     )
+    return original_tokens, minified_tokens, savings_pct
 
+
+def compile_agent(agent_file: Path, dry_run: bool = False) -> Path | None:
+    """Compilar un agent profile individual. Retorna ruta del .agent.min.md generado."""
+    dst = agent_file.with_suffix('.agent.min.md')
+    if not agent_file.exists():
+        logger.warning("  Agent file not found: %s", agent_file)
+        return None
+    content = agent_file.read_text(encoding="utf-8")
+    minified = minify_agent(content)
+    original_tokens, minified_tokens, savings_pct = _token_stats(content, minified)
     if dry_run:
         logger.info(
             "  [DRY-RUN] %s: %d -> %d tokens (%d%% savings)",
             agent_file.stem, original_tokens, minified_tokens, savings_pct,
         )
         return dst
-
     dst.write_text(minified, encoding="utf-8")
     logger.info(
         "  ✓ %s: %d -> %d tokens (%d%% savings) -> %s",
@@ -251,70 +252,76 @@ def compile_agent(agent_file: Path, dry_run: bool = False) -> Path | None:
     return dst
 
 
-def main() -> None:
+def _build_parser() -> argparse.ArgumentParser:
+    """Construye el parser CLI de compilacion de agentes."""
     parser = argparse.ArgumentParser(
         description="Compilar agent prompts .md a version minima .agent.min.md"
     )
-    parser.add_argument(
-        "--role",
-        type=str,
-        default="",
-        help="Compilar solo un rol (ej: quality-gate)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Mostrar que se compilaria sin escribir archivos",
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Compilar todos los agentes (default)",
-    )
-    args = parser.parse_args()
+    parser.add_argument("--role", type=str, default="", help="Compilar solo un rol (ej: quality-gate)")
+    parser.add_argument("--dry-run", action="store_true", help="Mostrar que se compilaria sin escribir archivos")
+    parser.add_argument("--all", action="store_true", help="Compilar todos los agentes (default)")
+    return parser
 
-    if args.role:
-        agent_file = AGENTS_DIR / f"{args.role}.md"
-        if not agent_file.exists():
-            logger.error("Agent file not found: %s", agent_file)
-            return
-        files = [agent_file]
-    else:
-        files = find_agent_files()
 
+def _select_agent_files(role: str) -> list[Path] | None:
+    """Selecciona los agentes a compilar segun --role o todos."""
+    if not role:
+        return find_agent_files()
+    agent_file = AGENTS_DIR / f"{role}.md"
+    if not agent_file.exists():
+        logger.error("Agent file not found: %s", agent_file)
+        return None
+    return [agent_file]
+
+
+def _compile_agent_files(
+    files: list[Path], dry_run: bool
+) -> tuple[int, int, int]:
+    """Compila archivos y retorna (compilados, chars_original, chars_min)."""
+    total_original = 0
+    total_minified = 0
+    compiled = 0
+    for f in files:
+        result = compile_agent(f, dry_run=dry_run)
+        if result:
+            compiled += 1
+            if not dry_run:
+                total_original += len(f.read_text(encoding="utf-8"))
+                if result.exists():
+                    total_minified += len(result.read_text(encoding="utf-8"))
+    return compiled, total_original, total_minified
+
+
+def _log_compile_summary(
+    compiled: int, total_original: int, total_minified: int, dry_run: bool
+) -> None:
+    """Registra el resumen final de la compilacion de agentes."""
+    if compiled > 0 and not dry_run:
+        total_savings = round((1 - total_minified / max(total_original, 1)) * 100)
+        logger.info(
+            "Done: %d agents compiled. Total savings: %d%% (%d -> %d chars)",
+            compiled, total_savings, total_original, total_minified,
+        )
+    elif dry_run:
+        logger.info("Dry-run complete. Use without --dry-run to write files.")
+
+
+def main() -> None:
+    """Punto de entrada CLI de compilacion de agentes."""
+    args = _build_parser().parse_args()
+    files = _select_agent_files(args.role)
+    if files is None:
+        return
     if not files:
         logger.warning("No agent files found in %s", AGENTS_DIR)
         return
-
     logger.info(
         "Compiling %d agent(s) from %s%s",
         len(files), AGENTS_DIR,
         " (DRY-RUN)" if args.dry_run else "",
     )
-
-    total_original = 0
-    total_minified = 0
-    compiled = 0
-
-    for f in files:
-        result = compile_agent(f, dry_run=args.dry_run)
-        if result:
-            compiled += 1
-            if not args.dry_run:
-                total_original += len(f.read_text(encoding="utf-8"))
-                if result.exists():
-                    total_minified += len(result.read_text(encoding="utf-8"))
-
-    if compiled > 0 and not args.dry_run:
-        total_savings = round(
-            (1 - total_minified / max(total_original, 1)) * 100
-        )
-        logger.info(
-            "Done: %d agents compiled. Total savings: %d%% (%d -> %d chars)",
-            compiled, total_savings, total_original, total_minified,
-        )
-    elif args.dry_run:
-        logger.info("Dry-run complete. Use without --dry-run to write files.")
+    compiled, total_original, total_minified = _compile_agent_files(files, args.dry_run)
+    _log_compile_summary(compiled, total_original, total_minified, args.dry_run)
 
 
 if __name__ == "__main__":

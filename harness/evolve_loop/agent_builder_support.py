@@ -95,11 +95,7 @@ def _extract_tags_and_triggers(
 
 
 def _render_profile_header(
-    agent_name: str,
-    domain: str,
-    capabilities: list[str],
-    triggers: list[str],
-    description: str,
+    agent_name: str, domain: str, capabilities: list[str], triggers: list[str], description: str
 ) -> str:
     """Ensambla el encabezado YAML y el titulo del perfil de agente.
 
@@ -130,11 +126,7 @@ def _render_profile_header(
 
 
 def _render_profile(
-    agent_name: str,
-    domain: str,
-    capabilities: list[str],
-    triggers: list[str],
-    description: str,
+    agent_name: str, domain: str, capabilities: list[str], triggers: list[str], description: str
 ) -> str:
     """Ensambla el contenido markdown completo del perfil de agente.
 

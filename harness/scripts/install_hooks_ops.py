@@ -242,54 +242,39 @@ def _prompt_yes_no(prompt: str, default: str = "Y") -> bool:
 
 # ── Public API ────────────────────────────────────────────────────────
 
-def install_hook() -> bool:
-    """Install the self-contained local pre-commit hook.
-
-    Steps:
-        1. Verifies the project is a git repository.
-        2. Detects legacy hooks (pre-v2, template-bound) and offers migration.
-        3. Backs up any existing hook.
-        4. Writes the new autonomous hook script.
-        5. Persists installation metadata to ``.hook_status.json``.
-    """
-    if not _is_git_repo():
-        _print(f"  {_err('[ERROR]')} No es un repositorio Git: {_PROJECT_ROOT}")
-        return False
-
-    _HOOKS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # ── Backup existing hook / legacy migration ────────────────────
-    if _HOOK_PATH.exists():
-        if _is_legacy_hook():
-            _print()
-            _print(f"  {_warn('[!]')} Se detectó un hook legacy apuntando al template Swarmind.")
-            _print(f"  {_warn('[!]')} Este hook deja de funcionar si el template se mueve o elimina.")
-            _print()
-            if _prompt_yes_no("  ¿Migrar a hook local autocontenido?", default="Y"):
-                _print(f"  {_ok('[OK]')} Migrando a hook local...")
-                if not _BACKUP_PATH.exists():
-                    shutil.copy2(str(_HOOK_PATH), str(_BACKUP_PATH))
-                    _print(f"  {_ok('[OK]')} Hook legacy respaldado: {_BACKUP_PATH}")
-            else:
-                _print(f"  {_warn('[!]')} Cancelado por el usuario.")
-                return False
-        else:
-            # Standard backup for non-legacy hooks
-            if not _BACKUP_PATH.exists():
-                shutil.copy2(str(_HOOK_PATH), str(_BACKUP_PATH))
-                _print(f"  {_ok('[OK]')} Hook anterior respaldado: {_BACKUP_PATH}")
-            else:
-                _print(f"  {_warn('[WARN]')} Backup ya existe: {_BACKUP_PATH}")
-    else:
+def _backup_existing_hook() -> bool:
+    """Respalda el hook existente o migra el legacy; False si se cancela."""
+    if not _HOOK_PATH.exists():
         _print(f"  {_ok('[OK]')} No había hook previo.")
+        return True
+    if _is_legacy_hook():
+        _print()
+        _print(f"  {_warn('[!]')} Se detectó un hook legacy apuntando al template Swarmind.")
+        _print(f"  {_warn('[!]')} Este hook deja de funcionar si el template se mueve o elimina.")
+        _print()
+        if not _prompt_yes_no("  ¿Migrar a hook local autocontenido?", default="Y"):
+            _print(f"  {_warn('[!]')} Cancelado por el usuario.")
+            return False
+        _print(f"  {_ok('[OK]')} Migrando a hook local...")
+        if not _BACKUP_PATH.exists():
+            shutil.copy2(str(_HOOK_PATH), str(_BACKUP_PATH))
+            _print(f"  {_ok('[OK]')} Hook legacy respaldado: {_BACKUP_PATH}")
+        return True
+    if not _BACKUP_PATH.exists():
+        shutil.copy2(str(_HOOK_PATH), str(_BACKUP_PATH))
+        _print(f"  {_ok('[OK]')} Hook anterior respaldado: {_BACKUP_PATH}")
+    else:
+        _print(f"  {_warn('[WARN]')} Backup ya existe: {_BACKUP_PATH}")
+    return True
 
-    # ── Write the new self-contained hook ──────────────────────────
+
+def _write_hook() -> bool:
+    """Escribe el hook local y persiste el estado; True si tuvo exito."""
     try:
         Path(_HOOK_PATH).write_text(_LOCAL_HOOK_TEMPLATE, encoding="utf-8", newline="\n")
         if sys.platform != "win32":
             st = os.stat(_HOOK_PATH)
             os.chmod(_HOOK_PATH, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
         _save_status(True)
         _print()
         _print(f"  {_ok('[OK]')} Hook LOCAL instalado: {_HOOK_PATH}")
@@ -303,6 +288,17 @@ def install_hook() -> bool:
     except Exception as exc:  # noqa: BLE001
         _print(f"  {_err('[ERROR]')} No se pudo escribir el hook: {exc}")
         return False
+
+
+def install_hook() -> bool:
+    """Install the self-contained local pre-commit hook."""
+    if not _is_git_repo():
+        _print(f"  {_err('[ERROR]')} No es un repositorio Git: {_PROJECT_ROOT}")
+        return False
+    _HOOKS_DIR.mkdir(parents=True, exist_ok=True)
+    if not _backup_existing_hook():
+        return False
+    return _write_hook()
 
 
 def uninstall_hook() -> bool:
@@ -372,22 +368,8 @@ def _classify_hook() -> str:
         return "foreign"
 
 
-def show_status() -> None:
-    """Display the current hook installation status."""
-    status = _load_status()
-    installed = status.get("installed", False)
-    hook_type = _classify_hook()
-    backup_exists = _BACKUP_PATH.exists()
-    is_git = _is_git_repo()
-
-    _print()
-    _print(f"  {_bold('Estado del Hook Pre-Commit')}")
-    _print(f"  {'─' * 50}")
-
-    if not is_git:
-        _print(f"  {_err('[ERROR]')} No es un repositorio Git.")
-        return
-
+def _print_hook_state(hook_type: str) -> None:
+    """Imprime el estado del hook segun su clasificacion."""
     if hook_type == "local":
         _print(f"  Estado:   {_ok('INSTALADO (LOCAL)')}")
     elif hook_type == "legacy":
@@ -398,16 +380,14 @@ def show_status() -> None:
     else:
         _print(f"  Estado:   {_cyan('NO INSTALADO')}")
 
-    _print(f"  Ruta:     {_HOOK_PATH}")
-    _print(f"  Backup:   {'SI' if backup_exists else 'NO'}")
-    _print(f"  Git repo: {'SI' if is_git else 'NO'}")
 
+def _print_last_run(status: dict[str, Any], installed: bool) -> None:
+    """Imprime la ultima ejecucion y la fecha de instalacion si existen."""
     last_run = _get_last_run_info()
     if last_run:
         _print(f"  Último:   {last_run}")
     elif installed:
         _print(f"  Último:   {_warn('Sin ejecuciones registradas')}")
-
     last_status_update = status.get("timestamp", "")
     if last_status_update:
         try:
@@ -420,6 +400,25 @@ def show_status() -> None:
                 exc,
             )
 
+
+def show_status() -> None:
+    """Display the current hook installation status."""
+    status = _load_status()
+    installed = status.get("installed", False)
+    hook_type = _classify_hook()
+    backup_exists = _BACKUP_PATH.exists()
+    is_git = _is_git_repo()
+    _print()
+    _print(f"  {_bold('Estado del Hook Pre-Commit')}")
+    _print(f"  {'─' * 50}")
+    if not is_git:
+        _print(f"  {_err('[ERROR]')} No es un repositorio Git.")
+        return
+    _print_hook_state(hook_type)
+    _print(f"  Ruta:     {_HOOK_PATH}")
+    _print(f"  Backup:   {'SI' if backup_exists else 'NO'}")
+    _print(f"  Git repo: {'SI' if is_git else 'NO'}")
+    _print_last_run(status, installed)
     _print()
     _print("  Comandos:")
     _print("    python harness/scripts/install_hooks.py --install")

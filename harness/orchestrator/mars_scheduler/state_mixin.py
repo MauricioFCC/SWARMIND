@@ -180,25 +180,26 @@ class _MARSStateMixin:
     ) -> None:
         """Registra un agente en el planificador.
 
-        WHAT: Anade un agente al conjunto de recursos planificables
-        con su vector de habilidades y capacidad maxima.
-        WHY: El planificador necesita conocer las capacidades y
-        limitaciones de cada agente para asignar tareas
-        eficientemente.
-        WHERE: Durante la inicializacion del sistema o cuando se
-        anade un nuevo agente.
-
         Args:
             agent_id: Identificador unico del agente.
             skills: Diccionario {skill_name: proficiency [0, 1]}.
-                Puede ser None para agentes sin perfil.
-            max_load: Capacidad maxima de tareas simultaneas.
-                Default: 3.
+            max_load: Capacidad maxima de tareas simultaneas (default: 3).
 
         Raises:
             ValueError: Si agent_id esta vacio, max_load < 1,
                 o algun skill fuera de [0, 1].
         """
+        skills_dict = self._validate_agent_registration(
+            agent_id, max_load, skills,
+        )
+        with self._lock:
+            self._store_agent_profile(agent_id, skills_dict, max_load)
+
+    @staticmethod
+    def _validate_agent_registration(
+        agent_id: str, max_load: int, skills: dict[str, float] | None,
+    ) -> dict[str, float]:
+        """Valida agent_id, max_load y skills; retorna el dict normalizado."""
         if not agent_id or not agent_id.strip():
             raise ValueError(
                 f"WHAT: agent_id='{agent_id}' esta vacio. "
@@ -211,11 +212,8 @@ class _MARSStateMixin:
                 f"WHY: Un agente debe poder tomar al menos 1 tarea. "
                 f"WHERE: MARSScheduler.register_agent"
             )
-
-        if skills is None:
-            skills = {}
-
-        for skill_name, proficiency in skills.items():
+        skills_dict = {} if skills is None else skills
+        for skill_name, proficiency in skills_dict.items():
             if not 0.0 <= proficiency <= 1.0:
                 raise ValueError(
                     f"WHAT: skill='{skill_name}' proficiency={proficiency} "
@@ -223,25 +221,28 @@ class _MARSStateMixin:
                     f"WHY: Los niveles de habilidad deben estar normalizados. "
                     f"WHERE: MARSScheduler.register_agent"
                 )
+        return skills_dict
 
-        with self._lock:
-            if agent_id in self._agents:
-                logger.warning(
-                    "MARSScheduler: agente '%s' ya registrado, "
-                    "actualizando perfil",
-                    agent_id,
-                )
-
-            self._agents[agent_id] = AgentProfile(
-                agent_id=agent_id,
-                skill_vector=dict(skills),
-                max_load=max_load,
+    def _store_agent_profile(
+        self, agent_id: str, skills: dict[str, float], max_load: int,
+    ) -> None:
+        """Crea o actualiza el AgentProfile del agente y loguea el evento."""
+        if agent_id in self._agents:
+            logger.warning(
+                "MARSScheduler: agente '%s' ya registrado, "
+                "actualizando perfil",
+                agent_id,
             )
-            logger.info(
-                "MARSScheduler: agente '%s' registrado "
-                "(skills=%d, max_load=%d)",
-                agent_id, len(skills), max_load,
-            )
+        self._agents[agent_id] = AgentProfile(
+            agent_id=agent_id,
+            skill_vector=dict(skills),
+            max_load=max_load,
+        )
+        logger.info(
+            "MARSScheduler: agente '%s' registrado "
+            "(skills=%d, max_load=%d)",
+            agent_id, len(skills), max_load,
+        )
 
     def get_agent_stats(self, agent_id: str) -> dict[str, Any] | None:
         """Obtiene estadisticas de un agente.
@@ -258,27 +259,25 @@ class _MARSStateMixin:
             profile = self._agents.get(agent_id)
             if profile is None:
                 return None
+            return self._profile_stats(profile)
 
-            return {
-                "agent_id": profile.agent_id,
-                "total_tasks": profile.total_tasks,
-                "success_rate": (
-                    profile.successes / max(profile.total_tasks, 1)
-                ),
-                "avg_latency": (
-                    profile.total_latency / max(profile.total_tasks, 1)
-                ),
-                "avg_cost": (
-                    profile.total_cost / max(profile.total_tasks, 1)
-                ),
-                "current_load": profile.current_load,
-                "max_load": profile.max_load,
-                "load_pct": (
-                    profile.current_load / max(profile.max_load, 1) * 100
-                ),
-                "skills": dict(profile.skill_vector),
-                "enabled": profile.enabled,
-            }
+    @staticmethod
+    def _profile_stats(profile: AgentProfile) -> dict[str, Any]:
+        """Construye el diccionario de estadisticas de un AgentProfile."""
+        return {
+            "agent_id": profile.agent_id,
+            "total_tasks": profile.total_tasks,
+            "success_rate": profile.successes / max(profile.total_tasks, 1),
+            "avg_latency": profile.total_latency / max(profile.total_tasks, 1),
+            "avg_cost": profile.total_cost / max(profile.total_tasks, 1),
+            "current_load": profile.current_load,
+            "max_load": profile.max_load,
+            "load_pct": (
+                profile.current_load / max(profile.max_load, 1) * 100
+            ),
+            "skills": dict(profile.skill_vector),
+            "enabled": profile.enabled,
+        }
 
     def get_queue_status(self) -> dict[str, Any]:
         """Obtiene el estado actual de la cola de tareas.
@@ -296,10 +295,8 @@ class _MARSStateMixin:
 
             tasks_summary = [
                 {
-                    "task_id": t.task_id,
-                    "task_type": t.task_type,
-                    "value": t.value,
-                    "priority": t.priority,
+                    "task_id": t.task_id, "task_type": t.task_type,
+                    "value": t.value, "priority": t.priority,
                     "queued_seconds": round(now - ts, 1),
                 }
                 for _, ts, t in self._task_queue[:20]  # Top 20

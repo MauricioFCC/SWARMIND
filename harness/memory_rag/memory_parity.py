@@ -96,30 +96,18 @@ def _collection_name(entry: Path) -> str:
     return entry.name.removesuffix(".lance")
 
 
-def audit_parity(db_path: str | Path) -> ParityReport:
-    """Audita la paridad caches-vs-valor de la memoria central.
-
-    Cuenta bytes de colecciones volatiles (cache) vs de valor, y detecta
-    colecciones de valor vacias (schema-only). ``is_imbalanced`` es True solo
-    si la cache supera ``_CACHE_DOMINANCE_RATIO`` veces el valor Y hay al
-    menos ``_MIN_EMPTY_VALUE_COLLECTIONS`` colecciones de valor vacias.
+def _scan_collections(root: Path) -> tuple[int, int, list[str]]:
+    """Recorre colecciones ``.lance`` y suma bytes de cache y valor.
 
     Args:
-        db_path: Directorio ``data/lancedb`` de la memoria central.
+        root: Directorio raiz de colecciones LanceDB.
 
     Returns:
-        ParityReport con metricas y bandera de desbalance. Si ``db_path``
-        no existe, devuelve un report vacio (``is_imbalanced=False``).
+        Tupla ``(cache_bytes, value_bytes, empty_value_names)``.
     """
-    root = Path(db_path)
-    if not root.is_dir():
-        logger.debug("memory_parity: path inexistente %s (report vacio)", root)
-        return ParityReport(0, 0, (), False)
-
     cache_bytes = 0
     value_bytes = 0
     empty: list[str] = []
-
     for entry in sorted(root.iterdir()):
         if not entry.name.endswith(".lance") or not entry.is_dir():
             continue
@@ -131,18 +119,47 @@ def audit_parity(db_path: str | Path) -> ParityReport:
         value_bytes += size
         if _data_file_count(entry) <= _EMPTY_MAX_DATA_FILES:
             empty.append(name)
+    return cache_bytes, value_bytes, empty
 
+
+def _log_imbalance(report: ParityReport) -> None:
+    """Registra warning de desbalance cache-vs-valor.
+
+    Args:
+        report: Reporte de paridad con ``is_imbalanced=True``.
+    """
+    logger.warning(
+        "memory_parity DESBALANCE: cache=%d bytes > %dx valor=%d bytes; "
+        "valor vacias=%s. WHY: cache regenerable domina el SSOT sin aportar "
+        "recall. WHERE: memory_parity.audit_parity. ACCION: poblar colecciones "
+        "de valor / barrer caches (clear_expired).",
+        report.cache_bytes,
+        _CACHE_DOMINANCE_RATIO,
+        report.value_bytes,
+        report.value_collections_empty,
+    )
+
+
+def audit_parity(db_path: str | Path) -> ParityReport:
+    """Audita la paridad caches-vs-valor de la memoria central.
+
+    Args:
+        db_path: Directorio ``data/lancedb`` de la memoria central.
+
+    Returns:
+        ParityReport con metricas y bandera de desbalance; report vacio si
+        ``db_path`` no existe.
+    """
+    root = Path(db_path)
+    if not root.is_dir():
+        logger.debug("memory_parity: path inexistente %s (report vacio)", root)
+        return ParityReport(0, 0, (), False)
+    cache_bytes, value_bytes, empty = _scan_collections(root)
     is_imbalanced = (
         cache_bytes > _CACHE_DOMINANCE_RATIO * value_bytes
         and len(empty) >= _MIN_EMPTY_VALUE_COLLECTIONS
     )
     report = ParityReport(cache_bytes, value_bytes, tuple(empty), is_imbalanced)
     if is_imbalanced:
-        logger.warning(
-            "memory_parity DESBALANCE: cache=%d bytes > %dx valor=%d bytes; "
-            "valor vacias=%s. WHY: cache regenerable domina el SSOT sin aportar "
-            "recall. WHERE: memory_parity.audit_parity. ACCION: poblar colecciones "
-            "de valor / barrer caches (clear_expired).",
-            cache_bytes, _CACHE_DOMINANCE_RATIO, value_bytes, report.value_collections_empty,
-        )
+        _log_imbalance(report)
     return report

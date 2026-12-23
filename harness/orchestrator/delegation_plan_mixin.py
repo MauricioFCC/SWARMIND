@@ -39,27 +39,39 @@ class _DelegationPlanMixin:
         """
         Route a message AND return a structured execution plan.
 
-        This is the main entry point for Plan-and-Execute. Instead of just
-        returning an agent name, it returns:
-          - target_agent: primary agent for this dispatch
-          - plan: full TaskPlan with subtasks and DAG levels
-          - current_level: subtasks ready for immediate execution
-          - plan_summary: human-readable plan overview
-
         Args:
             message: The user's message.
 
         Returns:
-            Dict with routing + plan information.
+            Dict with target_agent, plan, current_level, plan_summary y
+            session_id.
         """
         from harness.orchestrator.task_planner import TaskPlanner
         planner = TaskPlanner()
         plan = planner.decompose(message)
         next_level = plan.get_next_level()
-
         target_agent = self.auto_route(message)
+        current_level = self._current_level(next_level)
+        return {
+            "target_agent": target_agent,
+            "plan": plan,
+            "current_level": current_level,
+            "plan_summary": plan.get_summary(),
+            "session_id": plan.session_id,
+        }
 
-        current_level = []
+    @staticmethod
+    def _current_level(next_level: list[Any]) -> list[dict[str, Any]]:
+        """Convierte los subtasks del siguiente nivel a dicts serializables.
+
+        Args:
+            next_level: Subtasks listos para ejecucion inmediata.
+
+        Returns:
+            Lista de dicts con id, agent, description, expected_output y
+            dependencies.
+        """
+        current_level: list[dict[str, Any]] = []
         for st in next_level:
             current_level.append({
                 "id": st.id,
@@ -68,14 +80,7 @@ class _DelegationPlanMixin:
                 "expected_output": st.expected_output,
                 "dependencies": st.dependencies,
             })
-
-        return {
-            "target_agent": target_agent,
-            "plan": plan,
-            "current_level": current_level,
-            "plan_summary": plan.get_summary(),
-            "session_id": plan.session_id,
-        }
+        return current_level
 
     def get_plan_summary(self, message: str) -> str:
         """

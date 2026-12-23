@@ -189,6 +189,34 @@ class TelemetryLevel(str, Enum):
 # ---------------------------------------------------------------------------
 
 
+def _resolve_lancedb_path(memory_root: str | None) -> str:
+    """Resuelve lancedb_path: memoria central o legado local con aviso.
+
+    Args:
+        memory_root: Ruta de la memoria central o None si no hay config.
+
+    Returns:
+        Ruta de LanceDB a usar.
+    """
+    central_db = (
+        Path(memory_root) / "data" / "lancedb"
+        if memory_root and (Path(memory_root) / "data" / "lancedb").is_dir()
+        else None
+    )
+    if central_db is not None:
+        return str(central_db)
+    base = Path(__file__).resolve().parent.parent  # harness/
+    logger.warning(
+        "WHAT: usando memoria local legacy (harness/db/lancedb). "
+        "WHY: no se encontró .swarmind_config.json con memory_root "
+        "válido (primera instalación sin bootstrap). "
+        "WHERE: memory_config.__post_init__; "
+        "FIX: ejecuta `python scripts/setup_swarmind.py` o "
+        "`bootstrap_memory()` para crear la memoria colectiva."
+    )
+    return str(base / "db" / "lancedb")
+
+
 @dataclass
 class MemoryConfig:
     """
@@ -234,35 +262,16 @@ class MemoryConfig:
     def __post_init__(self) -> None:
         """Resuelve rutas por defecto si no se especificaron."""
         memory_root = _memory_root_from_config()
-
         # Resolver lancedb_path por defecto
         if not self.lancedb_path:
-            # Prioridad: memoria central (Memory_Proyects/data/lancedb)
-            central_db = (
-                Path(memory_root) / "data" / "lancedb"
-                if memory_root and (Path(memory_root) / "data" / "lancedb").is_dir()
-                else None
-            )
-            if central_db is not None:
-                self.lancedb_path = str(central_db)
-            else:
-                base = Path(__file__).resolve().parent.parent  # harness/
-                self.lancedb_path = str(base / "db" / "lancedb")
-                logger.warning(
-                    "WHAT: usando memoria local legacy (harness/db/lancedb). "
-                    "WHY: no se encontró .swarmind_config.json con memory_root "
-                    "válido (primera instalación sin bootstrap). "
-                    "WHERE: memory_config.__post_init__; "
-                    "FIX: ejecuta `python scripts/setup_swarmind.py` o "
-                    "`bootstrap_memory()` para crear la memoria colectiva."
-                )
-
+            self.lancedb_path = _resolve_lancedb_path(memory_root)
         # Resolver ruscadb_path por defecto con la MISMA prioridad que LanceDB:
         # una memoria central sin env vars no debe partir la base en silencio.
         if not self.ruscadb_path:
             configured = _ruscadb_path_from_config()
             if configured:
                 self.ruscadb_path = configured
+
 
     def to_dict(self) -> dict:
         d = asdict(self)

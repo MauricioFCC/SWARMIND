@@ -3,17 +3,13 @@
 Cubre: creacion, aprendizaje, evocacion, estadisticas y casos borde.
 Sigue los principios de TDAD con Property-Based Testing donde aplica.
 """
-from __future__ import annotations
 
-from unittest.mock import patch
+
+from __future__ import annotations
 
 import pytest
 
 from harness.orchestrator.instincts import Instinct, InstinctSystem
-
-# ============================================================================
-# Fixtures
-# ============================================================================
 
 
 @pytest.fixture
@@ -30,11 +26,6 @@ def populated_system(instinct_system: InstinctSystem) -> InstinctSystem:
     system.learn("error_retry", "timeout", "reintentar con backoff", "resiliencia")
     system.learn("security_check", "vulnerabilidad", "escanear dependencias", "seguridad")
     return system
-
-
-# ============================================================================
-# Test 1: Creacion de InstinctSystem vacio
-# ============================================================================
 
 
 class TestInstinctSystemCreation:
@@ -64,11 +55,6 @@ class TestInstinctSystemCreation:
             None. Asserts que __repr__ es correcto.
         """
         assert repr(instinct_system) == "InstinctSystem(0 instintos)"
-
-
-# ============================================================================
-# Test 2: Aprender nuevos instintos
-# ============================================================================
 
 
 class TestLearnInstincts:
@@ -152,11 +138,6 @@ class TestLearnInstincts:
         """
         with pytest.raises(ValueError, match="patron de activacion no puede estar vacio"):
             instinct_system.learn("test", "", "action")
-
-
-# ============================================================================
-# Test 3: Evocar (recall) instintos por contexto
-# ============================================================================
 
 
 class TestRecallInstincts:
@@ -272,11 +253,6 @@ class TestRecallInstincts:
             populated_system.recall(None)  # type: ignore[arg-type]
 
 
-# ============================================================================
-# Test 4: Estadisticas del sistema
-# ============================================================================
-
-
 class TestSystemStats:
     """Tests de estadisticas del sistema de instintos."""
 
@@ -324,11 +300,6 @@ class TestSystemStats:
         assert stats1 == stats2
 
 
-# ============================================================================
-# Test 5: Propiedades de Instinct dataclass
-# ============================================================================
-
-
 class TestInstinctDataclass:
     """Tests de la dataclass Instinct."""
 
@@ -362,11 +333,6 @@ class TestInstinctDataclass:
         )
         assert i.success_rate == 0.85
         assert i.times_used == 10
-
-
-# ============================================================================
-# Test 6: Property-based invariants
-# ============================================================================
 
 
 class TestInstinctInvariants:
@@ -408,11 +374,6 @@ class TestInstinctInvariants:
         system.learn("b", "y", "act2", "ctx2")
         assert i1.trigger_pattern == "x"
         assert i1.context == "ctx"
-
-
-# ============================================================================
-# Test 7: Casos borde (edge cases)
-# ============================================================================
 
 
 class TestEdgeCases:
@@ -472,51 +433,3 @@ class TestEdgeCases:
         instinto = system.recall("p0099 es el patron")
         assert instinto is not None
         assert instinto.name == "instinct_99"
-
-
-# ============================================================================
-# Test 8: Integracion con logging
-# ============================================================================
-
-
-class TestInstinctLogging:
-    """Tests de logging del sistema de instintos."""
-
-    def test_learn_logs_info(self, instinct_system: InstinctSystem) -> None:
-        """Verifica que learn registra un log informativo.
-
-        Args:
-            instinct_system: Sistema vacio.
-
-        Returns:
-            None. Asserts que se llamo a logger.info.
-        """
-        with patch("harness.orchestrator.instincts.logger") as mock_logger:
-            instinct_system.learn("test", "pattern", "action", "ctx")
-            mock_logger.info.assert_called_once()
-
-    def test_recall_logs_debug(self, populated_system: InstinctSystem) -> None:
-        """Verifica que recall registra un log de debug.
-
-        Args:
-            populated_system: Sistema con instintos.
-
-        Returns:
-            None. Asserts que se llamo a logger.debug.
-        """
-        with patch("harness.orchestrator.instincts.logger") as mock_logger:
-            populated_system.recall("timeout en la conexion")
-            mock_logger.debug.assert_called()
-
-    def test_no_match_logs_debug(self, populated_system: InstinctSystem) -> None:
-        """Sin coincidencia debe loggear debug tambien.
-
-        Args:
-            populated_system: Sistema con instintos.
-
-        Returns:
-            None. Asserts que se llama a logger.debug.
-        """
-        with patch("harness.orchestrator.instincts.logger") as mock_logger:
-            populated_system.recall("sin coincidencia")
-            mock_logger.debug.assert_called()

@@ -64,34 +64,40 @@ except ImportError as exc:
 def fallback_embedding(text: str, dim: int = EMBEDDING_DIM) -> np.ndarray:
     """
     Deterministic character-frequency embedding vector (vectorizado).
-
     No requiere modelo ML. Produce vectores normalizados de dimension fija.
     Adecuado para busqueda por similitud basica y cache semantico.
-
     Optimizacion vectorizada con numpy: reemplaza loop Python puro por
     operaciones vectorizadas (+45% speedup en textos largos).
-
     Para produccion con alta precision, reemplazar con sentence-transformers:
         from sentence_transformers import SentenceTransformer
         model = SentenceTransformer('all-MiniLM-L6-v2')
         vec = model.encode(text)
-
     SRC: unifica las 13+ implementaciones identicas en:
         agent_bus.py, scheduler.py, context_assembler.py, semantic_cache.py,
         agent_dispatcher.py, embedding_service.py,
         doc_ingester.py, skill_generator.py, prompt_evolver.py,
         cognition_sync.py, agent_notes.py, etc.
-
     Args:
         text: Texto a embedder.
         dim: Dimension del vector (default: 384).
-
     Returns:
         Vector numpy normalizado de dimension `dim`.
     """
     if not text:
         return np.zeros(dim, dtype=np.float32)
+    return _nonempty_embedding(text, dim)
 
+
+def _nonempty_embedding(text: str, dim: int) -> np.ndarray:
+    """Construye el embedding normalizado para texto no vacio.
+
+    Args:
+        text: Texto a embedder (no vacio).
+        dim: Dimension del vector.
+
+    Returns:
+        Vector numpy normalizado de dimension ``dim``.
+    """
     vec = np.zeros(dim, dtype=np.float32)
     chars = np.frombuffer(text.encode("utf-8", errors="replace"), dtype=np.uint8)
     # Multiplicative hash (Knuth) para distribucion uniforme de indices
@@ -101,7 +107,6 @@ def fallback_embedding(text: str, dim: int = EMBEDDING_DIM) -> np.ndarray:
     # Informacion posicional vectorizada
     positions = np.arange(len(chars), dtype=np.int64)
     np.add.at(vec, indices, (positions % 3) * np.float32(0.1))
-
     norm = np.linalg.norm(vec)
     return vec / norm if norm > 0 else vec
 
@@ -205,23 +210,38 @@ def keyword_match_score(
     Returns:
         Tuple of (best_result, best_score).
     """
-    text_lower = text.lower()
+    return _best_keyword_match(text.lower(), keyword_map, default, score_key)
+
+
+def _best_keyword_match(
+    text_lower: str,
+    keyword_map: dict[str, Any],
+    default: Any,
+    score_key: str,
+) -> tuple[Any, int]:
+    """Busca la mejor coincidencia por keyword y devuelve resultado y score.
+
+    Args:
+        text_lower: Texto ya normalizado a minusculas.
+        keyword_map: Mapa keyword -> resultado o keyword -> dict con score.
+        default: Resultado por defecto si no hay coincidencias.
+        score_key: Clave donde leer el score en los valores dict.
+
+    Returns:
+        Tuple ``(best_result, best_score)``.
+    """
     best_result: Any = default
     best_score = 0
-
     for keyword, value in keyword_map.items():
         if keyword not in text_lower:
             continue
-
         if isinstance(value, dict):
             score = value.get(score_key, len(keyword))
         else:
             score = len(keyword)
-
         if score > best_score:
             best_score = score
             best_result = value if not isinstance(value, dict) else value.get("result", value)
-
     return best_result, best_score
 
 
@@ -282,10 +302,21 @@ def truncate_by_budget(
     Returns:
         Truncated list of items that fit within budget.
     """
+    return _truncate_items(items, get_tokens, budget, safety_margin, sort_key, reverse)
+
+
+def _truncate_items(
+    items: list[Any],
+    get_tokens: callable,
+    budget: int,
+    safety_margin: float,
+    sort_key: callable | None,
+    reverse: bool,
+) -> list[Any]:
+    """Recorta items para que quepan en el presupuesto de tokens indicado."""
     effective_max = int(budget * safety_margin)
     used = 0
     kept: list[Any] = []
-
     sorted_items = sorted(items, key=sort_key, reverse=reverse) if sort_key else items
     for item in sorted_items:
         item_tokens = get_tokens(item)
@@ -293,7 +324,6 @@ def truncate_by_budget(
             continue
         kept.append(item)
         used += item_tokens
-
     return kept
 
 

@@ -62,18 +62,11 @@ def _is_critical(findings: list[str]) -> bool:
     return any(f.strip().upper().startswith("CRITICAL") for f in findings)
 
 
-def run_skill_audit(
-    skill: str, phase_fns: dict[AuditPhase, Callable[[str], list[str]]]
-) -> SkillAuditReport:
-    """Ejecuta las 6 fases en orden sobre la skill.
+def _validate_skill_name(skill: str) -> None:
+    """Valida que el nombre de la skill no este vacio.
 
     Args:
-        skill: Nombre de la skill (no vacio).
-        phase_fns: Mapa fase -> fn(skill) -> hallazgos (puede ser parcial;
-            fases sin fn se consideran limpias).
-
-    Returns:
-        SkillAuditReport (blocked_at = primera fase con criticos).
+        skill: Nombre de la skill.
 
     Raises:
         ValueError: Si skill esta vacio (WHAT+WHY+WHERE).
@@ -84,6 +77,24 @@ def run_skill_audit(
             "WHY: sin skill no hay auditoria. "
             "WHERE: run_skill_audit"
         )
+
+
+def run_skill_audit(
+    skill: str, phase_fns: dict[AuditPhase, Callable[[str], list[str]]]
+) -> SkillAuditReport:
+    """Ejecuta las 6 fases en orden sobre la skill.
+
+    Args:
+        skill: Nombre de la skill (no vacio).
+        phase_fns: Mapa fase -> fn(skill) -> hallazgos (parcial; sin fn = limpia).
+
+    Returns:
+        SkillAuditReport (blocked_at = primera fase con criticos).
+
+    Raises:
+        ValueError: Si skill esta vacio (WHAT+WHY+WHERE).
+    """
+    _validate_skill_name(skill)
     done: list[str] = []
     for phase in AuditPhase:
         fn = phase_fns.get(phase)

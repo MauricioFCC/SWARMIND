@@ -67,6 +67,34 @@ def _check_unit(name: str, value: float) -> None:
         )
 
 
+def _stop_reason(completion: float, confidence: float) -> tuple[bool, str]:
+    """Calcula decision STOP/REPLAN y motivo segun los umbrales VMAO.
+
+    Args:
+        completion: Fraccion del plan completada [0, 1].
+        confidence: Confianza en lo completado [0, 1].
+
+    Returns:
+        Tupla (stop, reason) con la decision y el motivo legible.
+    """
+    conf_thr, comp_thr = STOP_CONF_COMPLETE
+    if completion >= STOP_COMPLETE:
+        reason = f"completitud {completion:.2f} >= {STOP_COMPLETE:.2f} (VMAO)"
+        return True, reason
+    if confidence >= conf_thr and completion >= comp_thr:
+        reason = (
+            f"confianza {confidence:.2f} >= {conf_thr:.2f} y completitud "
+            f"{completion:.2f} >= {comp_thr:.2f} (VMAO)"
+        )
+        return True, reason
+    reason = (
+        f"completitud {completion:.2f} < {STOP_COMPLETE:.2f} y "
+        f"(confianza {confidence:.2f} < {conf_thr:.2f} o completitud "
+        f"< {comp_thr:.2f}): replanificar (VMAO)"
+    )
+    return False, reason
+
+
 class VerifyReplanGate:
     """Gate VMAO: STOP si el plan esta suficiente, REPLAN si no."""
 
@@ -85,21 +113,8 @@ class VerifyReplanGate:
         """
         _check_unit("completion", completion)
         _check_unit("confidence", confidence)
-        conf_thr, comp_thr = STOP_CONF_COMPLETE
-        if completion >= STOP_COMPLETE:
-            reason = f"completitud {completion:.2f} >= {STOP_COMPLETE:.2f} (VMAO)"
+        stop, reason = _stop_reason(completion, confidence)
+        if stop:
             logger.info("verify_replan_gate: STOP (%s)", reason)
             return GateOutcome(GateDecision.STOP, True, reason)
-        if confidence >= conf_thr and completion >= comp_thr:
-            reason = (
-                f"confianza {confidence:.2f} >= {conf_thr:.2f} y completitud "
-                f"{completion:.2f} >= {comp_thr:.2f} (VMAO)"
-            )
-            logger.info("verify_replan_gate: STOP (%s)", reason)
-            return GateOutcome(GateDecision.STOP, True, reason)
-        reason = (
-            f"completitud {completion:.2f} < {STOP_COMPLETE:.2f} y "
-            f"(confianza {confidence:.2f} < {conf_thr:.2f} o completitud "
-            f"< {comp_thr:.2f}): replanificar (VMAO)"
-        )
         return GateOutcome(GateDecision.REPLAN, False, reason)

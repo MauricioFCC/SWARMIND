@@ -29,6 +29,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 try:
     import lancedb as _lancedb_mod
@@ -132,13 +133,40 @@ def default_memory_root() -> Path:
     return Path.home() / "Documents" / "Memory_Proyects"
 
 
+def _build_bootstrap_config(memory_root: Path, data_dir: Path) -> dict[str, Any]:
+    """Construye la configuracion inicial de la memoria colectiva."""
+    return {
+        "memory_root": str(memory_root),
+        "ruscadb_path": str(data_dir / "ruscadb.db").replace("\\", "/"),
+        "vector_backend": "ruscadb",
+        "backup_enabled": True,
+        "backup_interval_hours": 24,
+        "backup_cadence": "daily",
+        "backup_keep": 5,
+        "cleanup_duplicates": True,
+        "auto_import_db": False,
+    }
+
+
+def _write_bootstrap_config(
+    config_file: Path, memory_root: Path, data_dir: Path,
+) -> None:
+    """Escribe la configuracion inicial de bootstrap y registra el evento."""
+    config = _build_bootstrap_config(memory_root, data_dir)
+    config_file.write_text(
+        json.dumps(config, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    logger.info("bootstrap: config creada en %s", config_file)
+
+
 def bootstrap_memory(root: Path | None = None) -> BootstrapReport:
-    """Crea la memoria colectiva si no existe (primera instalación).
+    """Crea la memoria colectiva si no existe (primera instalacion).
 
     WHAT: ``<root>/{data/lancedb,backups}`` + ``.swarmind_config.json``
     con ``memory_root`` (shape mergeable con backup_memory._DEFAULTS).
     WHY: ``memory_config`` solo apunta al central si el config SSOT existe;
-    sin él cae al fork legacy del proyecto.
+    sin el cae al fork legacy del proyecto.
     WHERE: primer paso de ``setup_swarmind.py``.
 
     Args:
@@ -151,35 +179,14 @@ def bootstrap_memory(root: Path | None = None) -> BootstrapReport:
     data_dir = memory_root / "data"
     backups_dir = memory_root / "backups"
     config_file = memory_root / ".swarmind_config.json"
-
     data_dir.mkdir(parents=True, exist_ok=True)
     backups_dir.mkdir(parents=True, exist_ok=True)
-
     created = not config_file.is_file()
     if created:
-        config = {
-            "memory_root": str(memory_root),
-            "ruscadb_path": str(data_dir / "ruscadb.db").replace("\\", "/"),
-            "vector_backend": "ruscadb",
-            "backup_enabled": True,
-            "backup_interval_hours": 24,
-            "backup_cadence": "daily",
-            "backup_keep": 5,
-            "cleanup_duplicates": True,
-            "auto_import_db": False,
-        }
-        config_file.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        logger.info("bootstrap: config creada en %s", config_file)
-
+        _write_bootstrap_config(config_file, memory_root, data_dir)
     return BootstrapReport(
-        memory_root=memory_root,
-        data_dir=data_dir,
-        backups_dir=backups_dir,
-        config_file=config_file,
-        created=created,
+        memory_root=memory_root, data_dir=data_dir, backups_dir=backups_dir,
+        config_file=config_file, created=created,
     )
 
 
@@ -249,11 +256,54 @@ def _table_mtime(db_dir: Path, table: str) -> float:
     )
 
 
+def _migrate_table(
+    local_db: Path, central_db: Path, central_conn: Any,
+    table: str, central_names: set[str], force_newer: bool | None,
+) -> str:
+    """Migra una tabla local al central y retorna el resultado."""
+    try:
+        rows = _lancedb().connect(str(local_db)).open_table(table).to_arrow()
+    except Exception as e:  # noqa: BLE001 — tabla corrupta/ilegible, skip
+        logger.warning(
+            "Tabla '%s' corrupta/ilegible en local (%s) → skip",
+            table, e
+        )
+        return "stale"
+    if table in VOLATILE_COLLECTIONS:
+        return "volatile"
+    if table not in central_names:
+        central_conn.create_table(table, data=rows)
+        return "copied"
+    is_newer = (
+        force_newer
+        if force_newer is not None
+        else _table_mtime(local_db, table) > _table_mtime(central_db, table)
+    )
+    if is_newer:
+        central_conn.open_table(table).add(rows)
+        return "appended"
+    return "stale"
+
+
+def _build_migration_report(buckets: dict[str, list[str]]) -> MigrationReport:
+    """Construye el reporte de migracion y registra sus conteos."""
+    report = MigrationReport(
+        copied=tuple(buckets["copied"]),
+        appended=tuple(buckets["appended"]),
+        skipped_volatile=tuple(buckets["volatile"]),
+        skipped_stale=tuple(buckets["stale"]),
+    )
+    logger.info(
+        "migracion local->central: copied=%d appended=%d "
+        "skipped_volatile=%d skipped_stale=%d",
+        len(report.copied), len(report.appended),
+        len(report.skipped_volatile), len(report.skipped_stale),
+    )
+    return report
+
+
 def migrate_local_to_central(
-    local_db: Path,
-    central_db: Path,
-    *,
-    force_newer: bool | None = None,
+    local_db: Path, central_db: Path, *, force_newer: bool | None = None,
 ) -> MigrationReport:
     """Fusiona la memoria local del proyecto hacia el central.
 
@@ -266,8 +316,7 @@ def migrate_local_to_central(
     Args:
         local_db: Directorio ``harness/db/lancedb`` local.
         central_db: Directorio ``data/lancedb`` del central.
-        force_newer: Override de comparación de mtime en tests
-            (None = comparar mtimes reales).
+        force_newer: Override de comparación de mtime en tests.
 
     Returns:
         MigrationReport con tablas copiadas/appended/skipped.
@@ -275,59 +324,43 @@ def migrate_local_to_central(
     central_db.mkdir(parents=True, exist_ok=True)
     central_conn = _lancedb().connect(str(central_db))
     central_names = _list_tables(central_conn, central_db)
-
-    copied: list[str] = []
-    appended: list[str] = []
-    skipped_volatile: list[str] = []
-    skipped_stale: list[str] = []
-
+    buckets: dict[str, list[str]] = {"copied": [], "appended": [], "volatile": [], "stale": []}
     for table in sorted(_list_tables(_lancedb().connect(str(local_db)), local_db)):
-        try:
-            rows = _lancedb().connect(str(local_db)).open_table(table).to_arrow()
-        except Exception as e:  # noqa: BLE001 — tabla corrupta/ilegible, skip
-            logger.warning(
-                "Tabla '%s' corrupta/ilegible en local (%s) → skip",
-                table, e
-            )
-            skipped_stale.append(table)
-            continue
-        if table in VOLATILE_COLLECTIONS:
-            skipped_volatile.append(table)
-            continue
-        if table not in central_names:
-            central_conn.create_table(table, data=rows)
-            copied.append(table)
-            continue
-        is_newer = (
-            force_newer
-            if force_newer is not None
-            else _table_mtime(local_db, table) > _table_mtime(central_db, table)
+        outcome = _migrate_table(
+            local_db, central_db, central_conn, table, central_names, force_newer,
         )
-        if is_newer:
-            central_conn.open_table(table).add(rows)
-            appended.append(table)
-        else:
-            skipped_stale.append(table)
-
-    report = MigrationReport(
-        copied=tuple(copied),
-        appended=tuple(appended),
-        skipped_volatile=tuple(skipped_volatile),
-        skipped_stale=tuple(skipped_stale),
-    )
-    logger.info(
-        "migracion local->central: copied=%d appended=%d "
-        "skipped_volatile=%d skipped_stale=%d",
-        len(report.copied), len(report.appended),
-        len(report.skipped_volatile), len(report.skipped_stale),
-    )
-    return report
+        buckets[outcome].append(table)
+    return _build_migration_report(buckets)
 
 
 def _table_bytes(db_dir: Path, table: str) -> int:
     """Tamaño en bytes de una tabla .lance."""
     table_dir = db_dir / f"{table}.lance"
     return sum(p.stat().st_size for p in table_dir.rglob("*") if p.is_file())
+
+
+def _prune_table(db: Any, central_db: Path, table: str, max_bytes: int) -> bool:
+    """Elimina una coleccion volatil si supera ``max_bytes``.
+
+    Args:
+        db: Conexion lancedb al central.
+        central_db: Directorio ``data/lancedb`` del central.
+        table: Nombre de la coleccion volatil.
+        max_bytes: Tope de tamano en bytes.
+
+    Returns:
+        True si la coleccion fue eliminada.
+    """
+    size = _table_bytes(central_db, table)
+    if size <= max_bytes:
+        return False
+    db.drop_table(table)
+    logger.info(
+        "prune: volatil '%s' eliminada (%.1f MB > cap %.1f MB); "
+        "se regenera en el proximo uso",
+        table, size / _BYTES_PER_MB, max_bytes / _BYTES_PER_MB,
+    )
+    return True
 
 
 def prune_volatile_collections(
@@ -354,13 +387,6 @@ def prune_volatile_collections(
     db = _lancedb().connect(str(central_db))
     removed: list[str] = []
     for table in sorted(_list_tables(db) & VOLATILE_COLLECTIONS):
-        size = _table_bytes(central_db, table)
-        if size > max_bytes:
-            db.drop_table(table)
+        if _prune_table(db, central_db, table, max_bytes):
             removed.append(table)
-            logger.info(
-                "prune: volatil '%s' eliminada (%.1f MB > cap %.1f MB); "
-                "se regenera en el proximo uso",
-                table, size / _BYTES_PER_MB, max_bytes / _BYTES_PER_MB,
-            )
     return removed

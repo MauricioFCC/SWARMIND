@@ -61,19 +61,48 @@ def bm25_like_search(original: str, query: str, top_k: int = 5) -> list[str]:
     tokens = [tok.lower() for tok in query.split() if tok.strip()]
     if not original or not tokens:
         return lines[:top_k]
+    scored = _score_lines(lines, tokens)
+    if not scored:
+        return lines[:top_k]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [line for _, _, line in scored[:top_k]]
 
+
+def _score_lines(
+    lines: list[str], tokens: list[str]
+) -> list[tuple[int, int, str]]:
+    """Puntua cada linea por tokens de query presentes.
+
+    Args:
+        lines: Lineas del texto original.
+        tokens: Tokens de la query en minusculas.
+
+    Returns:
+        Lista de ``(matches, indice, linea)`` solo para lineas con match.
+    """
     scored: list[tuple[int, int, str]] = []
     for idx, line in enumerate(lines):
         line_lower = line.lower()
         matches = sum(1 for tok in tokens if tok in line_lower)
         if matches > 0:
             scored.append((matches, idx, line))
+    return scored
 
-    if not scored:
-        return lines[:top_k]
 
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return [line for _, _, line in scored[:top_k]]
+def _with_marker(compacted: str, hash_id: str) -> str:
+    """Anade el marcador de recuperacion al texto compactado.
+
+    Args:
+        compacted: Texto ya compactado.
+        hash_id: Hash del texto original.
+
+    Returns:
+        Texto compactado con el marcador y su separador de linea.
+    """
+    marker = f"[Comprimido. Recupera con: {RETRIEVE_MARKER}({hash_id}, <query>)]"
+    if compacted.endswith("\n"):
+        return compacted + marker
+    return compacted + "\n" + marker
 
 
 class ReversibleCompactor:
@@ -132,13 +161,9 @@ class ReversibleCompactor:
         hash_id = _hash_id(text)
         if not text or len(text) < min_chars:
             return text, hash_id, text
-
         self._cache_original(hash_id, text)
         compacted = structured_compact(text, budget_ratio, min_chars)
-        marker = f"[Comprimido. Recupera con: {RETRIEVE_MARKER}({hash_id}, <query>)]"
-        if compacted.endswith("\n"):
-            return compacted + marker, hash_id, text
-        return compacted + "\n" + marker, hash_id, text
+        return _with_marker(compacted, hash_id), hash_id, text
 
     def _cache_original(self, hash_id: str, original: str) -> Path:
         """Persiste el original en ``{hash_id}.json`` (sobrescribe si existe).

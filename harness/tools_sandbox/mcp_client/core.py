@@ -169,11 +169,8 @@ class MCPClient(_ConnectionMixin, _ToolsMixin):
     # ------------------------------------------------------------------
 
     def _make_request(
-        self,
-        method: str,
-        params: dict[str, Any],
-        request_id: str | None = None,
-        *,
+        self, method: str, params: dict[str, Any],
+        request_id: str | None = None, *,
         stateless: bool | None = None,
     ) -> dict[str, Any]:
         """

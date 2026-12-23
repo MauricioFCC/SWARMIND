@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 
 logger = logging.getLogger("harness.orchestrator.batch_vote")
@@ -72,31 +73,39 @@ def estimate_savings(k: int) -> float:
 
 
 def batch_vote(
-    prompt: str,
-    complete_fn,
-    k: int,
-    input_tokens: int,
-    output_tokens: int,
-    quorum_ratio: float = DEFAULT_QUORUM_RATIO,
-) -> BatchVoteResult:
-    """Ejecuta k votos con cobro de input 1x (parametro n) o fallback kx.
+    prompt: str, complete_fn, k: int, input_tokens: int, output_tokens: int,
+    quorum_ratio: float = DEFAULT_QUORUM_RATIO) -> BatchVoteResult:
+    """Ejecuta k votos con input 1x (parametro n) o fallback kx.
 
     Args:
         prompt: Pregunta a votar (no vacia).
-        complete_fn: (prompt, n) -> list[str]; si con n=k retorna k
-            respuestas se cobra input 1x; si retorna 1 sola, se hace
-            fallback a k llamadas secuenciales.
-        k: Numero de votos.
-        input_tokens: Tokens de input por llamada (para contabilidad).
-        output_tokens: Tokens de output por respuesta.
+        complete_fn: (prompt, n) -> list[str]; con k respuestas cobra input
+            1x; con 1 sola hace fallback a k llamadas secuenciales.
+        k: Numero de votos; input_tokens/output_tokens: contabilidad.
         quorum_ratio: Fraccion minima de votos para el quorum.
 
     Returns:
         BatchVoteResult con votos, mayoria, quorum y contabilidad.
-
     Raises:
-        ValueError: Si prompt vacio o k < 1 (WHAT+WHY+WHERE).
+        ValueError: Si prompt vacio o k < 1.
     """
+    _validate_batch_vote(prompt, k)
+    votes, input_calls, effective_in, n_supported = _collect_votes(
+        prompt, complete_fn, k, input_tokens
+    )
+    majority, quorum_met = _majority(votes, quorum_ratio)
+    if not n_supported:
+        logger.info(
+            "batch_vote fallback: proveedor sin n>1; input cobrado %dx", input_calls
+        )
+    return _build_batch_result(
+        votes, majority, quorum_met, input_calls, effective_in,
+        output_tokens * len(votes), n_supported,
+    )
+
+
+def _validate_batch_vote(prompt: str, k: int) -> None:
+    """Valida prompt no vacio y k >= 1 con errores WHAT+WHY+WHERE."""
     if not prompt.strip():
         raise ValueError(
             "WHAT: prompt vacio. "
@@ -109,37 +118,40 @@ def batch_vote(
             "WHY: se necesita al menos 1 voto. "
             "WHERE: batch_vote"
         )
+
+
+def _collect_votes(
+    prompt: str, complete_fn: Callable[[str, int], list[str]], k: int,
+    input_tokens: int,
+) -> tuple[tuple[str, ...], int, int, bool]:
+    """Obtiene los k votos soportando n=k o fallback secuencial."""
     raw = complete_fn(prompt, k)
     answers = [str(a) for a in raw]
     n_supported = len(answers) >= k
     if n_supported:
         votes = tuple(answers[:k])
-        input_calls = 1
-        effective_in = input_tokens
-    else:
-        votes_list = list(answers)
-        while len(votes_list) < k:
-            nxt = complete_fn(prompt, 1)
-            if not nxt:
-                break
-            votes_list.append(str(nxt[0]))
-        votes = tuple(votes_list[:k])
-        input_calls = len(votes)
-        effective_in = input_tokens * input_calls
-    effective_out = output_tokens * len(votes)
-    majority, quorum_met = _majority(votes, quorum_ratio)
-    if not n_supported:
-        logger.info(
-            "batch_vote fallback: proveedor sin n>1; input cobrado %dx", input_calls
-        )
+        return votes, 1, input_tokens, n_supported
+    votes_list = list(answers)
+    while len(votes_list) < k:
+        nxt = complete_fn(prompt, 1)
+        if not nxt:
+            break
+        votes_list.append(str(nxt[0]))
+    votes = tuple(votes_list[:k])
+    input_calls = len(votes)
+    return votes, input_calls, input_tokens * input_calls, n_supported
+
+
+def _build_batch_result(
+    votes: tuple[str, ...], majority: str | None, quorum_met: bool,
+    input_calls: int, effective_in: int, effective_out: int,
+    n_supported: bool,
+) -> BatchVoteResult:
+    """Construye el BatchVoteResult con la contabilidad efectiva."""
     return BatchVoteResult(
-        votes=votes,
-        majority=majority,
-        quorum_met=quorum_met,
-        input_calls=input_calls,
-        effective_input_tokens=effective_in,
-        effective_output_tokens=effective_out,
-        n_supported=n_supported,
+        votes=votes, majority=majority, quorum_met=quorum_met,
+        input_calls=input_calls, effective_input_tokens=effective_in,
+        effective_output_tokens=effective_out, n_supported=n_supported,
     )
 
 
@@ -181,9 +193,7 @@ class StakeVoteResult:
     weights: dict[str, float]
 
 
-def stake_weighted_vote(
-    votes: tuple[str, ...], stakes: tuple[float, ...]
-) -> StakeVoteResult:
+def stake_weighted_vote(votes: tuple[str, ...], stakes: tuple[float, ...]) -> StakeVoteResult:
     """Votacion independiente ponderada por stakes de confianza (sin debate).
 
     WHAT: Suma stakes por respuesta; gana el mayor acumulado. Sin rondas
@@ -205,6 +215,20 @@ def stake_weighted_vote(
     Raises:
         ValueError: Si longitudes difieren o stakes fuera de [0, 1].
     """
+    _validate_stakes(votes, stakes)
+    weights = _accumulate_stakes(votes, stakes)
+    if not weights:
+        return StakeVoteResult(winner=None, total_stake=0.0, weights={})
+    winner = _stake_winner(weights)
+    return StakeVoteResult(
+        winner=winner, total_stake=sum(stakes), weights=dict(weights)
+    )
+
+
+def _validate_stakes(
+    votes: tuple[str, ...], stakes: tuple[float, ...]
+) -> None:
+    """Valida longitudes iguales y stakes en [0, 1] (WHAT+WHY+WHERE)."""
     if len(votes) != len(stakes):
         raise ValueError(
             f"WHAT: {len(votes)} votos vs {len(stakes)} stakes. "
@@ -218,14 +242,20 @@ def stake_weighted_vote(
                 "WHY: el stake es confianza, debe estar en [0, 1]. "
                 "WHERE: stake_weighted_vote"
             )
+
+
+def _accumulate_stakes(
+    votes: tuple[str, ...], stakes: tuple[float, ...]
+) -> dict[str, float]:
+    """Suma los stakes por respuesta en un dict respuesta -> stake total."""
     weights: dict[str, float] = {}
     for vote, stake in zip(votes, stakes):
         weights[vote] = weights.get(vote, 0.0) + stake
-    if not weights:
-        return StakeVoteResult(winner=None, total_stake=0.0, weights={})
+    return weights
+
+
+def _stake_winner(weights: dict[str, float]) -> str | None:
+    """Retorna la respuesta con mayor stake; None si hay empate exacto."""
     ranked = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))
     tie = len(ranked) > 1 and ranked[0][1] == ranked[1][1]
-    winner = None if tie else ranked[0][0]
-    return StakeVoteResult(
-        winner=winner, total_stake=sum(stakes), weights=dict(weights)
-    )
+    return None if tie else ranked[0][0]

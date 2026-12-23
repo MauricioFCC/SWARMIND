@@ -9,6 +9,8 @@ Cubre:
 - Utilidades (_l2_normalize, _cosine_similarity, _vec_table_name)
 - Excepciones (DimensionMismatchError, CollectionNotFoundError)
 """
+
+
 from __future__ import annotations
 
 import threading
@@ -23,14 +25,9 @@ from harness.memory_rag.sqlite_vec_utils import (
     CollectionNotFoundError,
     DimensionMismatchError,
     SQLiteVecError,
-    VectorRecord,
     _cosine_similarity,
     _l2_normalize,
 )
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def make_adapter(dim: int = 8) -> SQLiteVecAdapter:
@@ -45,11 +42,6 @@ def random_vec(dim: int = 8, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
     v = rng.standard_normal(dim).astype(np.float32)
     return v / np.linalg.norm(v)
-
-
-# ---------------------------------------------------------------------------
-# Lifecycle
-# ---------------------------------------------------------------------------
 
 
 class TestSQLiteVecAdapterLifecycle:
@@ -160,11 +152,6 @@ class TestSQLiteVecAdapterLifecycle:
             assert a.delete_collection("ghost") is False
 
 
-# ---------------------------------------------------------------------------
-# Insercion de vectores
-# ---------------------------------------------------------------------------
-
-
 class TestSQLiteVecAdapterInsert:
     """Tests de add_vector, batch_add, add_vectors."""
 
@@ -257,11 +244,6 @@ class TestSQLiteVecAdapterInsert:
             assert a.count("c1") == 2
 
 
-# ---------------------------------------------------------------------------
-# Busqueda
-# ---------------------------------------------------------------------------
-
-
 class TestSQLiteVecAdapterSearch:
     """Tests de search kNN."""
 
@@ -306,11 +288,6 @@ class TestSQLiteVecAdapterSearch:
                 a.add_vector("c1", f"v{i}", random_vec(4, seed=i).tolist())
             results = a.search("c1", random_vec(4, seed=99).tolist(), k=3)
             assert len(results) <= 3
-
-
-# ---------------------------------------------------------------------------
-# CRUD vectores individuales
-# ---------------------------------------------------------------------------
 
 
 class TestSQLiteVecAdapterCRUD:
@@ -378,11 +355,6 @@ class TestSQLiteVecAdapterCRUD:
             a.vacuum()  # no debe fallar
 
 
-# ---------------------------------------------------------------------------
-# Concurrencia
-# ---------------------------------------------------------------------------
-
-
 class TestSQLiteVecAdapterThreadSafety:
     """Verifica thread-safety del adapter."""
 
@@ -422,11 +394,6 @@ class TestSQLiteVecAdapterThreadSafety:
                 t.join()
             assert len(results_all) == 10
             assert all(len(r) == 1 for r in results_all)
-
-
-# ---------------------------------------------------------------------------
-# Utilidades
-# ---------------------------------------------------------------------------
 
 
 class TestSQLiteVecUtils:
@@ -469,41 +436,3 @@ class TestSQLiteVecUtils:
             b = rng.standard_normal(8).astype(np.float32)
             s = _cosine_similarity(a, b)
             assert -1.0 <= s <= 1.0
-
-
-# ---------------------------------------------------------------------------
-# DTOs
-# ---------------------------------------------------------------------------
-
-
-class TestSQLiteVecDTOs:
-    """Tests de VectorRecord y CollectionMeta."""
-
-    def test_vector_record_creation(self):
-        """VectorRecord se crea con los campos correctos."""
-        vec = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-        rec = VectorRecord(id="v1", vector=vec, metadata={"k": 1}, collection="c1")
-        assert rec.id == "v1"
-        assert np.array_equal(rec.vector, vec)
-        assert rec.metadata == {"k": 1}
-        assert rec.collection == "c1"
-        assert rec.created_at > 0
-
-    def test_vector_record_validates_vector_type(self):
-        """VectorRecord rechaza vector que no sea np.ndarray."""
-        with pytest.raises(TypeError, match="np.ndarray"):
-            VectorRecord(id="v1", vector=[1.0, 0.0, 0.0])  # type: ignore[arg-type]
-
-    def test_vector_record_preserves_dtype(self):
-        """VectorRecord preserva el dtype del vector original."""
-        vec32 = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-        rec = VectorRecord(id="v1", vector=vec32)
-        assert rec.vector.dtype == np.float32
-
-    def test_collection_meta_defaults(self):
-        """CollectionMeta con defaults razonables."""
-        meta = CollectionMeta(name="c1", dimension=8)
-        assert meta.name == "c1"
-        assert meta.dimension == 8
-        assert meta.size == 0
-        assert meta.created_at > 0

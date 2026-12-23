@@ -356,9 +356,23 @@ class MetaClaw(_SelectionMixin):
             self._task_embeddings[task_type] = [0.0] * self._task_vector_dim
 
         embedding = self._task_embeddings[task_type]
+        features = self._extract_context_features(context)
+        # Mezclar features en el embedding (promedio movil)
+        if features:
+            for i in range(min(len(features), self._task_vector_dim)):
+                embedding[i] = 0.9 * embedding[i] + 0.1 * features[i]
 
-        # Extraer caracteristicas del contexto
-        features = []
+    @staticmethod
+    def _extract_context_features(context: dict[str, Any]) -> list[float]:
+        """Extrae features numericas y hashes de strings del contexto.
+
+        Args:
+            context: Contexto de la tarea con metadatos.
+
+        Returns:
+            Lista de valores float extraidos del contexto.
+        """
+        features: list[float] = []
         for key, value in context.items():
             if isinstance(value, (int, float)):
                 features.append(float(value))
@@ -366,32 +380,16 @@ class MetaClaw(_SelectionMixin):
                 # Hash a un valor en [0, 1]
                 h = hash(f"{key}:{value}") % 10000
                 features.append(h / 10000.0)
-
-        # Mezclar features en el embedding (promedio movil)
-        if features:
-            for i in range(min(len(features), self._task_vector_dim)):
-                embedding[i] = (
-                    0.9 * embedding[i] + 0.1 * features[i]
-                )
+        return features
 
     @staticmethod
     def _compute_reward(
-        success: bool,
-        latency: float,
-        cost: float,
-        confidence: float,
+        success: bool, latency: float, cost: float, confidence: float,
     ) -> float:
         """Calcula el reward compuesto de una ejecucion.
 
-        Formula:
-            reward = w_s * success + w_l * latency_score
-                     + w_c * cost_score + w_conf * confidence
-
-        Donde:
-            - success: 1.0 si exito, 0.0 si fallo.
-            - latency_score: exp(-latency / threshold).
-            - cost_score: exp(-cost / threshold).
-            - confidence: valor directo [0, 1].
+        reward = w_s * success + w_l * exp(-latency/threshold)
+                 + w_c * exp(-cost/threshold) + w_conf * confidence
 
         Args:
             success: Indicador de exito.
@@ -403,18 +401,12 @@ class MetaClaw(_SelectionMixin):
             Reward compuesto en [0, 1].
         """
         success_term = 1.0 if success else 0.0
-
-        # Latencia: penalizacion exponencial
         latency_score = math.exp(-latency / max(LATENCY_PENALTY_THRESHOLD, 0.1))
-
-        # Costo: penalizacion exponencial
         cost_score = math.exp(-cost / max(COST_PENALTY_THRESHOLD, 0.1))
-
         reward = (
             WEIGHT_SUCCESS * success_term
             + WEIGHT_LATENCY * latency_score
             + WEIGHT_COST * cost_score
             + WEIGHT_CONFIDENCE * confidence
         )
-
         return min(max(reward, 0.0), 1.0)

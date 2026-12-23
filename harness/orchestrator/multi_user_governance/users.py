@@ -46,6 +46,21 @@ class _UsersMixin:
             raise ValueError(
                 f"MultiUserGovernance: usuario '{username}' ya existe"
             )
+        return self._register_user(username, role, enabled, metadata)
+
+    def _register_user(self, username: str, role: Role, enabled: bool,
+                       metadata: dict[str, Any] | None) -> User:
+        """Crea y registra el usuario resolviendo permisos por rol.
+
+        Args:
+            username: Nombre unico del usuario.
+            role: Rol asignado.
+            enabled: Si el usuario comienza activo.
+            metadata: Datos adicionales opcionales.
+
+        Returns:
+            User: El usuario creado y registrado.
+        """
         permissions = _resolve_role_permissions(role)
         user = User(
             username=username,

@@ -99,6 +99,27 @@ class _LocalExecutorGenerationMixin:
                 f"circuito abierto para {model} (fallos consecutivos): fallback a cloud"
             )
         keep_alive = _tier_keep_alive(self._tiers, tier)
+        data, error = self._request_generation(model, task, free, keep_alive)
+        if error is not None:
+            return self._to_cloud(
+                f"fallo del modelo local ({error}): fallback a cloud"
+            )
+        return self._validate_output(model, data)
+
+    def _request_generation(
+        self, model: str, task: str, free: int | None, keep_alive: object
+    ) -> tuple[object, Exception | None]:
+        """Ejecuta la generación local y captura fallos del backend.
+
+        Args:
+            model: Modelo local elegido.
+            task: Tarea cerrada.
+            free: VRAM libre en MB (None = sin dato).
+            keep_alive: Política de keep_alive del tier.
+
+        Returns:
+            Tupla (datos, None) si generó o (None, excepción) si falló.
+        """
         try:
             data = self._client.generate(
                 model, CLOSED_TASK_PREFIX + task, keep_alive=keep_alive,
@@ -111,10 +132,8 @@ class _LocalExecutorGenerationMixin:
         except Exception as exc:  # noqa: BLE001 - fallback a cloud, no crash
             self._governor.record_failure(model)
             logger.warning("local_executor: fallo local (%s), fallback a cloud", exc)
-            return self._to_cloud(
-                f"fallo del modelo local ({exc}): fallback a cloud"
-            )
-        return self._validate_output(model, data)
+            return None, exc
+        return data, None
 
     def _validate_output(self, model: str, data: object) -> LocalExecutionResult:
         """Valida la salida (verificacion final) y registra el breaker.

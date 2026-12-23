@@ -102,25 +102,18 @@ class TrajectoryReport:
         return asdict(self)
 
 
-def build_judge_prompt(task_id: str, steps: list[TrajectoryStep]) -> str:
-    """Construye el prompt del LLM-as-a-Judge con rubrica explicita.
-
-    Serializa la trayectoria paso a paso y formula las preguntas operativas
-    (reduccion de agentes y rodeos del builder).
-
-    Args:
-        task_id: Identificador de la tarea a evaluar.
-        steps: Pasos del DAG en orden cronologico.
-
-    Returns:
-        Prompt en espanol listo para enviar al judge.
-    """
-    serialized = "\n".join(
+def _serialize_steps(steps: list[TrajectoryStep]) -> str:
+    """Serializa los pasos del DAG en lineas legibles para el judge."""
+    return "\n".join(
         f"{i}. agente={s.agent}, accion={s.action}, resultado={s.result}, "
         f"duracion_ms={s.duration_ms}, tokens={s.output_tokens}, "
         f"dependencias=[{', '.join(s.dependencies) or 'ninguna'}]"
         for i, s in enumerate(steps, start=1)
     )
+
+
+def _judge_prompt_text(task_id: str, serialized: str) -> str:
+    """Construye el texto del prompt del judge con rubrica y preguntas."""
     return (
         "Eres un juez experto en eficiencia de orquestacion multi-agente "
         "(LLM-as-a-Judge). Evalua la TRAYECTORIA del DAG, no solo el output.\n\n"
@@ -138,6 +131,34 @@ def build_judge_prompt(task_id: str, steps: list[TrajectoryStep]) -> str:
         "VERDICTO: OPTIMAL | ACCEPTABLE | INEFFICIENT\n"
         "RAZON: explicacion breve y accionable\n"
     )
+
+
+def _require_steps(task_id: str, steps: list[TrajectoryStep]) -> None:
+    """Valida que la trayectoria tenga pasos (WHAT+WHY+WHERE)."""
+    if not steps:
+        raise ValueError(
+            "WHAT: no hay pasos que evaluar en la trayectoria. "
+            "WHY: un DAG vacio impide calcular redundancia ni eficiencia "
+            f"(task_id={task_id!r}). "
+            "WHERE: TrajectoryEvaluator.evaluate() en "
+            "harness/orchestrator/trajectory_evaluator.py."
+        )
+
+
+def build_judge_prompt(task_id: str, steps: list[TrajectoryStep]) -> str:
+    """Construye el prompt del LLM-as-a-Judge con rubrica explicita.
+
+    Serializa la trayectoria paso a paso y formula las preguntas operativas
+    (reduccion de agentes y rodeos del builder).
+
+    Args:
+        task_id: Identificador de la tarea a evaluar.
+        steps: Pasos del DAG en orden cronologico.
+
+    Returns:
+        Prompt en espanol listo para enviar al judge.
+    """
+    return _judge_prompt_text(task_id, _serialize_steps(steps))
 
 
 class TrajectoryEvaluator:
@@ -173,27 +194,45 @@ class TrajectoryEvaluator:
         Raises:
             ValueError: Si steps esta vacio (WHAT+WHY+WHERE).
         """
-        if not steps:
-            raise ValueError(
-                "WHAT: no hay pasos que evaluar en la trayectoria. "
-                "WHY: un DAG vacio impide calcular redundancia ni eficiencia "
-                f"(task_id={task_id!r}). "
-                "WHERE: TrajectoryEvaluator.evaluate() en "
-                "harness/orchestrator/trajectory_evaluator.py."
-            )
+        _require_steps(task_id, steps)
         agents_used = len({s.agent for s in steps})
         total_duration_ms = float(sum(s.duration_ms for s in steps))
         redundancy_score, redundant_agents = self._compute_redundancy(steps)
+        efficiency_score, verdict, rationale = self._assess(
+            task_id, steps, agents_used, redundancy_score
+        )
+        return self._build_report(
+            task_id, steps, agents_used, total_duration_ms, redundancy_score,
+            redundant_agents, efficiency_score, verdict, rationale,
+        )
+
+    def _assess(
+        self, task_id: str, steps: list[TrajectoryStep],
+        agents_used: int, redundancy_score: float,
+    ) -> tuple[float, str, str | None]:
+        """Calcula eficiencia, veredicto y rationale via judge o heuristica."""
         if self._judge is not None:
-            efficiency_score, verdict, rationale = self._evaluate_with_judge(
+            return self._evaluate_with_judge(
                 task_id, steps, agents_used, redundancy_score
             )
-        else:
-            efficiency_score = self._heuristic_efficiency(
-                agents_used, len(steps), redundancy_score
-            )
-            verdict = self._verdict_for(efficiency_score)
-            rationale = None
+        efficiency_score = self._heuristic_efficiency(
+            agents_used, len(steps), redundancy_score
+        )
+        return efficiency_score, self._verdict_for(efficiency_score), None
+
+    def _build_report(
+        self,
+        task_id: str,
+        steps: list[TrajectoryStep],
+        agents_used: int,
+        total_duration_ms: float,
+        redundancy_score: float,
+        redundant_agents: list[str],
+        efficiency_score: float,
+        verdict: str,
+        rationale: str | None,
+    ) -> TrajectoryReport:
+        """Construye el TrajectoryReport con recomendaciones derivadas."""
         return TrajectoryReport(
             task_id=task_id,
             steps=len(steps),
@@ -267,13 +306,10 @@ class TrajectoryEvaluator:
         score = self._heuristic_efficiency(agents_used, steps_count, redundancy_score)
         return score, self._verdict_for(score), None
 
-    def _evaluate_with_judge(
-        self, task_id: str, steps: list[TrajectoryStep], agents_used: int, redundancy_score: float
-    ) -> tuple[float, str, str | None]:
-        """Invoca al judge, parsea su veredicto y hace fallback heuristico ante fallos."""
-        prompt = build_judge_prompt(task_id, steps)
+    def _invoke_judge(self, prompt: str, task_id: str) -> str:
+        """Invoca al judge capturando fallos; retorna '' ante excepcion."""
         try:
-            response = self._judge(prompt)  # type: ignore[misc]
+            return self._judge(prompt)  # type: ignore[misc]
         except Exception as exc:  # noqa: BLE001 - fallback defensivo si judge falla  # pragma: no cover - defensivo
             logger.error(
                 "WHAT: el judge fallo al evaluar '%s'. WHY: excepcion %s al "
@@ -282,7 +318,14 @@ class TrajectoryEvaluator:
                 task_id,
                 exc,
             )
-            response = ""
+            return ""
+
+    def _evaluate_with_judge(
+        self, task_id: str, steps: list[TrajectoryStep], agents_used: int, redundancy_score: float
+    ) -> tuple[float, str, str | None]:
+        """Invoca al judge, parsea su veredicto y hace fallback heuristico ante fallos."""
+        prompt = build_judge_prompt(task_id, steps)
+        response = self._invoke_judge(prompt, task_id)
         if not isinstance(response, str) or not response.strip():
             logger.warning(
                 "WHAT: el judge devolvio respuesta vacia o invalida para '%s'. "

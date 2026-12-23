@@ -88,12 +88,8 @@ class GovernanceAgent:
         self._load()
 
     def register_decision(
-        self,
-        agent: str,
-        action: str,
-        context: str = "",
-        alternatives: list[str] | None = None,
-        justification: str = "",
+        self, agent: str, action: str, context: str = "",
+        alternatives: list[str] | None = None, justification: str = "",
     ) -> str:
         """
         Registrar una decision de un agente.
@@ -112,11 +108,8 @@ class GovernanceAgent:
         decision_id = str(uuid.uuid4())[:8]
         
         record = GovernanceRecord(
-            decision_id=decision_id,
-            agent=agent,
-            action=action,
-            context=context,
-            alternatives=alternatives or [],
+            decision_id=decision_id, agent=agent, action=action,
+            context=context, alternatives=alternatives or [],
             justification=justification,
         )
         
@@ -138,9 +131,19 @@ class GovernanceAgent:
         record = self._records.get(decision_id)
         if not record:
             return RiskLevel.LOW
-        
+        risk_score = self._risk_score(record)
+        if risk_score >= 5:
+            return RiskLevel.CRITICAL
+        elif risk_score >= 3:
+            return RiskLevel.HIGH
+        elif risk_score >= 1:
+            return RiskLevel.MEDIUM
+        return RiskLevel.LOW
+
+    @staticmethod
+    def _risk_score(record: GovernanceRecord) -> int:
+        """Calcula el puntaje de riesgo numerico de un registro de gobierno."""
         risk_score = 0
-        
         # Factores que aumentan el riesgo
         high_risk_actions = [
             "deploy", "delete", "drop", "alter", "modify_production",
@@ -149,23 +152,13 @@ class GovernanceAgent:
         for action in high_risk_actions:
             if action in record.action.lower():
                 risk_score += 2
-        
         # Acciones sin alternativas son mas riesgosas
         if not record.alternatives:
             risk_score += 1
-        
         # Sin justificacion aumenta el riesgo
         if not record.justification:
             risk_score += 1
-        
-        # Clasificar riesgo
-        if risk_score >= 5:
-            return RiskLevel.CRITICAL
-        elif risk_score >= 3:
-            return RiskLevel.HIGH
-        elif risk_score >= 1:
-            return RiskLevel.MEDIUM
-        return RiskLevel.LOW
+        return risk_score
 
     def approve(self, decision_id: str, approved_by: str = "system") -> bool:
         """
@@ -241,8 +234,16 @@ class GovernanceAgent:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 for k, v in data.items():
-                    v['risk_level'] = RiskLevel(v['risk_level']) if isinstance(v.get('risk_level'), str) else v.get('risk_level', RiskLevel.LOW)
-                    v['status'] = DecisionStatus(v['status']) if isinstance(v.get('status'), str) else v.get('status', DecisionStatus.PROPOSED)
+                    v['risk_level'] = (
+                        RiskLevel(v['risk_level'])
+                        if isinstance(v.get('risk_level'), str)
+                        else v.get('risk_level', RiskLevel.LOW)
+                    )
+                    v['status'] = (
+                        DecisionStatus(v['status'])
+                        if isinstance(v.get('status'), str)
+                        else v.get('status', DecisionStatus.PROPOSED)
+                    )
                     self._records[k] = GovernanceRecord(**v)
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"Failed to load governance log: {e}")

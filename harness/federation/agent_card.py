@@ -150,13 +150,29 @@ def _parse_card(data: dict[str, object], source: Path) -> AgentCard:
             "otros agentes puedan descubrir y delegar. WHERE: "
             "agent_card.load_agent_card."
         )
-    raw_skills = data.get("skills") or []
+    skills = _parse_skills(data.get("skills") or [], source)
+    return _build_card(data, source, skills)
+
+
+def _parse_skills(raw_skills: object, source: Path) -> tuple[AgentSkill, ...]:
+    """Valida y convierte la lista cruda de skills de la card.
+
+    Args:
+        raw_skills: Valor JSON del campo ``skills``.
+        source: Ruta de origen para mensajes de error.
+
+    Returns:
+        Tupla de ``AgentSkill`` validas.
+
+    Raises:
+        TypeError: Si ``raw_skills`` no es una lista.
+    """
     if not isinstance(raw_skills, list):
         raise TypeError(
             f"TypeError: 'skills' en {source} no es una lista. WHY: el "
             "contrato A2A define skills como lista. WHERE: load_agent_card."
         )
-    skills = tuple(
+    return tuple(
         AgentSkill(
             id=str(s.get("id", "")),
             name=str(s.get("name", "")),
@@ -166,6 +182,21 @@ def _parse_card(data: dict[str, object], source: Path) -> AgentCard:
         for s in raw_skills
         if isinstance(s, dict)
     )
+
+
+def _build_card(
+    data: dict[str, object], source: Path, skills: tuple[AgentSkill, ...]
+) -> AgentCard:
+    """Construye la AgentCard a partir de los campos requeridos ya validados.
+
+    Args:
+        data: Contenido JSON parseado.
+        source: Ruta de origen de la card.
+        skills: Skills ya parseadas.
+
+    Returns:
+        AgentCard construida.
+    """
     return AgentCard(
         name=str(data["name"]),
         description=str(data["description"]),
@@ -173,12 +204,8 @@ def _parse_card(data: dict[str, object], source: Path) -> AgentCard:
         project_root=Path(str(data.get("project_root", source.parent.parent.parent))),
         skills=skills,
         capabilities=tuple(str(c) for c in data.get("capabilities", [])),
-        default_input_modes=tuple(
-            str(m) for m in data["default_input_modes"]
-        ),
-        default_output_modes=tuple(
-            str(m) for m in data["default_output_modes"]
-        ),
+        default_input_modes=tuple(str(m) for m in data["default_input_modes"]),
+        default_output_modes=tuple(str(m) for m in data["default_output_modes"]),
     )
 
 
@@ -205,14 +232,30 @@ def load_agent_card(project_root: Path) -> AgentCard:
             "proyecto sin card no es descubrible por la federación. WHERE: "
             "agent_card.load_agent_card (ejecute write_agent_card primero)."
         )
+    data = _read_card_json(path)
+    return _parse_card(data, path)
+
+
+def _read_card_json(path: Path) -> dict[str, object]:
+    """Lee y decodifica el JSON de la card desde disco.
+
+    Args:
+        path: Ruta del archivo agent-card.json.
+
+    Returns:
+        Contenido JSON decodificado.
+
+    Raises:
+        ValueError: Si el JSON es invalido.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data: dict[str, object] = json.loads(path.read_text(encoding="utf-8"))
+        return data
     except json.JSONDecodeError as exc:
         raise ValueError(
             f"ValueError: JSON inválido en {path}: {exc}. WHY: la card debe "
             "ser JSON estricto. WHERE: agent_card.load_agent_card."
         ) from exc
-    return _parse_card(data, path)
 
 
 def write_agent_card(card: AgentCard, project_root: Path) -> Path:

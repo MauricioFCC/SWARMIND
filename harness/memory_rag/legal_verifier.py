@@ -80,13 +80,7 @@ class LegalVerifier:
     def verify(self, answer: LegalAnswer) -> LegalAnswer:
         """Ejecuta el pipeline de verificacion legal sobre una respuesta.
 
-        Evalua: existencia de fuentes, coincidencia de jurisdiccion,
-        vigencia de las fuentes y calcula nivel de confianza.
-
-        La penalizacion combina descuentos especificos por cada tipo de
-        problema mas un descuento general por cada advertencia, reflejando
-        el principio enterprise de que cualquier duda reduce drásticamente
-        la confianza.
+        Evalua existencia de fuentes, jurisdiccion, vigencia y confianza.
 
         Args:
             answer: Respuesta legal a verificar.
@@ -96,36 +90,73 @@ class LegalVerifier:
         """
         warnings: list[str] = []
         confidence = 1.0
-
-        # 1. Check if sources support the conclusion
-        if not answer.sources:
-            warnings.append("No hay fuentes que respalden esta respuesta")
-            confidence -= 0.30
-
-        # 2. Check jurisdiction match — TODAS las fuentes deben coincidir
-        if answer.sources and not all(
-            s.jurisdiction == answer.jurisdiction for s in answer.sources
-        ):
-            warnings.append(
-                f"Jurisdiccion de la respuesta ({answer.jurisdiction}) "
-                f"no coincide con fuentes"
-            )
-            confidence -= 0.30
-
-        # 3. Check if sources are latest version
-        outdated = [s for s in answer.sources if not s.is_latest]
-        if outdated:
-            warnings.append(f"Hay {len(outdated)} fuentes desactualizadas")
-            confidence -= 0.25 * len(outdated)
-
-        # 4. General penalty per warning (cubre cualquier problema adicional)
+        confidence -= self._check_source_presence(answer, warnings)
+        confidence -= self._check_jurisdiction(answer, warnings)
+        confidence -= self._check_outdated(answer, warnings)
         confidence -= 0.10 * len(warnings)
-
-        # 5. Cap and set final confidence
         answer.confidence = max(0.0, min(1.0, confidence))
         answer.verified = answer.confidence >= 0.7
         answer.warnings = warnings
         return answer
+
+    @staticmethod
+    def _check_source_presence(
+        answer: LegalAnswer, warnings: list[str],
+    ) -> float:
+        """Verifica que existan fuentes y agrega advertencia si faltan.
+
+        Args:
+            answer: Respuesta legal a verificar.
+            warnings: Lista de advertencias (mutada in-place).
+
+        Returns:
+            Penalizacion de confianza (0.30 si faltan fuentes).
+        """
+        if answer.sources:
+            return 0.0
+        warnings.append("No hay fuentes que respalden esta respuesta")
+        return 0.30
+
+    @staticmethod
+    def _check_jurisdiction(
+        answer: LegalAnswer, warnings: list[str],
+    ) -> float:
+        """Verifica que todas las fuentes coincidan con la jurisdiccion.
+
+        Args:
+            answer: Respuesta legal a verificar.
+            warnings: Lista de advertencias (mutada in-place).
+
+        Returns:
+            Penalizacion de confianza (0.30 si hay discrepancia).
+        """
+        if not answer.sources or all(
+            s.jurisdiction == answer.jurisdiction for s in answer.sources
+        ):
+            return 0.0
+        warnings.append(
+            f"Jurisdiccion de la respuesta ({answer.jurisdiction}) "
+            f"no coincide con fuentes"
+        )
+        return 0.30
+
+    @staticmethod
+    def _check_outdated(
+        answer: LegalAnswer, warnings: list[str],
+    ) -> float:
+        """Penaliza fuentes desactualizadas y agrega advertencia.
+
+        Args:
+            answer: Respuesta legal a verificar.
+            warnings: Lista de advertencias (mutada in-place).
+
+        Returns:
+            Penalizacion de confianza (0.25 por fuente desactualizada).
+        """
+        outdated = [s for s in answer.sources if not s.is_latest]
+        if outdated:
+            warnings.append(f"Hay {len(outdated)} fuentes desactualizadas")
+        return 0.25 * len(outdated)
 
     def get_explainability_report(self, answer: LegalAnswer) -> str:
         """Genera un reporte de explicabilidad legible para auditoria.

@@ -83,7 +83,24 @@ def _detect_role(task: str) -> str | None:
     Returns:
         Nombre del agente o None si no se puede detectar.
     """
-    # Intentar usar DelegationEngine primero (más completo, incluye Router v2)
+    detected = _try_delegation_engine(task)
+    if detected:
+        return detected
+    fallback = _intent_match_role(task)
+    if fallback:
+        return fallback
+    return _try_model_router(task)
+
+
+def _try_delegation_engine(task: str) -> str | None:
+    """Intenta detectar el rol con ``DelegationEngine``.
+
+    Args:
+        task: Descripción de la tarea.
+
+    Returns:
+        Rol detectado distinto de ``project-manager`` o ``None``.
+    """
     try:
         from harness.orchestrator.delegation_engine import DelegationEngine
         engine = DelegationEngine()
@@ -92,23 +109,39 @@ def _detect_role(task: str) -> str | None:
             return detected
     except Exception as _exc:  # noqa: BLE001
         logger.warning("delegate route_message failed: %s", _exc)
+    return None
 
-    # Fallback: intent matching desde agent discovery
+
+def _intent_match_role(task: str) -> str | None:
+    """Detecta rol por coincidencia de keywords del intent map.
+
+    Args:
+        task: Descripción de la tarea.
+
+    Returns:
+        Agente con el keyword mas largo presente o ``None``.
+    """
     agents = _get_agents()
     intent_map = build_intent_map(agents)
     task_lower = task.lower()
-
     best_match: tuple[int, str] = (0, "")
     for keyword, agent in intent_map.items():
         if keyword in task_lower:
             score = len(keyword)
             if score > best_match[0]:
                 best_match = (score, agent)
+    return best_match[1] or None
 
-    if best_match[1]:
-        return best_match[1]
 
-    # Último recurso: ModelRouter
+def _try_model_router(task: str) -> str | None:
+    """Usa ``ModelRouter`` como ultimo recurso de deteccion de rol.
+
+    Args:
+        task: Descripción de la tarea.
+
+    Returns:
+        ``"software-engineer"`` si la ruta es cloud; si no, ``None``.
+    """
     try:
         from harness.model_router.router import ModelRouter
         router = ModelRouter()
@@ -119,7 +152,6 @@ def _detect_role(task: str) -> str | None:
         logger.warning("delegate ImportError: ModelRouter not available")
     except Exception as _exc:  # noqa: BLE001
         logger.warning("delegate route failed: %s", _exc)
-
     return None
 
 
@@ -164,54 +196,81 @@ def delegate_task(task_text: str, extra_args: list[str] | None = None) -> int:
     """
     extra_args = extra_args or []
     role, clean_task = _parse_mention(task_text)
-
     if role:
-        # @rol explícito — resolver alias
-        resolved = resolve_role(role)
+        resolved = _resolve_explicit_role(role)
         if not resolved:
-            logger.info("[Delegate] Rol desconocido: @%s", role)
-            agents = _get_agent_list()
-            logger.info("[Delegate] Roles disponibles: %s", ", ".join(a[0] for a in agents))
             return 1
         role = resolved
     else:
-        # Auto-detección de rol
-        detected = _detect_role(task_text)
-        if detected:
-            role = detected
-            logger.info("[Delegate] Rol detectado: @%s", role)
-        else:
-            # No se pudo detectar — preguntar al usuario
-            logger.info("[Delegate] No se pudo detectar el rol automaticamente.")
-            logger.info("[Delegate] Selecciona un rol para esta tarea:")
-            agents_sorted = sorted(_get_agent_list(), key=lambda x: x[0])
-            for i, (name, desc, _) in enumerate(agents_sorted, 1):
-                logger.info("  %2d. @%-25s %s", i, name, desc)
-            logger.info("  %2d. project-manager (default)", len(agents_sorted) + 1)
-            try:
-                choice = input(f"\nSelecciona un rol [1-{len(agents_sorted) + 1}]: ").strip()
-            except (EOFError, KeyboardInterrupt):
-                choice = ""
-            if choice.isdigit():
-                idx = int(choice) - 1
-                if 0 <= idx < len(agents_sorted):
-                    role = agents_sorted[idx][0]
-                else:
-                    role = "project-manager"
-            else:
-                role = "project-manager"
-            logger.info("[Delegate] Usando rol: @%s", role)
-
-    # Construir string de tarea para run.py
+        role = _detect_or_choose_role(task_text)
     full_task = f"@{role}: {clean_task}"
-
-    # Invocar run.py
     run_py = HARNESS_ROOT / "run.py"
     cmd = [sys.executable, str(run_py), full_task] + extra_args
-
     logger.info("[Delegate] Ejecutando: python harness/run.py \"%s\"", full_task)
     result = subprocess.run(cmd, cwd=str(get_project_root()), check=False)
     return result.returncode
+
+
+def _resolve_explicit_role(role: str) -> str | None:
+    """Resuelve un rol explicito o loggea los roles disponibles.
+
+    Args:
+        role: Alias o nombre de rol indicado en la mencion.
+
+    Returns:
+        Nombre canonico resuelto o ``None`` si es desconocido.
+    """
+    resolved = resolve_role(role)
+    if resolved:
+        return resolved
+    logger.info("[Delegate] Rol desconocido: @%s", role)
+    agents = _get_agent_list()
+    logger.info("[Delegate] Roles disponibles: %s", ", ".join(a[0] for a in agents))
+    return None
+
+
+def _detect_or_choose_role(task_text: str) -> str:
+    """Autodetecta el rol o pide al usuario que lo elija.
+
+    Args:
+        task_text: Texto de la tarea.
+
+    Returns:
+        Nombre del rol resuelto (o ``project-manager`` por defecto).
+    """
+    detected = _detect_role(task_text)
+    if detected:
+        logger.info("[Delegate] Rol detectado: @%s", detected)
+        return detected
+    logger.info("[Delegate] No se pudo detectar el rol automaticamente.")
+    logger.info("[Delegate] Selecciona un rol para esta tarea:")
+    agents_sorted = sorted(_get_agent_list(), key=lambda x: x[0])
+    for i, (name, desc, _) in enumerate(agents_sorted, 1):
+        logger.info("  %2d. @%-25s %s", i, name, desc)
+    logger.info("  %2d. project-manager (default)", len(agents_sorted) + 1)
+    role = _choose_role_from_input(len(agents_sorted))
+    if 0 <= role - 1 < len(agents_sorted) and role >= 1:
+        chosen = agents_sorted[role - 1][0]
+    else:
+        chosen = "project-manager"
+    logger.info("[Delegate] Usando rol: @%s", chosen)
+    return chosen
+
+
+def _choose_role_from_input(total: int) -> int:
+    """Lee la opcion numerica del usuario para elegir rol.
+
+    Args:
+        total: Cantidad de agentes listados.
+
+    Returns:
+        Indice 1-based elegido; 0 si la entrada no es numerica.
+    """
+    try:
+        choice = input(f"\nSelecciona un rol [1-{total + 1}]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        choice = ""
+    return int(choice) if choice.isdigit() else 0
 
 
 # ── CLI modes ─────────────────────────────────────────────────────────
@@ -236,6 +295,13 @@ def _list_agents() -> None:
 
 def _interactive_mode() -> None:
     """Modo chat continuo con historial."""
+    _setup_readline()
+    _log_interactive_banner()
+    _interactive_loop()
+
+
+def _setup_readline() -> None:
+    """Importa ``readline`` de forma opcional para editar la linea."""
     try:
         import readline  # noqa: F401
     except ImportError as exc:
@@ -244,6 +310,9 @@ def _interactive_mode() -> None:
             exc,
         )
 
+
+def _log_interactive_banner() -> None:
+    """Imprime las instrucciones del modo interactivo."""
     logger.info("=" * 72)
     logger.info("  Modo interactivo — Escribe tu tarea o 'exit' para salir.")
     logger.info("")
@@ -256,6 +325,9 @@ def _interactive_mode() -> None:
     logger.info("=" * 72)
     logger.info("")
 
+
+def _interactive_loop() -> None:
+    """Bucle principal del modo interactivo con historial de tareas."""
     history: list[str] = []
     while True:
         try:
@@ -264,18 +336,14 @@ def _interactive_mode() -> None:
             logger.info("")
             logger.info("[Delegate] Modo interactivo terminado.")
             break
-
         if not line:
             continue
-
         if line.lower() in ("exit", "quit", "q", "salir"):
             logger.info("[Delegate] Hasta luego!")
             break
-
         if line == "--list":
             _list_agents()
             continue
-
         history.append(line)
         exit_code = delegate_task(line)
         if exit_code != 0:
@@ -289,27 +357,43 @@ def _interactive_mode() -> None:
 def main() -> int:
     """Delegate main entry point."""
     args = sys.argv[1:]
-
     if not args:
-        logger.info("[Delegate] Uso: python harness/delegate.py \"<tu tarea>\"")
-        logger.info("[Delegate]       python harness/delegate.py --list")
-        logger.info("[Delegate]       python harness/delegate.py --interactive")
-        logger.info("[Delegate]       python harness/delegate.py \"@rol: <tarea>\"")
+        _log_usage()
         return 1
-
     if args[0] in ("--list", "-l"):
         _list_agents()
         return 0
-
     if args[0] in ("--interactive", "-i", "--chat"):
         _interactive_mode()
         return 0
+    task_parts, extra_flags = _partition_args(args)
+    task_text = " ".join(task_parts).strip()
+    if not task_text:
+        logger.info("[Delegate] No se proporciono ninguna tarea.")
+        return 1
+    return delegate_task(task_text, extra_flags)
 
-    # Todo lo demás es la tarea (posiblemente con flags extra)
+
+def _log_usage() -> None:
+    """Muestra la ayuda de uso del entrypoint ``delegate.py``."""
+    logger.info("[Delegate] Uso: python harness/delegate.py \"<tu tarea>\"")
+    logger.info("[Delegate]       python harness/delegate.py --list")
+    logger.info("[Delegate]       python harness/delegate.py --interactive")
+    logger.info("[Delegate]       python harness/delegate.py \"@rol: <tarea>\"")
+
+
+def _partition_args(args: list[str]) -> tuple[list[str], list[str]]:
+    """Separa la tarea de los flags extra respetando el orden.
+
+    Args:
+        args: Argumentos de linea de comandos.
+
+    Returns:
+        Tuple ``(task_parts, extra_flags)``.
+    """
     task_parts: list[str] = []
     extra_flags: list[str] = []
     found_task = False
-
     for arg in args:
         if not found_task and arg.startswith("-") and not task_parts:
             extra_flags.append(arg)
@@ -318,13 +402,7 @@ def main() -> int:
             found_task = True
         else:
             extra_flags.append(arg)
-
-    task_text = " ".join(task_parts).strip()
-    if not task_text:
-        logger.info("[Delegate] No se proporciono ninguna tarea.")
-        return 1
-
-    return delegate_task(task_text, extra_flags)
+    return task_parts, extra_flags
 
 
 if __name__ == "__main__":

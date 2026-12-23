@@ -134,23 +134,45 @@ class AdversarialTable:
         if self._has_supermajority(answers, verdict):
             logger.info("adversarial_table: acuerdo en R0 (sin rondas)")
             return self._minutes(verdict, answers, rounds=0, agreement=0)
-        rounds = 0
+        current, verdict, rounds, agreement = self._run_rounds(task, order, answers)
+        if agreement >= 0:
+            return self._minutes(
+                verdict, current, rounds=rounds, agreement=agreement, prior=r0
+            )
+        return self._fallback_minutes(current, verdict, rounds, r0)
+
+    def _run_rounds(
+        self, task: str, order: list[str], answers: list[str]
+    ) -> tuple[list[str], str, int, int]:
+        """Ejecuta rondas con rotacion hasta supermayoria o agotar el cap."""
         current = answers
-        confidences = [c for _, c in r0]
+        rounds = 0
+        verdict = ""
         for rnd in range(1, MAX_ROUNDS + 1):
             order = order[1:] + order[:1]  # rotacion (MADC: el orden manda)
-            current = [
-                self._voice_fn(f"{task} [ronda {rnd}, considera: {current}]", voice)[0]
-                for voice in order
-            ]
-            confidences = [0.5] * len(current)
-            verdict, _round_score = self._judge_fn(current)
+            current, verdict = self._attack_round(task, order, current, rnd)
             rounds = rnd
             if self._has_supermajority(current, verdict):
                 logger.info("adversarial_table: acuerdo en R%d", rnd)
-                return self._minutes(verdict, current, rounds=rounds, agreement=rnd,
-                                     prior=r0)
+                return current, verdict, rounds, rnd
+        return current, verdict, rounds, -1
+
+    def _attack_round(
+        self, task: str, order: list[str], current: list[str], rnd: int
+    ) -> tuple[list[str], str]:
+        """Ejecuta una ronda de ataque y devuelve respuestas y veredicto."""
+        prompt = f"{task} [ronda {rnd}, considera: {current}]"
+        updated = [self._voice_fn(prompt, voice)[0] for voice in order]
+        verdict, _round_score = self._judge_fn(updated)
+        return updated, verdict
+
+    def _fallback_minutes(
+        self, current: list[str], verdict: str, rounds: int,
+        r0: list[tuple[str, float]],
+    ) -> TableMinutes:
+        """Resuelve por voto con stakes cuando no hubo supermayoria."""
         logger.info("adversarial_table: cap R2 sin supermayoria; fallback stakes")
+        confidences = [0.5] * len(current)
         staked = stake_weighted_vote(
             tuple(current),
             tuple(min(max(c, 0.0), 1.0) for c in confidences),

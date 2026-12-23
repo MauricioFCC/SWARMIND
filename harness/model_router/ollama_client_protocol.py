@@ -131,6 +131,30 @@ def _extract_message_content(data: dict[str, Any], endpoint: str, model: str) ->
     Raises:
         OllamaError: Si la respuesta no trae ``choices[0].message``.
     """
+    message = _extract_message(data, endpoint, model)
+    content = message.get("content") or ""
+    reasoning = str(message.get("reasoning_content") or "")
+    if content:
+        return _AssistantMessage(str(content), reasoning)
+    return _AssistantMessage(_strip_thinking_wrappers(reasoning) or reasoning, reasoning)
+
+
+def _extract_message(
+    data: dict[str, Any], endpoint: str, model: str
+) -> dict[str, Any]:
+    """Obtiene ``choices[0].message`` como dict o lanza error accionable.
+
+    Args:
+        data: JSON de respuesta de ``/v1/chat/completions``.
+        endpoint: Endpoint HTTP consultado (contexto de error).
+        model: Modelo consultado (contexto de error).
+
+    Returns:
+        El mensaje del asistente como dict.
+
+    Raises:
+        OllamaError: Si falta ``choices[0].message`` o no es un objeto.
+    """
     try:
         message = data["choices"][0]["message"]
     except (KeyError, IndexError, TypeError) as exc:
@@ -143,12 +167,7 @@ def _extract_message_content(data: dict[str, Any], endpoint: str, model: str) ->
             "message no es un objeto",
             f"{endpoint} (model={model})",
         )
-    content = message.get("content") or ""
-    reasoning = str(message.get("reasoning_content") or "")
-    if content:
-        return _AssistantMessage(str(content), reasoning)
-    cleaned = _strip_thinking_wrappers(reasoning)
-    return _AssistantMessage(cleaned or reasoning, reasoning)
+    return message
 
 
 def _apply_think_option(body: dict[str, Any], value: Any) -> None:

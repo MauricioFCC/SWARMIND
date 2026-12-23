@@ -24,6 +24,9 @@ from .constants import _get_current_collections
 
 logger = logging.getLogger("harness.db.migrate_engine")
 
+#: Columnas estandar de LanceDB que no se incorporan a la metadata.
+_STANDARD_COLS = {"id", "vector", "metadata", "created_at"}
+
 
 class _MigrateMixin:
     """Mixin con el pipeline de migracion, rollback y archivo."""
@@ -228,21 +231,34 @@ class _MigrateMixin:
         Returns:
             Numero de registros migrados.
         """
-        old_tbl = old_db.open_table(collection_name)
-
-        row_count = old_tbl.count_rows()
-        if row_count == 0:
-            logger.info("Coleccion '%s' vacia -- sin datos que migrar.", collection_name)
-            return 0
-        rows = old_tbl.head(row_count).to_pylist()
-
+        rows = _load_collection_rows(old_db, collection_name)
         if not rows:
-            logger.info("Coleccion '%s' vacia - sin datos que migrar.", collection_name)
             return 0
 
+        vectors_list, metadata_list = self._build_vectors_and_metadata(rows)
+        if not vectors_list:
+            return 0
+
+        vectors_list = _normalize_vector_dims(vectors_list, collection_name)
+        vectors = np.stack(vectors_list)
+        self._warn_dimension_mismatch(vectors, target_store, collection_name)
+
+        ids = target_store.insert(collection_name, vectors, metadata_list)
+        return len(ids)
+
+    def _build_vectors_and_metadata(
+        self, rows: list[dict[str, Any]]
+    ) -> tuple[list[np.ndarray], list[dict[str, Any]]]:
+        """Convierte filas legacy en vectores float32 y metadata.
+
+        Args:
+            rows: Filas leidas de la coleccion origen.
+
+        Returns:
+            (vectors_list, metadata_list) alineadas por fila.
+        """
         vectors_list: list[np.ndarray] = []
         metadata_list: list[dict[str, Any]] = []
-
         for row in rows:
             vec_raw = row.get("vector")
             if vec_raw is not None:
@@ -250,28 +266,19 @@ class _MigrateMixin:
             else:
                 vec = np.zeros(384, dtype=np.float32)
             vectors_list.append(vec)
+            metadata_list.append(self._reconstruct_metadata(row))
+        return vectors_list, metadata_list
 
-            meta = self._reconstruct_metadata(row)
-            metadata_list.append(meta)
+    def _warn_dimension_mismatch(
+        self, vectors: np.ndarray, target_store: Any, collection_name: str
+    ) -> None:
+        """Registra una advertencia si la dimension no coincide con la esperada.
 
-        if not vectors_list:
-            return 0
-
-        # Verificar dimension de vectores
-        dims = {v.shape[0] for v in vectors_list}
-        if len(dims) > 1:
-            logger.warning(
-                "Coleccion '%s': dimension de vectores variable %s. "
-                "Se truncara/padeara a %d.",
-                collection_name,
-                dims,
-                max(dims),
-            )
-            target_dim = max(dims)
-            vectors_list = [adapt_vector(v, target_dim) for v in vectors_list]
-
-        vectors = np.stack(vectors_list)
-
+        Args:
+            vectors: Matriz apilada de vectores.
+            target_store: Store destino con ``_embedding_dim`` opcional.
+            collection_name: Nombre de la coleccion migrada.
+        """
         expected_dim = getattr(target_store, "_embedding_dim", 384)
         if vectors.shape[1] != expected_dim:
             logger.warning(
@@ -280,9 +287,6 @@ class _MigrateMixin:
                 vectors.shape[1],
                 expected_dim,
             )
-
-        ids = target_store.insert(collection_name, vectors, metadata_list)
-        return len(ids)
 
     @staticmethod
     def _reconstruct_metadata(row: dict[str, Any]) -> dict[str, Any]:
@@ -303,9 +307,8 @@ class _MigrateMixin:
         else:
             meta = {}
 
-        STANDARD_COLS = {"id", "vector", "metadata", "created_at"}
         for key, val in row.items():
-            if key in STANDARD_COLS:
+            if key in _STANDARD_COLS:
                 continue
             if isinstance(val, str):
                 try:
@@ -316,3 +319,51 @@ class _MigrateMixin:
                 meta[key] = val
 
         return meta
+
+
+def _load_collection_rows(old_db: Any, collection_name: str) -> list[dict[str, Any]]:
+    """Lee todas las filas de una coleccion legacy.
+
+    Args:
+        old_db: Conexion LanceDB origen.
+        collection_name: Nombre de la coleccion.
+
+    Returns:
+        Lista de filas (vacia si la coleccion no tiene datos).
+    """
+    old_tbl = old_db.open_table(collection_name)
+    row_count = old_tbl.count_rows()
+    if row_count == 0:
+        logger.info("Coleccion '%s' vacia -- sin datos que migrar.", collection_name)
+        return []
+    rows: list[dict[str, Any]] = old_tbl.head(row_count).to_pylist()
+    if not rows:
+        logger.info("Coleccion '%s' vacia - sin datos que migrar.", collection_name)
+        return []
+    return rows
+
+
+def _normalize_vector_dims(
+    vectors_list: list[np.ndarray], collection_name: str
+) -> list[np.ndarray]:
+    """Trunca/rellena vectores si la coleccion mezcla dimensiones.
+
+    Args:
+        vectors_list: Vectores de la coleccion.
+        collection_name: Nombre de la coleccion (para logging).
+
+    Returns:
+        Lista de vectores homogeneos a la dimension maxima.
+    """
+    dims = {v.shape[0] for v in vectors_list}
+    if len(dims) > 1:
+        logger.warning(
+            "Coleccion '%s': dimension de vectores variable %s. "
+            "Se truncara/padeara a %d.",
+            collection_name,
+            dims,
+            max(dims),
+        )
+        target_dim = max(dims)
+        vectors_list = [adapt_vector(v, target_dim) for v in vectors_list]
+    return vectors_list

@@ -100,6 +100,30 @@ def _default_clock() -> float:
     return time.monotonic()
 
 
+def _validate_affinity_inputs(session_id: str, task: str) -> None:
+    """Valida que session_id y task no estén vacíos.
+
+    Args:
+        session_id: Identificador de sesión.
+        task: Texto de la tarea.
+
+    Raises:
+        ValueError: Si session_id o task están vacíos.
+    """
+    if not session_id.strip():
+        raise ValueError(
+            "WHAT: session_id vacio. "
+            "WHY: la afinidad se define por sesion. "
+            "WHERE: SessionAffinityRouter.route"
+        )
+    if not task.strip():
+        raise ValueError(
+            "WHAT: task vacia. "
+            "WHY: sin tarea no hay routing. "
+            "WHERE: SessionAffinityRouter.route"
+        )
+
+
 class SessionAffinityRouter:
     """Router sticky: 1 decision por sesion, TTL, switches evitados medidos.
 
@@ -140,24 +164,11 @@ class SessionAffinityRouter:
             ValueError: Si session_id/task vacios o tier desconocido
                 (WHAT+WHY+WHERE).
         """
-        if not session_id.strip():
-            raise ValueError(
-                "WHAT: session_id vacio. "
-                "WHY: la afinidad se define por sesion. "
-                "WHERE: SessionAffinityRouter.route"
-            )
-        if not task.strip():
-            raise ValueError(
-                "WHAT: task vacia. "
-                "WHY: sin tarea no hay routing. "
-                "WHERE: SessionAffinityRouter.route"
-            )
+        _validate_affinity_inputs(session_id, task)
         now = self._clock()
-        entry = self._sessions.get(session_id)
-        if entry is not None and now - entry.last_seen <= self._config.ttl_s:
-            entry.last_seen = now
-            self._switches_avoided += 1
-            return AffinityResult(tier=entry.tier, from_cache=True)
+        cached = self._cached_affinity(session_id, now)
+        if cached is not None:
+            return cached
         tier = self._decide_fn(task)
         if tier not in VALID_TIERS:
             raise ValueError(
@@ -167,6 +178,25 @@ class SessionAffinityRouter:
             )
         self._remember(session_id, tier, now)
         return AffinityResult(tier=tier, from_cache=False)
+
+    def _cached_affinity(
+        self, session_id: str, now: float
+    ) -> AffinityResult | None:
+        """Devuelve el resultado sticky si la sesión está vigente.
+
+        Args:
+            session_id: Identificador de sesión.
+            now: Timestamp actual del clock.
+
+        Returns:
+            AffinityResult cacheado o None si expiró/ausente.
+        """
+        entry = self._sessions.get(session_id)
+        if entry is not None and now - entry.last_seen <= self._config.ttl_s:
+            entry.last_seen = now
+            self._switches_avoided += 1
+            return AffinityResult(tier=entry.tier, from_cache=True)
+        return None
 
     def _remember(self, session_id: str, tier: str, now: float) -> None:
         """Guarda la afinidad con evict simple al superar max_sessions.

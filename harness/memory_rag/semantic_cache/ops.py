@@ -7,25 +7,24 @@ clase en ``core.py`` conserve la misma API sin cambios de logica ni firmas.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.common import EMPTY_VECTOR, fallback_embedding
+from harness.common import fallback_embedding
 
 from .constants import (
     COLLECTION_SEMANTIC_CACHE,
     DEFAULT_EMBEDDING_DIM,
-    DEFAULT_TTL_SECONDS,
 )
 from .models import CacheEntry
+from .ops_helpers import _SemanticCacheOpsHelpersMixin
 from .ops_schema import _SemanticCacheSchemaMixin
 
 logger = logging.getLogger("harness.memory_rag.semantic_cache")
 
 
-class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
+class _SemanticCacheOpsMixin(_SemanticCacheOpsHelpersMixin, _SemanticCacheSchemaMixin):
     """Metodos privados de ``SemanticCache`` (backend y utilidades)."""
 
     _default_ttl: int
@@ -50,47 +49,13 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
         """Lista los metadatos de las entradas del cache (cualquier backend).
 
         Returns:
-            Lista de dicts de metadata; las entradas persistentes exponen su
-            clave como ``prompt_hash``.
+            Lista de dicts de metadata; las persistentes exponen ``prompt_hash``.
         """
         persistent = self._persistent_cache()
         if persistent is not None and self._native_lance() is None:
-            entries = getattr(persistent, "semantic_cache_entries", None)
-            if not callable(entries):
-                return []
-            return [
-                {
-                    "prompt_hash": str(item.get("id") or ""),
-                    **(item.get("metadata") or {}),
-                }
-                for item in entries()
-                if (item.get("metadata") or {}).get("kind") != "threshold"
-            ]
+            return self._list_persistent_entries(persistent)
         try:
-            db = self._native_lance()
-            if db is not None:
-                rows = (
-                    db.open_table(COLLECTION_SEMANTIC_CACHE)
-                    .search()
-                    .limit(100000)
-                    .to_list()
-                )
-                out: list[dict[str, Any]] = []
-                for row in rows:
-                    meta = row.get("metadata")
-                    if isinstance(meta, str):
-                        try:
-                            meta = json.loads(meta)
-                        except (json.JSONDecodeError, TypeError):
-                            meta = {}
-                    if isinstance(meta, dict):
-                        out.append(meta)
-                return out
-            col = getattr(self._store, "_mem_collections", {}).get(
-                COLLECTION_SEMANTIC_CACHE
-            )
-            if col:
-                return [dict(item.metadata) for item in col.items.values()]
+            return self._list_native_entries()
         except Exception as exc:  # noqa: BLE001
             logger.warning("semantic_cache: %s", exc)
         return []
@@ -156,39 +121,7 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
         if native is not None:
             return self._search_exact_persistent(native, prompt_hash, agent_role)
         try:
-            db = self._native_lance()
-            if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                # Construir WHERE con prompt_hash (+ agent_role si aplica)
-                where_clause = f"prompt_hash = '{prompt_hash}'"
-                if agent_role != "*":
-                    where_clause += f" AND agent_role = '{agent_role}'"
-                results = (
-                    tbl.search(EMPTY_VECTOR.tolist())
-                    .where(where_clause)
-                    .limit(1)
-                    .to_list()
-                )
-            else:
-                # Fallback in-memory
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                results = []
-                if col:
-                    for item in col.items.values():
-                        meta = item.metadata
-                        if meta.get("prompt_hash") != prompt_hash:
-                            continue
-                        r_role = meta.get("agent_role", "*")
-                        if agent_role != "*" and r_role not in (agent_role, "*"):
-                            continue
-                        results.append({
-                            "metadata": meta,
-                            "score": 1.0,
-                            "created_at": item.created_at,
-                        })
-                        break
+            results = self._exact_search_results(prompt_hash, agent_role)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "semantic_cache: WHAT=busqueda exacta fallo; WHY=%s; "
@@ -197,37 +130,10 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
                 prompt_hash,
             )
             return None
-
         for result in results:
-            meta = result.get("metadata", {})
-            # LanceDB almacena metadata como JSON string; convertirlo
-            if isinstance(meta, str):
-                try:
-                    meta = json.loads(meta)
-                except (json.JSONDecodeError, TypeError):
-                    meta = {}
-            if not isinstance(meta, dict):
-                continue
-            # Verificar agent_role (por si no se pudo incluir en WHERE)
-            result_role = meta.get("agent_role", "*")
-            if agent_role != "*" and result_role not in (agent_role, "*"):
-                continue
-            response = meta.get("response", "") or result.get("response", "")
-            if not response:
-                continue
-            entry = CacheEntry(
-                prompt_hash=prompt_hash,
-                prompt_text=meta.get("prompt_text", "") or result.get("prompt_text", ""),
-                response=response,
-                agent_role=result_role,
-                created_at=meta.get("created_at", "") or result.get("created_at", ""),
-                last_accessed=meta.get("last_accessed", "")
-                or result.get("last_accessed", ""),
-                ttl_seconds=meta.get("ttl_seconds", DEFAULT_TTL_SECONDS)
-                or result.get("ttl_seconds", DEFAULT_TTL_SECONDS),
-                hit_count=meta.get("hit_count", 1) or result.get("hit_count", 1),
-            )
-            return response, entry
+            found = self._exact_entry_from_result(prompt_hash, agent_role, result)
+            if found is not None:
+                return found
         return None
 
     def _search_exact_persistent(
@@ -243,19 +149,10 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
         Returns:
             ``(respuesta, entrada)`` o ``None`` si no hay valor vigente.
         """
-        try:
-            getter = getattr(store, "semantic_cache_get_meta", None)
-            if callable(getter):
-                stored = getter(prompt_hash)
-                if stored is None:
-                    return None
-                value, extra = stored
-            else:
-                value = store.semantic_cache_get(prompt_hash)
-                extra = {}
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("semantic_cache_get fallo: %s", exc)
+        stored = self._read_persistent_value(store, prompt_hash)
+        if stored is None:
             return None
+        value, extra = stored
         if not isinstance(value, str) or not value:
             return None
         stamp = datetime.now(UTC).isoformat()
@@ -298,28 +195,10 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
         """
         persistent = self._persistent_cache()
         if persistent is not None and self._native_lance() is None:
-            deleter = getattr(persistent, "semantic_cache_delete", None)
-            if callable(deleter):
-                deleter(prompt_hash)
-            logger.debug("Cache entry deleted (persistent, hash=%s)", prompt_hash[:8])
+            self._delete_persistent_entry(persistent, prompt_hash)
             return
         try:
-            db = self._native_lance()
-            if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                tbl.delete(f"prompt_hash = '{prompt_hash}'")
-            else:
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                if col:
-                    to_del = [
-                        key
-                        for key, item in col.items.items()
-                        if item.metadata.get("prompt_hash") == prompt_hash
-                    ]
-                    for key in to_del:
-                        del col.items[key]
+            self._delete_backend_entry(prompt_hash)
             logger.debug("Cache entry deleted (hash=%s)", prompt_hash[:8])
         except Exception as exc:  # noqa: BLE001
             logger.warning(
@@ -366,29 +245,8 @@ class _SemanticCacheOpsMixin(_SemanticCacheSchemaMixin):
         try:
             db = self._native_lance()
             if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                results = (
-                    tbl.search(EMPTY_VECTOR.tolist())
-                    .where(f"prompt_hash = '{prompt_hash}'")
-                    .limit(1)
-                    .to_list()
-                )
-                if results and "[PENDING]" in results[0].get("response", ""):
-                    tbl.delete(f"prompt_hash = '{prompt_hash}'")
-                    return True
-            else:
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                if col:
-                    for key, item in list(col.items.items()):
-                        meta = item.metadata
-                        if (
-                            meta.get("prompt_hash") == prompt_hash
-                            and "[PENDING]" in meta.get("response", "")
-                        ):
-                            del col.items[key]
-                            return True
-        except Exception as _exc:  # noqa: BLE001
-            logger.warning("semantic_cache: %s", _exc)
+                return self._remove_pending_native(db, prompt_hash)
+            return self._remove_pending_memory(prompt_hash)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("semantic_cache: %s", exc)
         return False

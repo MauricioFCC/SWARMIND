@@ -58,6 +58,21 @@ class _AgentBuilderMixin:
         self._stats["candidates_found"] = len(domains)
 
         # 3. Crear agente para cada dominio que cumpla thresholds
+        created = self._build_domain_agents(domains)
+        self._log_build_summary(created, len(domains))
+        return created
+
+    def _build_domain_agents(
+        self, domains: dict[str, list[dict[str, Any]]]
+    ) -> list[str]:
+        """Crea perfiles para los dominios que cumplen los thresholds.
+
+        Args:
+            domains: Lecciones agrupadas por dominio base.
+
+        Returns:
+            Lista de nombres de agentes creados.
+        """
         created: list[str] = []
         for domain, domain_lessons in domains.items():
             avg_score = self._domain_avg_score(domain_lessons)
@@ -67,8 +82,6 @@ class _AgentBuilderMixin:
             if agent_name:
                 created.append(agent_name)
                 self._stats["agents_created"] += 1
-
-        self._log_build_summary(created, len(domains))
         return created
 
     def _domain_avg_score(self, lessons: list[dict[str, Any]]) -> float | None:
@@ -173,35 +186,55 @@ class _AgentBuilderMixin:
           - Capacidades derivadas de los tags
           - Descripcion basada en el dominio
         """
-        # Generar nombre del agente
-        slug = re.sub(r"[^a-z0-9]+", "-", domain.lower()).strip("-")[:40]
-        if not slug:
-            slug = f"auto-agent-{len(lessons)}"
-
+        slug = self._agent_slug(domain, len(lessons))
         capabilities, triggers = _extract_tags_and_triggers(lessons, domain)
+        description = self._agent_description(domain, lessons, capabilities, avg_score)
+        profile_content = _render_profile(
+            agent_name=slug, domain=domain, capabilities=capabilities,
+            triggers=triggers, description=description,
+        )
+        return self._write_profile(slug, profile_content, len(lessons), avg_score)
 
-        # Construir descripcion
-        description = (
+    @staticmethod
+    def _agent_slug(domain: str, lesson_count: int) -> str:
+        """Genera el slug del agente a partir del dominio.
+
+        Args:
+            domain: Dominio base del agente.
+            lesson_count: Numero de lecciones (fallback de nombre).
+
+        Returns:
+            Slug normalizado de hasta 40 caracteres.
+        """
+        slug = re.sub(r"[^a-z0-9]+", "-", domain.lower()).strip("-")[:40]
+        return slug or f"auto-agent-{lesson_count}"
+
+    @staticmethod
+    def _agent_description(
+        domain: str,
+        lessons: list[dict[str, Any]],
+        capabilities: list[str],
+        avg_score: float,
+    ) -> str:
+        """Construye la descripcion legible del agente.
+
+        Args:
+            domain: Dominio del agente.
+            lessons: Lecciones que originaron el agente.
+            capabilities: Capacidades detectadas.
+            avg_score: Score promedio del dominio.
+
+        Returns:
+            Descripcion textual auto-generada del agente.
+        """
+        return (
             f"Auto-generado desde {len(lessons)} tareas exitosas "
             f"en dominio '{domain}' (score: {avg_score:.2f}). "
             f"Especialista en {', '.join(capabilities[:3])}."
         )
 
-        profile_content = _render_profile(
-            agent_name=slug,
-            domain=domain,
-            capabilities=capabilities,
-            triggers=triggers,
-            description=description,
-        )
-        return self._write_profile(slug, profile_content, len(lessons), avg_score)
-
     def _write_profile(
-        self,
-        agent_name: str,
-        profile_content: str,
-        lesson_count: int,
-        avg_score: float,
+        self, agent_name: str, profile_content: str, lesson_count: int, avg_score: float
     ) -> str | None:
         """Escribe el perfil en disco y registra el resultado.
 

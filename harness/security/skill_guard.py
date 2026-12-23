@@ -93,16 +93,7 @@ def parse_frontmatter(text: str) -> dict[str, object]:
             "spec Agent Skills exige frontmatter. WHERE: parse_frontmatter."
         )
     lines = text.splitlines()
-    end = None
-    for index, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            end = index
-            break
-    if end is None:
-        raise ValueError(
-            "WHAT: frontmatter sin linea de cierre '---'. WHY: el cuerpo "
-            "no seria detectable. WHERE: parse_frontmatter."
-        )
+    end = _frontmatter_end(lines)
     try:
         data = yaml.safe_load("\n".join(lines[1:end]))
     except yaml.YAMLError as exc:
@@ -119,6 +110,27 @@ def parse_frontmatter(text: str) -> dict[str, object]:
     return data
 
 
+def _frontmatter_end(lines: list[str]) -> int:
+    """Busca la linea de cierre ``---`` del frontmatter.
+
+    Args:
+        lines: Lineas del texto completo del skill.
+
+    Returns:
+        Indice de la linea de cierre.
+
+    Raises:
+        ValueError: Si no existe linea de cierre.
+    """
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return index
+    raise ValueError(
+        "WHAT: frontmatter sin linea de cierre '---'. WHY: el cuerpo "
+        "no seria detectable. WHERE: parse_frontmatter."
+    )
+
+
 def scan_skill_text(skill: str, text: str) -> tuple[SkillFinding, ...]:
     """Audita el texto de un skill: frontmatter + prosa hostil.
 
@@ -133,14 +145,40 @@ def scan_skill_text(skill: str, text: str) -> tuple[SkillFinding, ...]:
     try:
         front = parse_frontmatter(text)
     except ValueError as exc:
-        return (
-            SkillFinding(
-                skill=skill,
-                category="invalid_frontmatter",
-                severity="high",
-                detail=str(exc),
-            ),
-        )
+        return (_invalid_frontmatter_finding(skill, exc),)
+    findings = _missing_field_findings(skill, front)
+    findings.extend(_hostile_prose_findings(skill, text))
+    return tuple(sorted(findings, key=lambda f: (f.skill, f.category, f.detail)))
+
+
+def _invalid_frontmatter_finding(skill: str, exc: ValueError) -> SkillFinding:
+    """Crea el finding de severidad alta por frontmatter invalido.
+
+    Args:
+        skill: Nombre del skill auditado.
+        exc: Error de parseo del frontmatter.
+
+    Returns:
+        SkillFinding categoria ``invalid_frontmatter``.
+    """
+    return SkillFinding(
+        skill=skill,
+        category="invalid_frontmatter",
+        severity="high",
+        detail=str(exc),
+    )
+
+
+def _missing_field_findings(skill: str, front: dict[str, object]) -> list[SkillFinding]:
+    """Reporta campos obligatorios ausentes o vacios del frontmatter.
+
+    Args:
+        skill: Nombre del skill auditado.
+        front: Mapping del frontmatter ya parseado.
+
+    Returns:
+        Lista de findings ``missing_field``.
+    """
     findings: list[SkillFinding] = []
     for field in FRONTMATTER_REQUIRED:
         if front.get(field) in (None, ""):
@@ -152,6 +190,20 @@ def scan_skill_text(skill: str, text: str) -> tuple[SkillFinding, ...]:
                     detail=f"campo obligatorio ausente: '{field}'",
                 )
             )
+    return findings
+
+
+def _hostile_prose_findings(skill: str, text: str) -> list[SkillFinding]:
+    """Detecta patrones de prosa hostil en el texto del skill.
+
+    Args:
+        skill: Nombre del skill auditado.
+        text: Contenido completo del skill.
+
+    Returns:
+        Lista de findings ``hostile_prose``.
+    """
+    findings: list[SkillFinding] = []
     for pattern_name, pattern in HOSTILE_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -163,7 +215,7 @@ def scan_skill_text(skill: str, text: str) -> tuple[SkillFinding, ...]:
                     detail=f"patron {pattern_name}: '{match.group(0)[:40]}'",
                 )
             )
-    return tuple(sorted(findings, key=lambda f: (f.skill, f.category, f.detail)))
+    return findings
 
 
 def scan_skills_root(root: Path) -> tuple[SkillFinding, ...]:

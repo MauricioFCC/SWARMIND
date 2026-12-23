@@ -12,6 +12,30 @@ from harness.orchestrator.write_ahead_log import WALEntry, WALStatus, WriteAhead
 # ============================================================================
 
 
+def _seed_wal(wal: WriteAheadLog) -> tuple[WALEntry, WALEntry, WALEntry]:
+    """Crea tres entradas y las deja en estados PENDING, COMMITTED, CANCELLED."""
+    e1 = wal.begin("persist_pending", {"a": 1})
+    e2 = wal.begin("persist_commit", {"b": 2})
+    e3 = wal.begin("persist_cancel", {"c": 3})
+    wal.execute(e2, MagicMock(return_value="done"))
+    wal.cancel(e3.operation_id)
+    return e1, e2, e3
+
+
+def _assert_wal_reloaded(
+    wal: WriteAheadLog, e1: WALEntry, e2: WALEntry, e3: WALEntry
+) -> None:
+    """Verifica que load_from_disk recupero las tres entradas con sus estados."""
+    count = wal.load_from_disk()
+    assert count == 3
+    assert wal.get_status(e1.operation_id) == WALStatus.PENDING
+    assert wal.get_status(e2.operation_id) == WALStatus.COMMITTED
+    assert wal.get_status(e3.operation_id) == WALStatus.CANCELLED
+    entries_map = {e.operation_id: e for e in wal.recover_pending()}
+    assert len(entries_map) == 1
+    assert e1.operation_id in entries_map
+
+
 class TestWALEntry:
     """Tests para la entidad WALEntry."""
 
@@ -246,30 +270,8 @@ class TestWriteAheadLog:
         5. Cada entrada debe mantener su operation_id y estado original.
         """
         log_dir = str(tmp_path)
-
-        # --- WAL escritor ---
         wal1 = WriteAheadLog(log_dir=log_dir)
-        e1 = wal1.begin("persist_pending", {"a": 1})
-        e2 = wal1.begin("persist_commit", {"b": 2})
-        e3 = wal1.begin("persist_cancel", {"c": 3})
-
-        wal1.execute(e2, MagicMock(return_value="done"))
-        wal1.cancel(e3.operation_id)
-
-        # Verificar que el archivo se haya escrito
+        e1, e2, e3 = _seed_wal(wal1)
         assert (tmp_path / "wal_log.json").exists()
-
-        # --- WAL lector ---
         wal2 = WriteAheadLog(log_dir=log_dir)
-        count = wal2.load_from_disk()
-
-        assert count == 3
-        assert wal2.get_status(e1.operation_id) == WALStatus.PENDING
-        assert wal2.get_status(e2.operation_id) == WALStatus.COMMITTED
-        assert wal2.get_status(e3.operation_id) == WALStatus.CANCELLED
-
-        # Verificar payloads preservados
-        entries_map = {e.operation_id: e for e in wal2.recover_pending()}
-        # Solo e1 deberia estar pendiente
-        assert len(entries_map) == 1
-        assert e1.operation_id in entries_map
+        _assert_wal_reloaded(wal2, e1, e2, e3)

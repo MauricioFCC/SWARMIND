@@ -457,3 +457,17 @@ eliminando el import `TYPE_CHECKING` de la fachada en el mixin.
   1 xfailed` en 484.31 s; RUF001 corregido en `run_flows.py`.
 - Pendiente honesto: F5 871 funciones >30LC, F3 44 módulos de test >500LC y
   umbral mutación `memory_rag` 0.48 (meta 70% no alcanzada).
+
+## 12. Ciclo 11.123 — F3=0 y F5=0
+
+- 44 módulos de test >500LC divididos en `test_*_part2/part3.py` ≤500LC sin
+  duplicar ni renombrar tests referenciados por seeds.
+- 853 funciones >30LC refactorizadas a ≤30LC en 4 frentes (memory_rag 195,
+  orchestrator 200, scripts+4 subpaquetes 97, otros paquetes/raíz 304 y
+  run*.py/tests 84). `architecture_baseline.json`: **0 F3 / 0 F5**.
+- Ciclo de `zero_trust` resuelto; helpers nuevos `lazy_loader.py`,
+  `command_runner.py`, `provider_google.py`, `zero_trust_support.py`,
+  `mcp_executor_support.py`, `self_improver_types.py`; NAM corregido.
+- Mypy 1009≤1447; ruff-ratchet y ruff-preview verdes; suite completa
+  `8596 passed, 13 skipped, 1 xfailed` en 443.22 s; xtask 20/20 PASS.
+- Pendiente honesto: umbral de mutación `memory_rag` 0.48 (meta 70%).

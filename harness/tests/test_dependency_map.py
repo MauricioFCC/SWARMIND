@@ -26,6 +26,37 @@ from harness.orchestrator.workflows.test_dependency_map import (
 # ---------------------------------------------------------------------------
 
 
+_PROJECT_FILES: dict[str, str] = {
+    "src/agent_bus.py": (
+        "class AgentBus:\n"
+        "    def post(self) -> str:\n"
+        "        return 'ok'\n"
+    ),
+    "src/helper.py": (
+        "def helper() -> int:\n"
+        "    return 1\n"
+    ),
+    "tests/test_agent_bus.py": (
+        "from agent_bus import AgentBus\n"
+        "\n"
+        "def test_post() -> None:\n"
+        "    assert AgentBus().post() == 'ok'\n"
+    ),
+    "tests/test_util.py": (
+        "def test_util() -> None:\n"
+        "    assert True\n"
+    ),
+}
+
+
+def _write_project_files(base: Path) -> None:
+    """Escribe los archivos src y tests del proyecto de prueba."""
+    for relative, content in _PROJECT_FILES.items():
+        path = base / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
 @pytest.fixture
 def project_tree(tmp_path: Path) -> Path:
     """Estructura de proyecto de prueba: src con 2 modulos y 2 tests.
@@ -34,34 +65,7 @@ def project_tree(tmp_path: Path) -> Path:
     - src/helper.py     -> sin ningun test que lo importe
     - tests/test_util.py -> test sin dependencia de src
     """
-    src = tmp_path / "src"
-    tests = tmp_path / "tests"
-    src.mkdir()
-    tests.mkdir()
-
-    (src / "agent_bus.py").write_text(
-        "class AgentBus:\n"
-        "    def post(self) -> str:\n"
-        "        return 'ok'\n",
-        encoding="utf-8",
-    )
-    (src / "helper.py").write_text(
-        "def helper() -> int:\n"
-        "    return 1\n",
-        encoding="utf-8",
-    )
-    (tests / "test_agent_bus.py").write_text(
-        "from agent_bus import AgentBus\n"
-        "\n"
-        "def test_post() -> None:\n"
-        "    assert AgentBus().post() == 'ok'\n",
-        encoding="utf-8",
-    )
-    (tests / "test_util.py").write_text(
-        "def test_util() -> None:\n"
-        "    assert True\n",
-        encoding="utf-8",
-    )
+    _write_project_files(tmp_path)
     return tmp_path
 
 

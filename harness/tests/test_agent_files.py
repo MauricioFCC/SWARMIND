@@ -7,33 +7,15 @@ Verifica que todos los agentes en .opencode/agents/ tengan:
 """
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-
 import pytest
-import yaml
 
-# Ruta base del proyecto
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-AGENTS_DIR = PROJECT_ROOT / ".opencode" / "agents"
-
-# Campos obligatorios del frontmatter YAML de cada agente
-REQUIRED_FIELDS = {"name", "domain", "triggers", "capabilities", "aliases", "description"}
-
-# Agentes existentes con frontmatter simplificado (sin domain/capabilities/aliases)
-SIMPLE_AGENTS = {"evolve-analyzer", "evolve-engineer", "evolve-researcher"}
-
-# Dominios validos conocidos
-VALID_DOMAINS = {
-    "universal",
-    "research",
-    "quality",
-    "architecture",
-    "devops",
-    "data",
-    "security",
-    "self-improvement",
-}
+from harness.tests.agent_files_helpers import (
+    AGENTS_DIR,
+    _assert_new_agent_required_fields,
+    _get_agent_files,
+    _parse_frontmatter,
+    _validate_agent_file,
+)
 
 # Agentes nuevos que deben existir
 NEW_AGENTS = [
@@ -56,141 +38,6 @@ EXISTING_AGENTS = [
     "evolve-engineer",
     "evolve-researcher",
 ]
-
-
-# ============================================================================
-# Helpers
-# ============================================================================
-
-
-def _get_agent_files() -> list[Path]:
-    """Retorna lista de archivos .md de agentes (excluye .min.md).
-
-    Returns:
-        Lista de Paths a archivos de agente.
-    """
-    files = []
-    for f in AGENTS_DIR.glob("*.md"):
-        # Excluir archivos .min.md y .gitkeep
-        if f.name.endswith(".min.md") or f.name == ".gitkeep":
-            continue
-        files.append(f)
-    return sorted(files)
-
-
-def _parse_frontmatter(filepath: Path) -> dict[str, Any] | None:
-    """Extrae y parsea el frontmatter YAML de un archivo de agente.
-
-    Args:
-        filepath: Ruta al archivo .md del agente.
-
-    Returns:
-        Dict con el frontmatter parseado, o None si no tiene frontmatter valido.
-
-    Raises:
-        yaml.YAMLError: Si el YAML del frontmatter es invalido.
-    """
-    content = filepath.read_text(encoding="utf-8")
-    if not content.startswith("---"):
-        return None
-
-    # Encontrar el segundo ---
-    second_delim = content.find("---", 3)
-    if second_delim == -1:
-        return None
-
-    yaml_content = content[3:second_delim]
-    return yaml.safe_load(yaml_content)
-
-
-def _validate_agent_file(filepath: Path) -> dict[str, Any]:
-    """Valida un archivo de agente individual.
-
-    Args:
-        filepath: Ruta al archivo .md del agente.
-
-    Returns:
-        Dict con resultados: valido (bool), errores (list), advertencias (list).
-
-    Raises:
-        IOError: Si no se puede leer el archivo.
-    """
-    result = {
-        "valido": True,
-        "errores": [],
-        "advertencias": [],
-        "frontmatter": None,
-    }
-
-    try:
-        frontmatter = _parse_frontmatter(filepath)
-    except yaml.YAMLError as e:
-        result["valido"] = False
-        result["errores"].append(f"Error parseando YAML: {e}")
-        return result
-
-    if frontmatter is None:
-        result["valido"] = False
-        result["errores"].append("No tiene frontmatter YAML (debe empezar con ---)")
-        return result
-
-    result["frontmatter"] = frontmatter
-
-    # Agentes con frontmatter simplificado (solo name + role + description + triggers)
-    agent_name = frontmatter.get("name", "")
-    is_simple = agent_name in SIMPLE_AGENTS
-
-    # Verificar campos obligatorios
-    required = REQUIRED_FIELDS if not is_simple else {"name"}
-    for field in required:
-        if field not in frontmatter:
-            result["valido"] = False
-            result["errores"].append(f"Campo obligatorio faltante: '{field}'")
-
-    # Verificar que los campos no esten vacios
-    for field in ["name", "domain"]:
-        if field in frontmatter and not frontmatter[field]:
-            result["valido"] = False
-            result["errores"].append(f"Campo '{field}' esta vacio")
-
-    # Verificar domain valido
-    domain = frontmatter.get("domain", "")
-    if domain and domain not in VALID_DOMAINS:
-        result["advertencias"].append(
-            f"Dominio '{domain}' no esta en dominios conocidos: {sorted(VALID_DOMAINS)}",
-        )
-
-    # Verificar triggers (debe ser lista no vacia)
-    triggers = frontmatter.get("triggers", [])
-    if not isinstance(triggers, list):
-        result["valido"] = False
-        result["errores"].append("'triggers' debe ser una lista")
-    elif len(triggers) == 0:
-        result["advertencias"].append("'triggers' esta vacio")
-
-    # Verificar capabilities (debe ser lista no vacia)
-    capabilities = frontmatter.get("capabilities", [])
-    if not isinstance(capabilities, list):
-        result["valido"] = False
-        result["errores"].append("'capabilities' debe ser una lista")
-    elif len(capabilities) == 0:
-        result["advertencias"].append("'capabilities' esta vacio")
-
-    # Verificar aliases (debe ser lista no vacia)
-    aliases = frontmatter.get("aliases", [])
-    if not isinstance(aliases, list):
-        result["valido"] = False
-        result["errores"].append("'aliases' debe ser una lista")
-    elif len(aliases) == 0:
-        result["advertencias"].append("'aliases' esta vacio")
-
-    # Verificar description (debe ser string no vacio)
-    description = frontmatter.get("description", "")
-    if not description or not isinstance(description, str):
-        result["valido"] = False
-        result["errores"].append("'description' debe ser un string no vacio")
-
-    return result
 
 
 # ============================================================================
@@ -283,28 +130,7 @@ class TestAgentFrontmatter:
         agent_file = AGENTS_DIR / f"{agent_name}.md"
         frontmatter = _parse_frontmatter(agent_file)
         assert frontmatter is not None, f"No se pudo parsear frontmatter de {agent_name}"
-
-        # Verificar name coincide con el nombre del agente
-        assert frontmatter.get("name") == agent_name, (
-            f"El campo 'name' debe ser '{agent_name}', "
-            f"pero es '{frontmatter.get('name')}'"
-        )
-
-        # Verificar que triggers contiene al menos el nombre del agente
-        triggers: list = frontmatter.get("triggers", [])
-        assert isinstance(triggers, list), "'triggers' debe ser una lista"
-
-        # Verificar que capabilities es una lista no vacia
-        capabilities: list = frontmatter.get("capabilities", [])
-        assert isinstance(capabilities, list)
-        assert len(capabilities) > 0, f"'capabilities' vacio en {agent_name}"
-
-        # Verificar que aliases contiene el nombre del agente
-        aliases: list = frontmatter.get("aliases", [])
-        assert isinstance(aliases, list)
-        assert any(
-            agent_name in alias for alias in aliases
-        ), f"'aliases' debe contener '{agent_name}', tiene {aliases}"
+        _assert_new_agent_required_fields(frontmatter, agent_name)
 
     @pytest.mark.parametrize("agent_name", NEW_AGENTS + EXISTING_AGENTS)
     def test_agent_file_readable_utf8(self, agent_name: str) -> None:

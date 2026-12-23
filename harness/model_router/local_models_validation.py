@@ -61,6 +61,23 @@ def load_config(path: Path = SSOT_PATH) -> LocalModelsConfig:
             "WHY: sin local_models.yaml no hay fuente para renderizar. "
             f"WHERE: local_models.load_config ({path})"
         )
+    raw = _read_ssot_yaml(path)
+    return validate_config(raw)
+
+
+def _read_ssot_yaml(path: Path) -> Mapping[str, Any]:
+    """Lee el YAML de la SSOT y exige que sea un mapping.
+
+    Args:
+        path: Ruta existente del YAML.
+
+    Returns:
+        Documento parseado como Mapping.
+
+    Raises:
+        ValueError: Si el YAML es invalido.
+        TypeError: Si el documento no es un mapping.
+    """
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
@@ -75,7 +92,7 @@ def load_config(path: Path = SSOT_PATH) -> LocalModelsConfig:
             "WHY: se esperaba un documento con backend/flags/models/opencode. "
             f"WHERE: local_models.load_config ({path})"
         )
-    return validate_config(raw)
+    return raw
 
 
 def validate_config(raw: Mapping[str, Any]) -> LocalModelsConfig:
@@ -94,38 +111,80 @@ def validate_config(raw: Mapping[str, Any]) -> LocalModelsConfig:
     """
     backend = _parse_backend(_require_mapping(raw, "backend"))
     flags = _parse_flags(_require_mapping(raw, "flags"))
-    ram = RamBudget.from_env()
-    reserved = _optional_int(raw, "reserved_tokens", RESERVED_TOKENS)
-    budget = _optional_int(raw, "vram_budget_mb", VRAM_BUDGET_MB)
-    ram_budget = _optional_int(raw, "ram_budget_mb", ram.budget_mb)
-    safe_max = _optional_int(raw, "safe_ctx_max", SAFE_CTX_MAX)
-    margin = _optional_int(raw, "safety_margin_mb", ram.margin_mb)
-    concurrency = _optional_int(raw, "concurrency_limit", EXPECTED_CONCURRENCY)
-    default_ttl = _require_int(raw, "default_ttl")
-    models = tuple(_parse_model(entry, flags, reserved) for entry in _require_sequence(raw, "models"))
-    _check_unique_ids(models)
-    _check_concurrency(concurrency)
-    _check_ttl(default_ttl)
-    _check_ctx_ceiling(models, safe_max, ram.safe_ctx_max_ram_kv)
-    _check_prompt_window(models, reserved)
-    _check_vram_safety(models, margin, budget)
-    _check_ram_safety(models, margin, ram_budget)
+    values = _parse_config_scalars(raw, RamBudget.from_env())
+    models = tuple(
+        _parse_model(entry, flags, values["reserved"])
+        for entry in _require_sequence(raw, "models")
+    )
+    _run_checks(models, values)
     opencode = _parse_opencode(_require_mapping(raw, "opencode"), models)
     _check_agents_declared(opencode, models)
     _check_smallest_model(opencode, models)
+    return _build_config(raw, backend, flags, values, models, opencode)
+
+
+def _parse_config_scalars(raw: Mapping[str, Any], ram: RamBudget) -> dict[str, int]:
+    """Parsea los escalares numéricos de la SSOT con defaults por entorno.
+    Args:
+        raw: Documento YAML ya parseado.
+        ram: Presupuesto RAM resuelto del entorno.
+    Returns:
+        Mapa de campos numéricos de configuración.
+    """
+    return {
+        "reserved": _optional_int(raw, "reserved_tokens", RESERVED_TOKENS),
+        "budget": _optional_int(raw, "vram_budget_mb", VRAM_BUDGET_MB),
+        "ram_budget": _optional_int(raw, "ram_budget_mb", ram.budget_mb),
+        "safe_max": _optional_int(raw, "safe_ctx_max", SAFE_CTX_MAX),
+        "margin": _optional_int(raw, "safety_margin_mb", ram.margin_mb),
+        "concurrency": _optional_int(raw, "concurrency_limit", EXPECTED_CONCURRENCY),
+        "default_ttl": _require_int(raw, "default_ttl"),
+        "safe_max_ram_kv": ram.safe_ctx_max_ram_kv,
+    }
+
+
+def _run_checks(models: tuple[LocalModel, ...], values: dict[str, int]) -> None:
+    """Ejecuta in-place las invariantes de la flota en orden.
+    Args:
+        models: Modelos parseados.
+        values: Escalares numéricos de la configuración.
+    """
+    _check_unique_ids(models)
+    _check_concurrency(values["concurrency"])
+    _check_ttl(values["default_ttl"])
+    _check_ctx_ceiling(models, values["safe_max"], values["safe_max_ram_kv"])
+    _check_prompt_window(models, values["reserved"])
+    _check_vram_safety(models, values["margin"], values["budget"])
+    _check_ram_safety(models, values["margin"], values["ram_budget"])
+
+
+def _build_config(
+    raw: Mapping[str, Any], backend: LocalBackend, flags: dict[str, str],
+    values: dict[str, int], models: tuple[LocalModel, ...], opencode: OpencodeSSOT,
+) -> LocalModelsConfig:
+    """Construye ``LocalModelsConfig`` validado con los bloques parseados.
+    Args:
+        raw: Documento YAML crudo (para ``default_ctx``).
+        backend: Bloque backend parseado.
+        flags: Bloque flags parseado.
+        values: Escalares numéricos de la configuración.
+        models: Modelos parseados.
+        opencode: Bloque opencode parseado.
+    Returns:
+        Configuración tipada y validada.
+    """
     return LocalModelsConfig(
-        backend=backend,
-        flags=flags,
+        backend=backend, flags=flags,
         default_ctx=_require_int(raw, "default_ctx"),
-        default_ttl=default_ttl,
+        default_ttl=values["default_ttl"],
         models=models,
         opencode=opencode,
-        concurrency_limit=concurrency,
-        safety_margin_mb=margin,
-        reserved_tokens=reserved,
-        vram_budget_mb=budget,
-        safe_ctx_max=safe_max,
-        ram_budget_mb=ram_budget,
+        concurrency_limit=values["concurrency"],
+        safety_margin_mb=values["margin"],
+        reserved_tokens=values["reserved"],
+        vram_budget_mb=values["budget"],
+        safe_ctx_max=values["safe_max"],
+        ram_budget_mb=values["ram_budget"],
     )
 
 

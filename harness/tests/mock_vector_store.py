@@ -34,6 +34,129 @@ logger = logging.getLogger(__name__)
 VectorLike = Union[list[float], "np.ndarray"]
 
 
+def _parse_vector(raw_vector: Any) -> np.ndarray | None:
+    """Convierte un vector crudo (ndarray/lista/tupla) a ndarray float32."""
+    if raw_vector is None:
+        return None
+    if isinstance(raw_vector, np.ndarray):
+        return raw_vector
+    if isinstance(raw_vector, (list, tuple)):
+        return np.array(raw_vector, dtype=np.float32)
+    return None
+
+
+def _extract_metadata(item_dict: dict[str, Any]) -> dict[str, Any]:
+    """Extrae la metadata de un item y fusiona la clave 'metadata' explicita."""
+    meta = {
+        k: v
+        for k, v in item_dict.items()
+        if k not in ("id", "vector", "created_at")
+    }
+    explicit_meta = item_dict.get("metadata")
+    if isinstance(explicit_meta, dict):
+        explicit_meta.update(meta)
+        meta = explicit_meta
+    return meta
+
+
+def _stored_item_from_dict(
+    item_dict: dict[str, Any], item_id: str, now: str
+) -> _MockStoredItem:
+    """Construye un _MockStoredItem a partir del dict de entrada."""
+    return _MockStoredItem(
+        id=item_id,
+        metadata=_extract_metadata(item_dict),
+        vector=_parse_vector(item_dict.get("vector")),
+        created_at=item_dict.get("created_at", now),
+    )
+
+
+def _matches_filters(result: dict[str, Any], filters: dict[str, Any]) -> bool:
+    """Indica si un resultado cumple todos los filtros campo -> valor."""
+    meta = result.get("metadata", {})
+    if not isinstance(meta, dict):
+        meta = {}
+    return all(
+        result.get(k) == v or meta.get(k) == v
+        for k, v in filters.items()
+    )
+
+
+def _build_insert_items(
+    vectors: np.ndarray, metadata: list[dict[str, Any]], now: str
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Construye ids e items insertables a partir de vectores y metadata."""
+    ids: list[str] = []
+    items: list[dict[str, Any]] = []
+    for i in range(vectors.shape[0]):
+        rid = str(uuid.uuid4())
+        ids.append(rid)
+        meta: dict[str, Any] = metadata[i] if i < len(metadata) else {}
+        item: dict[str, Any] = {
+            "id": rid,
+            "vector": vectors[i].tolist(),
+            "metadata": meta,
+            "created_at": now,
+        }
+        item.update(meta)
+        items.append(item)
+    return ids, items
+
+
+def _keyword_score(item: dict[str, Any], kw_lower: str) -> float:
+    """Calcula bonus 1.0 si el keyword aparece en los campos del item."""
+    meta = item.get("metadata", {})
+    if not isinstance(meta, dict):
+        meta = {}
+    fields_to_check = [
+        str(meta.get("domain", "")),
+        str(meta.get("title", "")),
+        str(meta.get("chunk", "")),
+        " ".join(meta.get("tags", [])),
+    ]
+    text = " ".join(fields_to_check).lower()
+    return 1.0 if kw_lower in text else 0.0
+
+
+def _rerank_hybrid(
+    results: list[dict[str, Any]], kw_lower: str
+) -> list[dict[str, Any]]:
+    """Combina score vectorial con bonus de keyword y ordena descendente."""
+    for item in results:
+        item["_keyword_bonus"] = _keyword_score(item, kw_lower)
+        score = item.get("score", 0.0)
+        bonus = item["_keyword_bonus"]
+        item["combined_score"] = 0.7 * score + 0.3 * bonus
+    reranked = sorted(
+        results,
+        key=lambda x: x.get("combined_score", 0.0),
+        reverse=True,
+    )
+    for item in reranked:
+        item.pop("_keyword_bonus", None)
+    return reranked
+
+
+def _apply_record_updates(
+    col: _MemCollection,
+    filters: dict[str, Any],
+    updates: dict[str, Any],
+) -> int:
+    """Aplica updates a los items que cumplen filters y retorna el conteo."""
+    count = 0
+    now = datetime.now(UTC).isoformat()
+    for item in col.items.values():
+        match = all(
+            item.metadata.get(k) == v
+            for k, v in filters.items()
+        )
+        if match:
+            item.metadata.update(updates)
+            item.metadata["updated_at"] = now
+            count += 1
+    return count
+
+
 @dataclass
 class _MockStoredItem:
     """Item almacenado en memoria, compatible con _StoredItem de LanceVectorStore.
@@ -101,36 +224,7 @@ class _MemCollection:
         for item_dict in items:
             item_id = item_dict.get("id", str(uuid.uuid4()))
             ids.append(item_id)
-
-            # Extraer metadata del dict (todo excepto campos internos)
-            raw_vector = item_dict.get("vector", None)
-            vec: np.ndarray | None = None
-            if raw_vector is not None:
-                if isinstance(raw_vector, np.ndarray):
-                    vec = raw_vector
-                elif isinstance(raw_vector, (list, tuple)):
-                    vec = np.array(raw_vector, dtype=np.float32)
-
-            meta = {
-                k: v
-                for k, v in item_dict.items()
-                if k not in ("id", "vector", "created_at")
-            }
-            # Si hay key 'metadata' explicita, usarla como base
-            if "metadata" in item_dict:
-                explicit_meta = item_dict["metadata"]
-                if isinstance(explicit_meta, dict):
-                    explicit_meta.update(meta)
-                    meta = explicit_meta
-
-            created = item_dict.get("created_at", now)
-
-            self.items[item_id] = _MockStoredItem(
-                id=item_id,
-                metadata=meta,
-                vector=vec,
-                created_at=created,
-            )
+            self.items[item_id] = _stored_item_from_dict(item_dict, item_id, now)
         return ids
 
     def delete(self, key: str) -> None:
@@ -227,26 +321,12 @@ class MockVectorStore:
             return []
 
         # Convertir numpy array a lista si es necesario
-        vec_list: list[float] = (
-            vector.tolist() if isinstance(vector, np.ndarray) else list(vector)
-        )
+        vec_list: list[float] = vector.tolist() if isinstance(vector, np.ndarray) else list(vector)
 
         results = col.search(vec_list, top_k=top_k)
 
         if filters:
-            filtered = []
-            for r in results:
-                match = True
-                meta = r.get("metadata", {})
-                if not isinstance(meta, dict):
-                    meta = {}
-                for k, v in filters.items():
-                    if r.get(k) != v and meta.get(k) != v:
-                        match = False
-                        break
-                if match:
-                    filtered.append(r)
-            return filtered
+            return [r for r in results if _matches_filters(r, filters)]
         return results
 
     def delete(self, collection: str, key: str | list[str]) -> int:
@@ -306,23 +386,8 @@ class MockVectorStore:
         if n == 0:
             return []
 
-        ids: list[str] = []
-        items: list[dict[str, Any]] = []
         now = datetime.now(UTC).isoformat()
-        for i in range(n):
-            rid = str(uuid.uuid4())
-            ids.append(rid)
-            meta: dict[str, Any] = metadata[i] if i < len(metadata) else {}
-            item: dict[str, Any] = {
-                "id": rid,
-                "vector": vectors[i].tolist(),
-                "metadata": meta,
-                "created_at": now,
-            }
-            # Merge metadata fields into top-level for searchability
-            item.update(meta)
-            items.append(item)
-
+        ids, items = _build_insert_items(vectors, metadata, now)
         self.add(collection, items)
 
         if n > 0 and vectors.shape[1] > self._embedding_dim:
@@ -384,38 +449,7 @@ class MockVectorStore:
         """
         # Obtener resultados vectoriales
         results = self.search(collection, query_vector, top_k=top_k * 3)
-
-        kw_lower = keyword_filter.lower()
-
-        def _keyword_score(item: dict[str, Any]) -> float:
-            meta = item.get("metadata", {})
-            if not isinstance(meta, dict):
-                meta = {}
-            fields_to_check = [
-                str(meta.get("domain", "")),
-                str(meta.get("title", "")),
-                str(meta.get("chunk", "")),
-                " ".join(meta.get("tags", [])),
-            ]
-            text = " ".join(fields_to_check).lower()
-            return 1.0 if kw_lower in text else 0.0
-
-        for item in results:
-            item["_keyword_bonus"] = _keyword_score(item)
-            score = item.get("score", 0.0)
-            bonus = item["_keyword_bonus"]
-            item["combined_score"] = 0.7 * score + 0.3 * bonus
-
-        reranked = sorted(
-            results,
-            key=lambda x: x.get("combined_score", 0.0),
-            reverse=True,
-        )
-
-        # Limpiar campos internos
-        for item in reranked:
-            item.pop("_keyword_bonus", None)
-
+        reranked = _rerank_hybrid(results, keyword_filter.lower())
         return reranked[:top_k]
 
     def update_records(
@@ -442,20 +476,7 @@ class MockVectorStore:
             raise ValueError(
                 f"Collection '{collection}' not found in memory store."
             )
-
-        count = 0
-        now = datetime.now(UTC).isoformat()
-        for item in col.items.values():
-            match = all(
-                item.metadata.get(k) == v
-                for k, v in filters.items()
-            )
-            if match:
-                item.metadata.update(updates)
-                item.metadata["updated_at"] = now
-                count += 1
-
-        return count
+        return _apply_record_updates(col, filters, updates)
 
     def delete_collection(self, name: str) -> None:
         """Eliminar una coleccion completa.

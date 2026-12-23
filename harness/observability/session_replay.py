@@ -47,6 +47,33 @@ ROLE_LABELS = {
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 
 
+def _parse_log_lines(raw_text: str) -> list[dict[str, Any]]:
+    """Parsea lineas JSON de log ignorando las lineas invalidas.
+
+    Args:
+        raw_text: Contenido completo del archivo de log.
+
+    Returns:
+        Lista de records dict validos encontrados en el texto.
+    """
+    records: list[dict[str, Any]] = []
+    for raw in raw_text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            logger.debug(
+                "SessionReplay: linea no-JSON ignorada: %s (%s)",
+                line[:60], exc,
+            )
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
 def dedupe_keep_last(
     events: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -194,7 +221,6 @@ class SessionReplay:
                 path,
             )
             return []
-        records: list[dict[str, Any]] = []
         try:
             raw_text = path.read_text(encoding="utf-8")
         except OSError as exc:
@@ -203,21 +229,7 @@ class SessionReplay:
                 path, exc,
             )
             return []
-        for raw in raw_text.splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as exc:
-                logger.debug(
-                    "SessionReplay: linea no-JSON ignorada: %s (%s)",
-                    line[:60], exc,
-                )
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-        return records
+        return _parse_log_lines(raw_text)
 
     @staticmethod
     def _record_matches(record: dict[str, Any], session_id: str) -> bool:

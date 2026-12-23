@@ -84,10 +84,8 @@ class FederatedTask:
 
     @staticmethod
     def create(
-        origin_project: str,
-        target_project: str,
-        skill_id: str,
-        prompt: str,
+        origin_project: str, target_project: str,
+        skill_id: str, prompt: str,
     ) -> FederatedTask:
         """Crea una tarea en estado SUBMITTED con UUID nuevo.
 
@@ -104,18 +102,7 @@ class FederatedTask:
             ValueError: si algún campo textual es vacío
                 (WHAT vacío / WHY contrato / WHERE argumento).
         """
-        for arg_name, value in (
-            ("origin_project", origin_project),
-            ("target_project", target_project),
-            ("skill_id", skill_id),
-            ("prompt", prompt),
-        ):
-            if not value or not str(value).strip():
-                raise ValueError(
-                    f"ValueError: '{arg_name}' está vacío. WHY: una tarea "
-                    "federada sin origen/destino/skill/prompt no es "
-                    "ejecutable ni auditable. WHERE: FederatedTask.create."
-                )
+        _validate_task_fields(origin_project, target_project, skill_id, prompt)
         return FederatedTask(
             task_id=uuid.uuid4().hex[:12],
             origin_project=origin_project.strip(),
@@ -138,24 +125,66 @@ class FederatedTask:
                 no es válida según A2A (WHAT ilegal / WHY lifecycle /
                 WHERE transición actual→nueva).
         """
-        if self.state.is_terminal:
-            raise ValueError(
-                f"ValueError: transición desde estado terminal "
-                f"'{self.state.value}'. WHY: los estados terminales "
-                "(completed/failed/canceled) no admiten cambios. WHERE: "
-                f"tarea {self.task_id} ({self.state.value}→{new_state.value})."
-            )
-        if new_state not in _ALLOWED_TRANSITIONS[self.state]:
-            raise ValueError(
-                f"ValueError: transición ilegal "
-                f"'{self.state.value}'→'{new_state.value}'. WHY: el lifecycle "
-                "A2A solo permite transiciones declaradas. WHERE: tarea "
-                f"{self.task_id}."
-            )
+        _check_transition(self.task_id, self.state, new_state)
         return replace(
-            self,
-            state=new_state,
-            updated_at=datetime.now(UTC).isoformat(),
+            self, state=new_state, updated_at=datetime.now(UTC).isoformat(),
+        )
+
+
+def _validate_task_fields(
+    origin_project: str, target_project: str, skill_id: str, prompt: str
+) -> None:
+    """Valida que los campos textuales de la tarea no esten vacios.
+
+    Args:
+        origin_project: Proyecto solicitante.
+        target_project: Proyecto ejecutor.
+        skill_id: Skill invocada.
+        prompt: Instruccion para el agente destino.
+
+    Raises:
+        ValueError: Si algun campo es vacio o solo espacios.
+    """
+    for arg_name, value in (
+        ("origin_project", origin_project),
+        ("target_project", target_project),
+        ("skill_id", skill_id),
+        ("prompt", prompt),
+    ):
+        if not value or not str(value).strip():
+            raise ValueError(
+                f"ValueError: '{arg_name}' está vacío. WHY: una tarea "
+                "federada sin origen/destino/skill/prompt no es "
+                "ejecutable ni auditable. WHERE: FederatedTask.create."
+            )
+
+
+def _check_transition(
+    task_id: str, state: TaskState, new_state: TaskState
+) -> None:
+    """Valida que la transicion de estado sea legal segun el lifecycle A2A.
+
+    Args:
+        task_id: ID de la tarea que transiciona.
+        state: Estado actual.
+        new_state: Estado destino.
+
+    Raises:
+        ValueError: Si el estado actual es terminal o la transicion no es legal.
+    """
+    if state.is_terminal:
+        raise ValueError(
+            f"ValueError: transición desde estado terminal "
+            f"'{state.value}'. WHY: los estados terminales "
+            "(completed/failed/canceled) no admiten cambios. WHERE: "
+            f"tarea {task_id} ({state.value}→{new_state.value})."
+        )
+    if new_state not in _ALLOWED_TRANSITIONS[state]:
+        raise ValueError(
+            f"ValueError: transición ilegal "
+            f"'{state.value}'→'{new_state.value}'. WHY: el lifecycle "
+            "A2A solo permite transiciones declaradas. WHERE: tarea "
+            f"{task_id}."
         )
 
 
@@ -331,23 +360,37 @@ class TaskStore:
             ValueError: si el estado persistido es desconocido
                 (WHAT corrupto / WHY enum estricto / WHERE archivo).
         """
-        try:
-            state = TaskState(str(data.get("state")))
-        except ValueError as exc:
-            raise ValueError(
-                f"ValueError: estado desconocido '{data.get('state')}'. WHY: "
-                "el store solo acepta estados del lifecycle A2A. WHERE: "
-                "TaskStore._deserialize."
-            ) from exc
         return FederatedTask(
             task_id=str(data["task_id"]),
             origin_project=str(data["origin_project"]),
             target_project=str(data["target_project"]),
             skill_id=str(data["skill_id"]),
             prompt=str(data["prompt"]),
-            state=state,
+            state=TaskStore._parse_state(data),
             created_at=str(data["created_at"]),
             updated_at=str(data["updated_at"]),
             artifacts=tuple(str(a) for a in data.get("artifacts", [])),
             error=str(data.get("error", "")),
         )
+
+    @staticmethod
+    def _parse_state(data: dict[str, object]) -> TaskState:
+        """Convierte el estado persistido en enum TaskState.
+
+        Args:
+            data: Dict persistido de la tarea.
+
+        Returns:
+            Estado del lifecycle A2A.
+
+        Raises:
+            ValueError: Si el estado persistido es desconocido.
+        """
+        try:
+            return TaskState(str(data.get("state")))
+        except ValueError as exc:
+            raise ValueError(
+                f"ValueError: estado desconocido '{data.get('state')}'. WHY: "
+                "el store solo acepta estados del lifecycle A2A. WHERE: "
+                "TaskStore._deserialize."
+            ) from exc

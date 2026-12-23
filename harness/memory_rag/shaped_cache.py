@@ -20,7 +20,7 @@ import hashlib
 import logging
 from collections import OrderedDict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from harness.memory_rag.semantic_cache import (
     DEFAULT_SIMILARITY_THRESHOLD,
@@ -28,6 +28,49 @@ from harness.memory_rag.semantic_cache import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _prompt_hash(prompt: str) -> str:
+    """Calcula el hash MD5 del prompt usado como clave LRU.
+
+    Args:
+        prompt: Prompt original.
+
+    Returns:
+        Digest hexadecimal MD5.
+    """
+    return hashlib.md5(prompt.encode(), usedforsecurity=False).hexdigest()
+
+
+def _result_is_expired(result: dict[str, Any], ttl_sec: float) -> bool:
+    """Indica si el timestamp del resultado excede el TTL configurado.
+
+    Args:
+        result: Resultado cacheado con posible clave ``timestamp``.
+        ttl_sec: Tiempo de vida maximo en segundos.
+
+    Returns:
+        True si el resultado expiro.
+    """
+    ts = result.get("timestamp", 0)
+    if isinstance(ts, str):
+        try:
+            ts = datetime.fromisoformat(ts).timestamp()
+        except (ValueError, TypeError):
+            ts = 0
+    return bool(ts and (datetime.now(UTC).timestamp() - ts > ttl_sec))
+
+
+def _compact_result_if_needed(result: dict[str, Any], context_window: int) -> None:
+    """Compacta la respuesta si excede la mitad de la ventana de contexto.
+
+    Args:
+        result: Resultado cacheado a modificar in-place.
+        context_window: Ventana de contexto actual en tokens.
+    """
+    if len(str(result)) > context_window // 2:
+        result["response"] = result.get("response", "")[:context_window // 4]
+        result["_compacted"] = True
 
 
 class ShapedCache:
@@ -77,9 +120,7 @@ class ShapedCache:
         return self._hit_count / max(total, 1)
 
     def get_shaped(
-        self,
-        prompt: str,
-        threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
+        self, prompt: str, threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
         context_window: int | None = None,
     ) -> dict[str, Any] | None:
         """Obtener respuesta del cache con forma activa.
@@ -96,41 +137,45 @@ class ShapedCache:
         Returns:
             Respuesta cacheada o None.
         """
-        result = self._cache.get(prompt, threshold=threshold)
+        result = cast("dict[str, Any] | None", self._cache.get(prompt, threshold=threshold))
         if result is None:
             self._miss_count += 1
             return None
-
         self._hit_count += 1
-        prompt_hash = hashlib.md5(prompt.encode(), usedforsecurity=False).hexdigest()
+        prompt_hash = _prompt_hash(prompt)
+        self._touch_lru(prompt_hash)
+        if not self._accept_fresh(result, prompt_hash):
+            return None
+        if context_window is not None:
+            _compact_result_if_needed(result, context_window)
+        return result
 
-        # Refrescar LRU
+    def _touch_lru(self, prompt_hash: str) -> None:
+        """Refresca el timestamp y la posicion MRU de una entrada LRU.
+
+        Args:
+            prompt_hash: Clave de la entrada.
+        """
         self._lru[prompt_hash] = datetime.now(UTC).timestamp()
         self._lru.move_to_end(prompt_hash)
 
-        # Verificar TTL
-        ts = result.get("timestamp", 0)
-        if isinstance(ts, str):
-            try:
-                ts = datetime.fromisoformat(ts).timestamp()
-            except (ValueError, TypeError):
-                ts = 0
-        if ts and (datetime.now(UTC).timestamp() - ts > self._ttl_sec):
-            self._lru.pop(prompt_hash, None)
-            return None
+    def _accept_fresh(self, result: dict[str, Any], prompt_hash: str) -> bool:
+        """Verifica TTL; si expiro elimina la entrada del LRU.
 
-        # Compactar si contexto ajustado
-        if context_window is not None and len(str(result)) > context_window // 2:
-            result["response"] = result.get("response", "")[:context_window // 4]
-            result["_compacted"] = True
+        Args:
+            result: Resultado cacheado.
+            prompt_hash: Clave de la entrada.
 
-        return result
+        Returns:
+            True si la entrada sigue vigente.
+        """
+        if not _result_is_expired(result, self._ttl_sec):
+            return True
+        self._lru.pop(prompt_hash, None)
+        return False
 
     def set_shaped(
-        self,
-        prompt: str,
-        response: str,
-        metadata: dict[str, Any] | None = None,
+        self, prompt: str, response: str, metadata: dict[str, Any] | None = None,
         token_cost: int = 0,
     ) -> str:
         """Almacenar respuesta en cache con forma activa.
@@ -146,7 +191,7 @@ class ShapedCache:
         Returns:
             Hash del prompt almacenado.
         """
-        prompt_hash = hashlib.md5(prompt.encode(), usedforsecurity=False).hexdigest()
+        prompt_hash = _prompt_hash(prompt)
         self._lru[prompt_hash] = datetime.now(UTC).timestamp()
         meta = {
             "token_cost": token_cost,
@@ -154,8 +199,11 @@ class ShapedCache:
             **(metadata or {}),
         }
         result = self._cache.set(prompt, response, metadata=meta)
+        self._evict_lru_overflow()
+        return result
 
-        # LRU eviction si excede max_tokens
+    def _evict_lru_overflow(self) -> None:
+        """Aplica LRU eviction mientras los tokens superen ``max_tokens``."""
         total_tokens = sum(
             meta.get("token_cost", 100) for _, meta in self._cache._entries.items()
             if hasattr(self._cache, "_entries")
@@ -164,8 +212,6 @@ class ShapedCache:
             oldest, _ = self._lru.popitem(last=False)
             self._cache.delete(oldest)
             total_tokens -= 100
-
-        return result
 
     def clear_expired(self) -> int:
         """Limpiar entradas expiradas por TTL.

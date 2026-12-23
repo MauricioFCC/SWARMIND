@@ -79,35 +79,26 @@ class _NormalizationMixin:
         Returns:
             Texto con stop words eliminadas.
         """
-        lines = text.split("\n")
-        result_lines: list[str] = []
-
-        for line in lines:
-            stripped = line.strip()
-            if not stripped:
-                result_lines.append(line)
-                continue
-
-            # Verificar si la linea contiene palabras clave preservadas
-            if self._has_preserved_keywords(stripped):
-                result_lines.append(line)
-                continue
-
-            # Verificar si la linea parece codigo o estructura
-            if self._looks_like_code(stripped):
-                result_lines.append(line)
-                continue
-
-            # Filtrar stop words
-            words = stripped.split()
-            filtered = [w for w in words if w.lower().strip(".,;:!?()[]{}'\"") not in STOP_WORDS]
-
-            if filtered:
-                result_lines.append(" ".join(filtered))
-            else:
-                result_lines.append(line)  # Preservar linea original si todo se filtro
-
+        result_lines = [self._filter_stop_word_line(line) for line in text.split("\n")]
         return "\n".join(result_lines)
+
+    def _filter_stop_word_line(self, line: str) -> str:
+        """Filtra stop words de una linea preservando codigo y claves.
+
+        Args:
+            line: Linea original del texto.
+
+        Returns:
+            Linea filtrada o la original si debe preservarse intacta.
+        """
+        stripped = line.strip()
+        if not stripped:
+            return line
+        if self._has_preserved_keywords(stripped) or self._looks_like_code(stripped):
+            return line
+        words = stripped.split()
+        filtered = [w for w in words if w.lower().strip(".,;:!?()[]{}'\"") not in STOP_WORDS]
+        return " ".join(filtered) if filtered else line
 
     def _aggressive_extractive(self, text: str) -> str:
         """
@@ -126,36 +117,33 @@ class _NormalizationMixin:
         Returns:
             Texto comprimido agresivamente.
         """
-        lines = text.split("\n")
-        result: list[str] = []
-
         # Eliminar lineas de logging
         log_pattern = re.compile(
             r'^\s*(DEBUG|INFO|WARN(ING)?|ERROR|TRACE)\s*(\[.*?\])?\s*:',
             re.IGNORECASE,
         )
-
-        for line in lines:
-            stripped = line.strip()
-            if not stripped:
-                continue
-
-            # Eliminar lineas de logging
-            if log_pattern.match(stripped):
-                continue
-
-            # Eliminar lineas que son solo separadores decorativos
-            if re.match(r'^[=\-#*\s]{10,}$', stripped):
-                continue
-
-            # Acortar lineas largas a primeras 3 palabras si tienen baja densidad
-            word_count = len(stripped.split())
-            if word_count > 15 and not self._has_verb(stripped):
-                # Mantener solo primeras 8 palabras
-                short = " ".join(stripped.split()[:8])
-                result.append(short)
-                continue
-
-            result.append(line)
-
+        result: list[str] = []
+        for line in text.split("\n"):
+            kept = self._aggressive_keep_line(line, log_pattern)
+            if kept is not None:
+                result.append(kept)
         return "\n".join(result)
+
+    def _aggressive_keep_line(self, line: str, log_pattern: re.Pattern[str]) -> str | None:
+        """Decide si una linea sobrevive a la compresion agresiva.
+
+        Args:
+            line: Linea original del texto.
+            log_pattern: Patron compilado de lineas de logging.
+
+        Returns:
+            Linea a conservar (posiblemente acortada) o ``None`` si se elimina.
+        """
+        stripped = line.strip()
+        if not stripped or log_pattern.match(stripped):
+            return None
+        if re.match(r'^[=\-#*\s]{10,}$', stripped):
+            return None
+        if len(stripped.split()) > 15 and not self._has_verb(stripped):
+            return " ".join(stripped.split()[:8])
+        return line

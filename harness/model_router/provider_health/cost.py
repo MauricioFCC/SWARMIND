@@ -11,6 +11,7 @@ MultiAPIProvider) para acceder a sus atributos internos.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 logger = logging.getLogger("harness.model_router.provider_health")
 
@@ -88,6 +89,31 @@ def set_budget(self, project: str, limit: float, alert_threshold: float = 0.8) -
     planificados.
     WHERE: set_budget en MultiAPIProvider.
     """
+    _validate_budget_args(limit, alert_threshold)
+    with self._lock:
+        from harness.model_router.multi_provider import BudgetLimit
+        existing = self._budgets.get(project)
+        if existing is not None:
+            _update_budget(existing, project, limit, alert_threshold)
+            return
+        self._budgets[project] = BudgetLimit(limit=limit, alert_threshold=alert_threshold)
+        logger.info(
+            "Budget creado para '%s': $%.2f (threshold=%.0f%%). "
+            "WHERE: set_budget",
+            project, limit, alert_threshold * 100,
+        )
+
+
+def _validate_budget_args(limit: float, alert_threshold: float) -> None:
+    """Valida límite positivo y umbral de alerta dentro de [0, 1].
+
+    Args:
+        limit: Límite máximo en USD.
+        alert_threshold: Fracción del límite para alertar.
+
+    Raises:
+        ValueError: Si limit <= 0 o alert_threshold fuera de [0, 1].
+    """
     if limit <= 0:
         raise ValueError(
             f"Budget limit debe ser > 0, recibido {limit}. "
@@ -101,27 +127,25 @@ def set_budget(self, project: str, limit: float, alert_threshold: float = 0.8) -
             "WHERE: set_budget"
         )
 
-    with self._lock:
-        from harness.model_router.multi_provider import BudgetLimit
-        if project in self._budgets:
-            existing = self._budgets[project]
-            existing.limit = limit
-            existing.alert_threshold = alert_threshold
-            logger.info(
-                "Budget actualizado para '%s': $%.2f (threshold=%.0f%%). "
-                "WHERE: set_budget",
-                project, limit, alert_threshold * 100,
-            )
-        else:
-            self._budgets[project] = BudgetLimit(
-                limit=limit,
-                alert_threshold=alert_threshold,
-            )
-            logger.info(
-                "Budget creado para '%s': $%.2f (threshold=%.0f%%). "
-                "WHERE: set_budget",
-                project, limit, alert_threshold * 100,
-            )
+
+def _update_budget(
+    budget: Any, project: str, limit: float, alert_threshold: float
+) -> None:
+    """Actualiza un presupuesto existente y registra el cambio.
+
+    Args:
+        budget: Instancia ``BudgetLimit`` existente.
+        project: Identificador del proyecto.
+        limit: Nuevo límite máximo en USD.
+        alert_threshold: Nuevo umbral de alerta.
+    """
+    budget.limit = limit
+    budget.alert_threshold = alert_threshold
+    logger.info(
+        "Budget actualizado para '%s': $%.2f (threshold=%.0f%%). "
+        "WHERE: set_budget",
+        project, limit, alert_threshold * 100,
+    )
 
 def check_budget(self, project: str) -> tuple[float, float, bool]:
     """Verifica el estado del presupuesto de un proyecto.

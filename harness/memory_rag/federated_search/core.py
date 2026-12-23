@@ -59,53 +59,73 @@ class FederatedVectorSearch(_SearchMixin, _RerankMixin):
         cache_ttl: float = DEFAULT_CACHE_TTL_SEC,
         embedding_dim: int = DEFAULT_EMBEDDING_DIM,
     ) -> None:
-        """Inicializa el buscador federado con los backends especificados.
+        """Inicializa el buscador federado.
 
         Args:
-            backends: Dict nombre -> instancia VectorStoreAdapter.
-                Si es None, se crean backends por defecto (LanceDB, Chroma, Qdrant)
-                con configuracion local estandar.
-            mmr_lambda: Factor lambda para MMR re-ranking.
-                0.0 = solo relevancia (sin diversidad).
-                1.0 = solo diversidad (sin relevancia).
-                Default: 0.5 (balance).
-            cache_max_size: Numero maximo de entradas en cache.
-            cache_ttl: Tiempo de vida en segundos de entradas en cache.
-            embedding_dim: Dimension de los vectores de embedding.
+            backends: Mapa nombre -> adaptador; None crea defaults.
+            mmr_lambda: Factor MMR en [0.0, 1.0].
+            cache_max_size: Maximo de entradas del cache.
+            cache_ttl: TTL del cache en segundos.
+            embedding_dim: Dimension de los embeddings.
 
         Raises:
             ValueError: Si mmr_lambda no esta en [0.0, 1.0].
+        """
+        self._validate_mmr_lambda(mmr_lambda)
+        self._configure_backends(backends, mmr_lambda, embedding_dim)
+        self._cache = PerformanceCache(max_size=cache_max_size, ttl=cache_ttl)
+        self._executor = ThreadPoolExecutor(
+            max_workers=max(1, len(self._backends)),
+            thread_name_prefix="federated_search",
+        )
+        self._stats = self._initial_stats(mmr_lambda)
+        self._log_init(mmr_lambda, cache_max_size, cache_ttl)
+
+    @staticmethod
+    def _validate_mmr_lambda(mmr_lambda: float) -> None:
+        """Valida que el factor lambda de MMR este en [0.0, 1.0].
+
+        Args:
+            mmr_lambda: Factor lambda a validar.
+
+        Raises:
+            ValueError: Si el factor esta fuera del rango permitido.
         """
         if not 0.0 <= mmr_lambda <= 1.0:
             raise ValueError(
                 f"mmr_lambda debe estar entre 0.0 y 1.0, recibido: {mmr_lambda}"
             )
 
+    def _configure_backends(
+        self,
+        backends: dict[str, VectorStoreAdapter] | None,
+        mmr_lambda: float,
+        embedding_dim: int,
+    ) -> None:
+        """Configura parametros, deteccion de colapso y backends iniciales.
+
+        Args:
+            backends: Mapa nombre -> adaptador o None para defaults.
+            mmr_lambda: Factor lambda de MMR.
+            embedding_dim: Dimension de los embeddings.
+        """
         self._mmr_lambda = mmr_lambda
         self._embedding_dim = embedding_dim
-
-        # Detectar si colapsar a 1 backend en single-harness
         self._collapse_backends: bool = False
         self._detect_collapse()
-
-        # Inicializar backends
         self._backends: dict[str, VectorStoreAdapter] = {}
         self._init_backends(backends)
 
-        # Cache de resultados recientes
-        self._cache = PerformanceCache(
-            max_size=cache_max_size,
-            ttl=cache_ttl,
-        )
+    def _initial_stats(self, mmr_lambda: float) -> dict[str, Any]:
+        """Construye las estadisticas iniciales del buscador.
 
-        # Pool de threads para busqueda paralela (min 1, incluso sin backends)
-        self._executor = ThreadPoolExecutor(
-            max_workers=max(1, len(self._backends)),
-            thread_name_prefix="federated_search",
-        )
+        Args:
+            mmr_lambda: Factor lambda de MMR.
 
-        # Estadisticas acumuladas
-        self._stats: dict[str, Any] = {
+        Returns:
+            Dict de estadisticas acumuladas en cero.
+        """
+        return {
             "total_requests": 0,
             "cache_hits": 0,
             "cache_misses": 0,
@@ -115,6 +135,14 @@ class FederatedVectorSearch(_SearchMixin, _RerankMixin):
             "mmr_lambda": mmr_lambda,
         }
 
+    def _log_init(self, mmr_lambda: float, cache_max_size: int, cache_ttl: float) -> None:
+        """Registra la configuracion inicial del buscador.
+
+        Args:
+            mmr_lambda: Factor lambda de MMR.
+            cache_max_size: Maximo de entradas del cache.
+            cache_ttl: TTL del cache en segundos.
+        """
         logger.info(
             "FederatedVectorSearch inicializado con %d backends: %s, "
             "mmr_lambda=%.2f, cache=%d/%ds",
@@ -164,77 +192,98 @@ class FederatedVectorSearch(_SearchMixin, _RerankMixin):
             backends: Dict nombre -> adaptador o None para usar defaults.
                 Si se pasa un dict vacio explicito, se respeta (sin backends).
         """
-        if backends is not None:
-            if not backends:
-                # Dict vacio explicito: respetar decision del usuario
-                logger.info(
-                    "No se configuraron backends (dict vacio explicito). "
-                    "Las busquedas retornaran listas vacias hasta que se "
-                    "agreguen backends. WHERE: FederatedVectorSearch._init_backends"
-                )
-                return
-
-            # Validar que todos sean VectorStoreAdapter
-            valid_count = 0
-            for name, adapter in backends.items():
-                if not isinstance(adapter, VectorStoreAdapter):
-                    logger.warning(
-                        "Backend '%s' no es VectorStoreAdapter, se omite. "
-                        "Tipo recibido: %s. WHERE: FederatedVectorSearch._init_backends",
-                        name, type(adapter).__name__,
-                    )
-                    continue
-                self._backends[name] = adapter
-                valid_count += 1
-
-            if valid_count == 0:
-                logger.warning(
-                    "Ningun backend valido en la configuracion proporcionada. "
-                    "WHERE: FederatedVectorSearch._init_backends. "
-                    "Se crearan backends por defecto."
-                )
-                self._create_default_backends()
+        if backends is None:
+            self._create_default_backends()
             return
+        if not backends:
+            logger.info(
+                "No se configuraron backends (dict vacio explicito). "
+                "Las busquedas retornaran listas vacias hasta que se "
+                "agreguen backends. WHERE: FederatedVectorSearch._init_backends"
+            )
+            return
+        valid_count = self._register_valid_backends(backends)
+        if valid_count == 0:
+            logger.warning(
+                "Ningun backend valido en la configuracion proporcionada. "
+                "WHERE: FederatedVectorSearch._init_backends. "
+                "Se crearan backends por defecto."
+            )
+            self._create_default_backends()
 
-        self._create_default_backends()
+    def _register_valid_backends(
+        self, backends: dict[str, VectorStoreAdapter]
+    ) -> int:
+        """Registra adaptadores validos y cuenta cuantos se aceptaron.
+
+        Args:
+            backends: Dict nombre -> adaptador candidato.
+
+        Returns:
+            Numero de adaptadores validos registrados.
+        """
+        valid_count = 0
+        for name, adapter in backends.items():
+            if not isinstance(adapter, VectorStoreAdapter):
+                logger.warning(
+                    "Backend '%s' no es VectorStoreAdapter, se omite. "
+                    "Tipo recibido: %s. WHERE: FederatedVectorSearch._init_backends",
+                    name, type(adapter).__name__,
+                )
+                continue
+            self._backends[name] = adapter
+            valid_count += 1
+        return valid_count
 
     def _create_default_backends(self) -> None:
         """Crea los backends por defecto (LanceDB, Chroma, Qdrant).
 
-        Si estamos en un entorno single-harness (runtime detectado),
-        colapsa a solo 1 backend (LanceDB) para reducir overhead.
-        En multi-harness usa los 3 backends para federacion completa.
+        En single-harness colapsa a solo LanceDB; cada backend usa
+        configuracion local estandar y los fallos se omiten con warning.
+        """
+        for name, backend_type, kwargs in self._default_backend_configs():
+            self._add_default_backend(name, backend_type, kwargs)
 
-        Cada backend se crea con configuracion local estandar.
-        Si un backend falla al crear, se omite con un warning.
+    def _default_backend_configs(self) -> list[tuple[str, str, dict[str, Any]]]:
+        """Lista de configuraciones (nombre, tipo, kwargs) por defecto.
+
+        Returns:
+            Configuraciones segun el runtime (1 o 3 backends).
         """
         if self._collapse_backends:
-            configs: list[tuple[str, str, dict[str, Any]]] = [
-                ("lancedb", "lancedb", {"db_path": "data/lancedb"}),
-            ]
             logger.info(
                 "FederatedSearch: colapsado a 1 backend (LanceDB) "
                 "por single-harness runtime",
             )
-        else:
-            configs = [
-                ("lancedb", "lancedb", {"db_path": "data/lancedb"}),
-                ("chroma", "chroma", {"db_path": "data/chromadb"}),
-                ("qdrant", "qdrant", {"location": ":memory:"}),
-            ]
-        for name, backend_type, kwargs in configs:
-            try:
-                adapter = create_vector_store(backend_type, **kwargs)
-                self._backends[name] = adapter
-                logger.debug(
-                    "Backend por defecto creado: %s (%s)",
-                    name, backend_type,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "No se pudo crear backend '%s' (%s): %s. "
-                    "WHY: dependencia no instalada o fallo de conexion. "
-                    "WHERE: FederatedVectorSearch._create_default_backends. "
-                    "El sistema seguira funcionando con los backends disponibles.",
-                    name, backend_type, exc,
-                )
+            return [("lancedb", "lancedb", {"db_path": "data/lancedb"})]
+        return [
+            ("lancedb", "lancedb", {"db_path": "data/lancedb"}),
+            ("chroma", "chroma", {"db_path": "data/chromadb"}),
+            ("qdrant", "qdrant", {"location": ":memory:"}),
+        ]
+
+    def _add_default_backend(
+        self, name: str, backend_type: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Crea y registra un backend por defecto, omitiendo fallos con warning.
+
+        Args:
+            name: Nombre logico del backend.
+            backend_type: Tipo pasado a ``create_vector_store``.
+            kwargs: Argumentos de creacion del backend.
+        """
+        try:
+            adapter = create_vector_store(backend_type, **kwargs)
+            self._backends[name] = adapter
+            logger.debug(
+                "Backend por defecto creado: %s (%s)",
+                name, backend_type,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "No se pudo crear backend '%s' (%s): %s. "
+                "WHY: dependencia no instalada o fallo de conexion. "
+                "WHERE: FederatedVectorSearch._create_default_backends. "
+                "El sistema seguira funcionando con los backends disponibles.",
+                name, backend_type, exc,
+            )

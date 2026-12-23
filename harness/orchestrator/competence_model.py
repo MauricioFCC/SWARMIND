@@ -187,20 +187,44 @@ class CompetenceModel:
         Raises:
             ValueError: Si la skill es desconocida.
         """
+        self._require_known_skill(skill)
+        return self._sample_best_agent(skill, cost_weight, costs or {})
+
+    def _require_known_skill(self, skill: str) -> None:
+        """Valida que la skill exista en el modelo.
+
+        Args:
+            skill: Skill solicitada.
+
+        Raises:
+            ValueError: Si la skill es desconocida (WHAT+WHY+WHERE).
+        """
         if skill not in self._skills:
             raise ValueError(
                 f"WHAT: skill desconocida: {skill!r}. "
                 f"WHY: el modelo solo conoce {list(self._skills)}. "
                 "WHERE: CompetenceModel.select"
             )
-        costs = costs or {}
+
+    def _sample_best_agent(
+        self, skill: str, cost_weight: float, costs: dict[str, float]
+    ) -> str:
+        """Elige el agente con mejor muestra Thompson menos penalizacion.
+
+        Args:
+            skill: Skill a ejecutar.
+            cost_weight: Lambda de penalizacion de costo.
+            costs: Costo por agente.
+
+        Returns:
+            Agente seleccionado.
+        """
         best_agent = self._agents[0]
         best_score = -1.0e18
         for agent in self._agents:
             state = self._posterior[agent, skill]
             sample = self._rng.betavariate(state[0], state[1])
-            penalty = cost_weight * costs.get(agent, 0.0)
-            score = sample - penalty
+            score = sample - cost_weight * costs.get(agent, 0.0)
             if score > best_score:
                 best_score = score
                 best_agent = agent

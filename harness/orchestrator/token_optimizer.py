@@ -37,6 +37,35 @@ class OutputFormat(str, Enum):
     FREE_TEXT = "free_text"       # Sin estructura (baseline)
 
 
+def _format_lines(
+    format: OutputFormat, schema: dict[str, Any] | None
+) -> list[str]:
+    """Genera las lineas de formato de salida segun el formato solicitado."""
+    if format == OutputFormat.JSON_SCHEMA and schema:
+        return [
+            "## Formato de Salida (JSON obligatorio)",
+            "Responde SOLO con JSON que cumpla este schema:",
+            "```json",
+            json.dumps(schema, indent=2, ensure_ascii=False),
+            "```",
+            "",
+            "NO incluyas explicaciones ni texto adicional fuera del JSON.",
+        ]
+    if format == OutputFormat.MARKDOWN:
+        return [
+            "## Formato de Salida",
+            "Responde con markdown estructurado:",
+            "- Usa ## para secciones principales",
+            "- Usa - para listas",
+            "- Usa `codigo` para terminos tecnicos",
+            "",
+        ]
+    return [
+        "## Formato de Salida",
+        "Responde de forma clara y concisa.",
+    ]
+
+
 def structured_prompt(
     instruction: str,
     schema: dict[str, Any] | None = None,
@@ -56,29 +85,9 @@ def structured_prompt(
         Prompt optimizado para ahorro de tokens.
     """
     lines = [instruction, ""]
-    
-    if format == OutputFormat.JSON_SCHEMA and schema:
-        lines.append("## Formato de Salida (JSON obligatorio)")
-        lines.append("Responde SOLO con JSON que cumpla este schema:")
-        lines.append("```json")
-        lines.append(json.dumps(schema, indent=2, ensure_ascii=False))
-        lines.append("```")
-        lines.append("")
-        lines.append("NO incluyas explicaciones ni texto adicional fuera del JSON.")
-    elif format == OutputFormat.MARKDOWN:
-        lines.append("## Formato de Salida")
-        lines.append("Responde con markdown estructurado:")
-        lines.append("- Usa ## para secciones principales")
-        lines.append("- Usa - para listas")
-        lines.append("- Usa `codigo` para terminos tecnicos")
-        lines.append("")
-    else:
-        lines.append("## Formato de Salida")
-        lines.append("Responde de forma clara y concisa.")
-    
+    lines.extend(_format_lines(format, schema))
     lines.append("")
     lines.append(f"(max tokens: {max_tokens})")
-    
     return "\n".join(lines)
 
 
@@ -123,6 +132,47 @@ class PipelineSchedule:
     parallel_steps: int = 0
 
 
+def _build_dependency_graph(
+    tasks: list[PipelineTask], task_map: dict[str, PipelineTask]
+) -> tuple[dict[str, set[str]], dict[str, int]]:
+    """Construye dependents e in_degree del DAG ignorando dependencias ausentes."""
+    dependents: dict[str, set[str]] = {t.id: set() for t in tasks}
+    in_degree: dict[str, int] = {t.id: 0 for t in tasks}
+    for t in tasks:
+        for dep in t.depends_on:
+            if dep in task_map:
+                dependents[dep].add(t.id)
+                in_degree[t.id] = in_degree.get(t.id, 0) + 1
+    return dependents, in_degree
+
+
+def _topological_levels(
+    tasks: list[PipelineTask],
+    task_map: dict[str, PipelineTask],
+    dependents: dict[str, set[str]],
+    in_degree: dict[str, int],
+) -> list[list[PipelineTask]]:
+    """Ordena tareas en niveles paralelos con Kahn y prioridad descendente."""
+    levels: list[list[PipelineTask]] = []
+    ready = [t.id for t in tasks if in_degree.get(t.id, 0) == 0]
+    # Ordenar por prioridad para que tareas importantes vayan primero
+    ready.sort(key=lambda tid: -task_map[tid].priority)
+    while ready:
+        current_level: list[PipelineTask] = []
+        next_ready: list[str] = []
+        for tid in ready:
+            current_level.append(task_map[tid])
+            for dep in dependents[tid]:
+                in_degree[dep] -= 1
+                if in_degree[dep] == 0:
+                    next_ready.append(dep)
+        levels.append(current_level)
+        # Ordenar siguiente nivel por prioridad
+        next_ready.sort(key=lambda tid: -task_map[tid].priority if tid in task_map else 0)
+        ready = next_ready
+    return levels
+
+
 def build_dag(tasks: list[PipelineTask]) -> PipelineSchedule:
     """
     Construir schedule de ejecucion paralela desde un DAG de tareas.
@@ -136,44 +186,11 @@ def build_dag(tasks: list[PipelineTask]) -> PipelineSchedule:
     Returns:
         Schedule con niveles de ejecucion paralela.
     """
-    # Construir grafo de dependencias
     task_map = {t.id: t for t in tasks}
-    dependents: dict[str, set[str]] = {t.id: set() for t in tasks}
-    in_degree: dict[str, int] = {t.id: 0 for t in tasks}
-    
-    for t in tasks:
-        for dep in t.depends_on:
-            if dep in task_map:
-                dependents[dep].add(t.id)
-                in_degree[t.id] = in_degree.get(t.id, 0) + 1
-    
-    # Topological sort con niveles paralelos (Kahn's algorithm)
-    levels: list[list[PipelineTask]] = []
-    ready = [t.id for t in tasks if in_degree.get(t.id, 0) == 0]
-    
-    # Ordenar por prioridad para que tareas importantes vayan primero
-    ready.sort(key=lambda tid: -task_map[tid].priority)
-    
-    while ready:
-        current_level: list[PipelineTask] = []
-        next_ready: list[str] = []
-        
-        for tid in ready:
-            current_level.append(task_map[tid])
-            for dep in dependents[tid]:
-                in_degree[dep] -= 1
-                if in_degree[dep] == 0:
-                    next_ready.append(dep)
-        
-        levels.append(current_level)
-        
-        # Ordenar siguiente nivel por prioridad
-        next_ready.sort(key=lambda tid: -task_map[tid].priority if tid in task_map else 0)
-        ready = next_ready
-    
+    dependents, in_degree = _build_dependency_graph(tasks, task_map)
+    levels = _topological_levels(tasks, task_map, dependents, in_degree)
     total_tokens = sum(t.estimated_tokens for t in tasks)
     max_parallel = max(len(level) for level in levels) if levels else 0
-    
     return PipelineSchedule(
         levels=levels,
         total_tokens=total_tokens,

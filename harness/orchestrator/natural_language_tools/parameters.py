@@ -34,26 +34,39 @@ class _ParametersMixin:
             Diccionario con parametros extraidos.
         """
         params: dict[str, Any] = {}
-
         for param_name in tool.parameters:
-            patterns = _PARAM_PATTERNS.get(param_name, [])
-            for pattern in patterns:
-                match = re.search(pattern, text, re.IGNORECASE)
-                if match:
-                    value = match.group(1).strip()
-                    if value:
-                        value = re.sub(r"\s+", " ", value).strip()
-                        if param_name == "max":
-                            try:
-                                value = int(value)
-                            except ValueError as exc:
-                                logger.debug(
-                                    "parameters: max=%r no es entero (%s); se ignora",
-                                    value,
-                                    exc,
-                                )
-                                continue
-                        params[param_name] = value
-                        break
-
+            value = self._extract_one_param(text, param_name)
+            if value is not None:
+                params[param_name] = value
         return params
+
+    def _extract_one_param(self, text: str, param_name: str) -> Any | None:
+        """Extrae un parametro concreto del texto segun sus patrones.
+
+        Args:
+            text: Texto del usuario.
+            param_name: Nombre del parametro a buscar.
+
+        Returns:
+            Valor normalizado del parametro o None si no hay match valido.
+        """
+        for pattern in _PARAM_PATTERNS.get(param_name, []):
+            match = re.search(pattern, text, re.IGNORECASE)
+            if not match:
+                continue
+            value = match.group(1).strip()
+            if not value:
+                continue
+            value = re.sub(r"\s+", " ", value).strip()
+            if param_name == "max":
+                try:
+                    value = int(value)
+                except ValueError as exc:
+                    logger.debug(
+                        "parameters: max=%r no es entero (%s); se ignora",
+                        value,
+                        exc,
+                    )
+                    continue
+            return value
+        return None

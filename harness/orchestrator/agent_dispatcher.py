@@ -206,6 +206,20 @@ class AgentDispatcher(_AgentDispatcherSkillsMixin):
                          Includes: session_id, plan_summary, current_level,
                          previous_results, communication_log.
         """
+        skill_result, context_result, messages = await self._gather_async_inputs(
+            agent_role, task_description, vector_store
+        )
+        result = self._build_dispatch_result(
+            agent_role, task_description, skill_result, context_result, messages
+        )
+        self._record_dispatch_telemetry(task_description, result["skill_context"])
+        self._attach_plan_context(result, plan_context)
+        return result
+
+    async def _gather_async_inputs(
+        self, agent_role: str, task_description: str, vector_store: Any | None
+    ) -> tuple[Any, Any, Any]:
+        """Lanza en paralelo skill, RAG y mensajes recientes via asyncio."""
         import asyncio
 
         from harness.memory_rag.context_assembler import ContextAssembler
@@ -223,12 +237,18 @@ class AgentDispatcher(_AgentDispatcherSkillsMixin):
         messages_task = asyncio.to_thread(
             bus.get_channel_history, f"@{agent_role}", 10
         )
-
         skill_result, context_result, messages = await asyncio.gather(
             skill_task, context_task, messages_task
         )
+        return skill_result, context_result, messages
 
-        result: dict[str, Any] = {
+    @staticmethod
+    def _build_dispatch_result(
+        agent_role: str, task_description: str,
+        skill_result: dict[str, Any] | None, context_result: Any, messages: Any,
+    ) -> dict[str, Any]:
+        """Construye el dict base de resultado de un dispatch asincrono."""
+        return {
             "agent": agent_role,
             "task": task_description,
             "used_skill": skill_result is not None,
@@ -238,23 +258,22 @@ class AgentDispatcher(_AgentDispatcherSkillsMixin):
             "reasoning_mode": "guided_by_skill" if skill_result else "from_scratch",
         }
 
-        self._record_dispatch_telemetry(
-            task_description, result["skill_context"]
-        )
-
-        # Incluir plan context si existe (Plan-and-Execute)
-        if plan_context:
-            result["execution_plan"] = {
-                "session_id": plan_context.get("session_id", ""),
-                "plan_summary": plan_context.get("plan_summary", ""),
-                "current_level": plan_context.get("current_level", []),
-                "previous_results": plan_context.get("previous_results", []),
-                "communication_log": plan_context.get("communication_log", []),
-                "is_complete": plan_context.get("is_complete", False),
-            }
-            result["reasoning_mode"] = "guided_by_plan"
-
-        return result
+    @staticmethod
+    def _attach_plan_context(
+        result: dict[str, Any], plan_context: dict[str, Any] | None
+    ) -> None:
+        """Incluye el plan de ejecucion en el resultado si existe."""
+        if not plan_context:
+            return
+        result["execution_plan"] = {
+            "session_id": plan_context.get("session_id", ""),
+            "plan_summary": plan_context.get("plan_summary", ""),
+            "current_level": plan_context.get("current_level", []),
+            "previous_results": plan_context.get("previous_results", []),
+            "communication_log": plan_context.get("communication_log", []),
+            "is_complete": plan_context.get("is_complete", False),
+        }
+        result["reasoning_mode"] = "guided_by_plan"
 
     async def dispatch_batch(
         self,

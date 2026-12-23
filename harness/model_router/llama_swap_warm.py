@@ -22,6 +22,23 @@ from harness.model_router.llama_swap_config import (
 logger = logging.getLogger("harness.model_router.llama_swap_manager")
 
 
+def _require_warm_model(model: str) -> None:
+    """Valida que el id del modelo a precargar no esté vacío.
+
+    Args:
+        model: Id del modelo.
+
+    Raises:
+        LlamaSwapError: Si ``model`` es vacío o solo espacios.
+    """
+    if not model.strip():
+        raise LlamaSwapError(
+            "WHAT: model vacio. "
+            "WHY: sin id no hay modelo que precargar. "
+            "WHERE: LlamaSwapManager.warm"
+        )
+
+
 class _LlamaSwapWarmMixin:
     """Precalentamiento, verificacion de swap y liberacion de VRAM."""
 
@@ -44,14 +61,8 @@ class _LlamaSwapWarmMixin:
         def ensure_running(self) -> bool: ...
 
     def warm(
-        self,
-        model: str,
-        *,
-        prompt_tokens: int | None = None,
-        model_ctx: int | None = None,
-        free_vram_mb: int | None = None,
-        footprint_mb: int | None = None,
-        unloadable_mb: int = 0,
+        self, model: str, *, prompt_tokens: int | None = None, model_ctx: int | None = None,
+        free_vram_mb: int | None = None, footprint_mb: int | None = None, unloadable_mb: int = 0,
     ) -> bool:
         """Precalienta un modelo forzando su carga (POST chat, 1 token).
 
@@ -78,12 +89,27 @@ class _LlamaSwapWarmMixin:
         Raises:
             LlamaSwapError: Si ``model`` esta vacio.
         """
-        if not model.strip():
-            raise LlamaSwapError(
-                "WHAT: model vacio. "
-                "WHY: sin id no hay modelo que precargar. "
-                "WHERE: LlamaSwapManager.warm"
-            )
+        return self._warm_impl(model, prompt_tokens, model_ctx, free_vram_mb, footprint_mb, unloadable_mb)
+
+    def _warm_impl(
+        self, model: str, prompt_tokens: int | None, model_ctx: int | None,
+        free_vram_mb: int | None, footprint_mb: int | None, unloadable_mb: int,
+    ) -> bool:
+        """Implementación de ``warm`` tras validar los parámetros.
+
+        Args:
+            model: Id del modelo a precargar.
+            prompt_tokens: Tokens estimados del prompt o None.
+            model_ctx: Ventana del modelo en tokens o None.
+            free_vram_mb: VRAM libre en MB o None.
+            footprint_mb: VRAM estimada del modelo o None.
+            unloadable_mb: VRAM liberable descargando residentes.
+        Returns:
+            True si el backend acepto la peticion; False si se rechazo.
+        Raises:
+            LlamaSwapError: Si ``model`` esta vacio.
+        """
+        _require_warm_model(model)
         if not self._governor.allow(model):
             logger.warning(
                 "llama_swap_manager: warm %s omitido (circuito abierto, sin reintento)", model
@@ -93,20 +119,28 @@ class _LlamaSwapWarmMixin:
             model, prompt_tokens, model_ctx, free_vram_mb, footprint_mb, unloadable_mb
         ):
             return False
+        return self._run_warm_slot(model)
+
+    def _run_warm_slot(self, model: str) -> bool:
+        """Toma el slot de inferencia y ejecuta el warm del backend.
+
+        Args:
+            model: Id del modelo a precargar.
+
+        Returns:
+            True si el backend acepto la peticion; False si no habia slot.
+        """
         with self._governor.slot() as held:
             if not held:
-                logger.warning("llama_swap_manager: warm %s sin slot (otra inferencia en curso)", model)
+                logger.warning(
+                    "llama_swap_manager: warm %s sin slot (otra inferencia en curso)", model
+                )
                 return False
             return self._warm_request(model)
 
     def _admit_or_reject(
-        self,
-        model: str,
-        prompt_tokens: int | None,
-        model_ctx: int | None,
-        free_vram_mb: int | None,
-        footprint_mb: int | None,
-        unloadable_mb: int,
+        self, model: str, prompt_tokens: int | None, model_ctx: int | None,
+        free_vram_mb: int | None, footprint_mb: int | None, unloadable_mb: int,
     ) -> bool:
         """Gate fail-fast del governor: True = proceder al backend.
 
@@ -128,6 +162,27 @@ class _LlamaSwapWarmMixin:
         """
         if prompt_tokens is None or model_ctx is None or footprint_mb is None:
             return True
+        return self._admit_gate(
+            model, prompt_tokens, model_ctx, free_vram_mb, footprint_mb, unloadable_mb
+        )
+
+    def _admit_gate(
+        self, model: str, prompt_tokens: int, model_ctx: int,
+        free_vram_mb: int | None, footprint_mb: int, unloadable_mb: int,
+    ) -> bool:
+        """Consulta al governor y registra el rechazo si lo hay.
+
+        Args:
+            model: Id del modelo para el log.
+            prompt_tokens: Tokens estimados del prompt.
+            model_ctx: Ventana del modelo en tokens.
+            free_vram_mb: VRAM libre en MB o None.
+            footprint_mb: VRAM estimada del modelo.
+            unloadable_mb: VRAM liberable descargando residentes.
+
+        Returns:
+            True si el governor admite; False si rechaza.
+        """
         admitted, reason = self._governor.admit(
             prompt_tokens, model_ctx, free_vram_mb, footprint_mb, unloadable_mb=unloadable_mb
         )

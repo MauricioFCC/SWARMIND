@@ -110,16 +110,32 @@ def estimated_cost_usd(
         ValueError: Si el tier es desconocido.
     """
     table = price_table or COST_PRICE_TABLE
+    price = _price_for(tier, table)
+    return (
+        input_tokens * price.input_per_mtok + output_tokens * price.output_per_mtok
+    ) / _TOKENS_PER_MILLION
+
+
+def _price_for(tier: str, table: dict[str, TierCost]) -> TierCost:
+    """Obtiene el precio del tier o falla con error legible.
+
+    Args:
+        tier: Tier solicitado.
+        table: Tabla de precios por tier.
+
+    Returns:
+        TierCost del tier solicitado.
+
+    Raises:
+        ValueError: Si el tier no está en la tabla.
+    """
     if tier not in table:
         raise ValueError(
             f"WHAT: tier desconocido '{tier}'. "
             f"WHY: debe estar en {list(table)}. "
             "WHERE: estimated_cost_usd"
         )
-    price = table[tier]
-    return (
-        input_tokens * price.input_per_mtok + output_tokens * price.output_per_mtok
-    ) / _TOKENS_PER_MILLION
+    return table[tier]
 
 
 def should_escalate_via_standard(
@@ -220,9 +236,23 @@ def pick_voting_tier(
     """
     if gate_score < VOTING_GATE_MIN_SCORE or confidence >= VOTING_MAX_CONFIDENCE:
         return None
+    return _cheapest_voting_tier(cheap_input_tiers, price_table or COST_PRICE_TABLE)
+
+
+def _cheapest_voting_tier(
+    cheap_input_tiers: tuple[str, ...], table: dict[str, TierCost]
+) -> str | None:
+    """Elige el tier candidato con menor costo de entrada.
+
+    Args:
+        cheap_input_tiers: Tiers candidatos de input barato.
+        table: Tabla de precios por tier.
+
+    Returns:
+        Tier más barato o None si no hay candidatos válidos.
+    """
     if not cheap_input_tiers:
         return None
-    table = price_table or COST_PRICE_TABLE
     priced = [t for t in cheap_input_tiers if t in table]
     if not priced:
         return None

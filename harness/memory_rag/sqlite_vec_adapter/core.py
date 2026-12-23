@@ -76,6 +76,17 @@ class SQLiteVecAdapter(_CollectionOpsMixin, _VectorOpsMixin):
     # Inicializacion / ciclo de vida
     # ------------------------------------------------------------------
 
+    def _load_vec_extension(self) -> None:
+        """Carga la extension sqlite-vec o la desactiva con warning."""
+        if not self._vec_enabled:
+            return
+        try:
+            sqlite_vec.load(self._conn)
+            logger.debug("[SQLiteVec] Extension sqlite-vec cargada exitosamente.")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[SQLiteVec] Fallback: fallo carga extension (%s)", exc)
+            self._vec_enabled = False
+
     def initialize(self) -> None:
         """Inicializa la conexion SQLite y schema interno.
 
@@ -92,15 +103,7 @@ class SQLiteVecAdapter(_CollectionOpsMixin, _VectorOpsMixin):
             self._conn = sqlite3.connect(db_str, check_same_thread=False)
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
-
-            if self._vec_enabled:
-                try:
-                    sqlite_vec.load(self._conn)
-                    logger.debug("[SQLiteVec] Extension sqlite-vec cargada exitosamente.")
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("[SQLiteVec] Fallback: fallo carga extension (%s)", exc)
-                    self._vec_enabled = False
-
+            self._load_vec_extension()
             self._ensure_meta_table()
             self._initialized = True
             logger.info("[SQLiteVec] Base inicializada en %s (vec=%s)", self._db_path, self._vec_enabled)

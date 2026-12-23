@@ -205,36 +205,39 @@ class TokenBudget:
         Returns actual tokens granted (may be less than requested).
         """
         with self._lock:
-            # Confidence gate
-            if self.confidence >= CONFIDENCE_HIGH and pool_name not in (POOL_SYSTEM, POOL_USER):
-                logger.debug(
-                    "TokenBudget[%s]: blocked by confidence gate (%.2f >= %.2f)",
-                    self.agent_id, self.confidence, CONFIDENCE_HIGH,
-                )
+            if self._blocked_by_confidence(pool_name):
                 return 0
-
-            # Reduce allocation if medium confidence
             if self.confidence >= CONFIDENCE_MEDIUM:
                 tokens = int(tokens * 0.5)
-
             pool = self.pools.get(pool_name)
             if not pool:
                 logger.warning("TokenBudget[%s]: unknown pool '%s'", self.agent_id, pool_name)
                 return 0
-
             allocated = pool.allocate(tokens)
-
-            # If pool is exhausted, try redistributing from lower-priority pools
             if allocated < tokens:
-                deficit = tokens - allocated
-                redistributed = self._redistribute(pool_name, deficit)
-                allocated += redistributed
-
+                allocated += self._redistribute(pool_name, tokens - allocated)
             logger.debug(
                 "TokenBudget[%s]: pool=%s requested=%d granted=%d remaining=%d",
                 self.agent_id, pool_name, tokens, allocated, pool.remaining,
             )
             return allocated
+
+    def _blocked_by_confidence(self, pool_name: str) -> bool:
+        """Indica si la confianza alta bloquea el gasto fuera de system/user.
+
+        Args:
+            pool_name: Nombre del pool solicitado.
+
+        Returns:
+            True si la solicitud queda bloqueada por confianza alta.
+        """
+        if self.confidence >= CONFIDENCE_HIGH and pool_name not in (POOL_SYSTEM, POOL_USER):
+            logger.debug(
+                "TokenBudget[%s]: blocked by confidence gate (%.2f >= %.2f)",
+                self.agent_id, self.confidence, CONFIDENCE_HIGH,
+            )
+            return True
+        return False
 
     def commit(self, pool_name: str, tokens: int) -> None:
         """Commit previously reserved tokens as used."""
@@ -273,34 +276,39 @@ class TokenBudget:
         """
         needy_priority = self._pool_priority(needy_pool)
         total_redistributed = 0
-
-        # Sort pools by priority (ascending) so we take from lowest first
-        sorted_pools = sorted(
-            self.pools.items(),
-            key=lambda x: x[1].priority,
-        )
-
+        sorted_pools = sorted(self.pools.items(), key=lambda x: x[1].priority)
         for pool_name, pool in sorted_pools:
-            if pool_name == needy_pool:
-                continue
-            # Only take from lower-priority pools
-            if pool.priority >= needy_priority:
-                continue
-            # Don't drain below min_reserve
-            available = max(0, pool.remaining - self.min_reserve)
-            if available <= 0:
-                continue
-
-            take = min(available, deficit - total_redistributed)
-            if take > 0:
-                pool.used += take  # transfer to used (effectively consumed)
-                total_redistributed += take
-                logger.debug(
-                    "TokenBudget[%s]: redistributed %d from '%s' to '%s'",
-                    self.agent_id, take, pool_name, needy_pool,
-                )
-
             if total_redistributed >= deficit:
                 break
-
+            if pool_name == needy_pool or pool.priority >= needy_priority:
+                continue
+            total_redistributed += self._redistribute_from_pool(
+                pool, pool_name, needy_pool, deficit - total_redistributed,
+            )
         return total_redistributed
+
+    def _redistribute_from_pool(
+        self, pool: TokenPool, pool_name: str, needy_pool: str, missing: int,
+    ) -> int:
+        """Transfiere tokens disponibles de un pool de menor prioridad.
+
+        Args:
+            pool: Pool donante.
+            pool_name: Nombre del pool donante.
+            needy_pool: Nombre del pool que necesita tokens.
+            missing: Tokens faltantes del pool necesitado.
+
+        Returns:
+            Cantidad de tokens transferidos.
+        """
+        available = max(0, pool.remaining - self.min_reserve)
+        if available <= 0:
+            return 0
+        take = min(available, missing)
+        if take > 0:
+            pool.used += take  # transfer to used (effectively consumed)
+            logger.debug(
+                "TokenBudget[%s]: redistributed %d from '%s' to '%s'",
+                self.agent_id, take, pool_name, needy_pool,
+            )
+        return take

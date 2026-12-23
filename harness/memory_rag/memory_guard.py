@@ -50,6 +50,58 @@ _TYPE_MAP: dict[str, type] = {
 }
 
 
+def _read_schema_json(source: Path) -> Any:
+    """Lee y parsea el JSON de esquemas con errores WHAT+WHY+WHERE.
+
+    Args:
+        source: Ruta del archivo JSON.
+
+    Returns:
+        Contenido parseado del JSON.
+
+    Raises:
+        ValueError: Si el archivo no se puede leer o el JSON es invalido.
+    """
+    try:
+        return json.loads(source.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"WHAT: no se pudo leer {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
+    except ValueError as exc:
+        raise ValueError(f"WHAT: JSON invalido en {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
+
+
+def _resolve_collection_schema(collection: str, fields: Any) -> dict[str, type]:
+    """Resuelve los tipos declarados de los campos de una coleccion.
+
+    Args:
+        collection: Nombre de la coleccion.
+        fields: Mapa campo -> nombre de tipo declarado.
+
+    Returns:
+        Mapa campo -> type resuelto.
+
+    Raises:
+        ValueError: Si el schema esta vacio o declara un tipo desconocido.
+    """
+    if not isinstance(fields, dict) or not fields:
+        raise ValueError(
+            f"WHAT: schema invalido para {collection!r}\n"
+            "WHY: cada coleccion necesita un dict de campos no vacio\n"
+            "WHERE: memory_guard.load_schemas()"
+        )
+    resolved: dict[str, type] = {}
+    for field, type_name in fields.items():
+        key = str(type_name).strip().lower()
+        if key not in _TYPE_MAP:
+            raise ValueError(
+                f"WHAT: tipo desconocido {type_name!r} en {collection!r}.{field}\n"
+                f"WHY: soportados={sorted(_TYPE_MAP)}\n"
+                "WHERE: memory_guard.load_schemas()"
+            )
+        resolved[str(field)] = _TYPE_MAP[key]
+    return resolved
+
+
 def load_schemas(path: str | Path) -> dict[str, dict[str, type]]:
     """Carga esquemas declarativos desde un JSON.
 
@@ -66,12 +118,7 @@ def load_schemas(path: str | Path) -> dict[str, dict[str, type]]:
             de dicts o un tipo declarado es desconocido (WHAT/WHY/WHERE).
     """
     source = Path(path)
-    try:
-        data = json.loads(source.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise ValueError(f"WHAT: no se pudo leer {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
-    except ValueError as exc:
-        raise ValueError(f"WHAT: JSON invalido en {source}\nWHY: {exc}\nWHERE: memory_guard.load_schemas()") from exc
+    data = _read_schema_json(source)
     if not isinstance(data, dict):
         raise TypeError(
             f"WHAT: formato invalido en {source}\n"
@@ -80,23 +127,7 @@ def load_schemas(path: str | Path) -> dict[str, dict[str, type]]:
         )
     schemas: dict[str, dict[str, type]] = {}
     for collection, fields in data.items():
-        if not isinstance(fields, dict) or not fields:
-            raise ValueError(
-                f"WHAT: schema invalido para {collection!r}\n"
-                "WHY: cada coleccion necesita un dict de campos no vacio\n"
-                "WHERE: memory_guard.load_schemas()"
-            )
-        resolved: dict[str, type] = {}
-        for field, type_name in fields.items():
-            key = str(type_name).strip().lower()
-            if key not in _TYPE_MAP:
-                raise ValueError(
-                    f"WHAT: tipo desconocido {type_name!r} en {collection!r}.{field}\n"
-                    f"WHY: soportados={sorted(_TYPE_MAP)}\n"
-                    "WHERE: memory_guard.load_schemas()"
-                )
-            resolved[str(field)] = _TYPE_MAP[key]
-        schemas[str(collection)] = resolved
+        schemas[str(collection)] = _resolve_collection_schema(collection, fields)
     return schemas
 
 
@@ -193,59 +224,73 @@ class MemoryGuard:
     ) -> dict:
         """Valida y limpia un record antes de escribirlo en memoria compartida.
 
-        Flujo: 1) descarta campos no permitidos por el schema (anti-poisoning),
-        2) valida campos requeridos y tipos, 3) si algo falla -> ValueError
-        (la capa llamante decide: bloquear, reenviar, loguear).
-
         Args:
             collection: Coleccion destino.
             record: dict a escribir.
-            schema: Schema override; si es None se usa el registrado para la
-                coleccion o el default minimal.
+            schema: Schema override; None usa el registrado o el default.
 
         Returns:
-            dict limpio: solo los campos permitidos por el schema.
+            dict limpio con solo los campos permitidos.
 
         Raises:
-            ValueError: Con WHAT+WHY+WHERE si el record no pasa la validacion
-                (campo requerido faltante o tipo incorrecto).
+            ValueError: Si el record no pasa la validacion (WHAT+WHY+WHERE).
             TypeError: Si ``record`` no es dict.
         """
         active_schema = self._resolve_schema(collection, schema)
         if not isinstance(record, dict):
-            logger.warning(
-                "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=record_no_dict | "
-                f"WHERE=guard_write | collection={collection!r} | tipo={type(record).__name__}"
-            )
-            raise TypeError(
-                "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=record_no_dict | "
-                f"WHERE=guard_write | collection={collection!r} | tipo={type(record).__name__}"
-            )
+            self._raise_non_dict_record(collection, record)
         if self._allow_unknown and schema is None and collection not in self._schemas:
             return dict(record)
         cleaned = self._strip_unknown_fields(collection, record, active_schema)
         errors = self._validate_clean(cleaned, active_schema)
         if errors:
-            origin = self._origin_agent(record)
-            logger.warning(
-                "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=validacion_fallida | "
-                f"WHERE=guard_write | collection={collection!r} | agent={origin!r} | "
-                f"errores={errors}"
-            )
-            raise ValueError(
-                "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=validacion_fallida | "
-                f"WHERE=guard_write | collection={collection!r} | agent={origin!r} | "
-                f"errores={errors}"
-            )
+            self._raise_validation_blocked(collection, record, errors)
         return cleaned
+
+    @staticmethod
+    def _raise_non_dict_record(collection: str, record: object) -> None:
+        """Registra y lanza TypeError cuando el record no es un dict.
+
+        Args:
+            collection: Coleccion destino.
+            record: Valor recibido como record.
+
+        Raises:
+            TypeError: Siempre, con detalle WHAT+WHY+WHERE.
+        """
+        detail = (
+            "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=record_no_dict | "
+            f"WHERE=guard_write | collection={collection!r} | tipo={type(record).__name__}"
+        )
+        logger.warning(detail)
+        raise TypeError(detail)
+
+    @staticmethod
+    def _raise_validation_blocked(collection: str, record: dict, errors: list[str]) -> None:
+        """Registra y lanza ValueError con el agente origen y los errores.
+
+        Args:
+            collection: Coleccion destino.
+            record: Record original (para extraer agente origen).
+            errors: Lista de errores de validacion.
+
+        Raises:
+            ValueError: Siempre, con detalle WHAT+WHY+WHERE.
+        """
+        origin = MemoryGuard._origin_agent(record)
+        detail = (
+            "MemoryGuard.guard_write | WHAT=write_bloqueado | WHY=validacion_fallida | "
+            f"WHERE=guard_write | collection={collection!r} | agent={origin!r} | "
+            f"errores={errors}"
+        )
+        logger.warning(detail)
+        raise ValueError(detail)
 
     def guard_retrieval(self, collection: str, query: str) -> bool:
         """Decide si un retrieval sobre la coleccion esta permitido.
 
-        Deny-by-default (MAPLE-Guard): solo colecciones registradas via
-        ``register_schema`` y queries no vacias son permitidas. Los intentos
-        bloqueados se loguean como warning con el agente origen si el query
-        es JSON con campo ``agent`` o ``meta.agent``.
+        Deny-by-default (MAPLE-Guard): solo colecciones registradas y queries
+        no vacias son permitidas; los bloqueos se loguean como warning.
 
         Args:
             collection: Coleccion consultada.
@@ -256,27 +301,33 @@ class MemoryGuard:
         """
         valid_query = isinstance(query, str) and bool(query.strip())
         if not isinstance(collection, str) or not collection.strip():
-            logger.warning(
-                "MemoryGuard.guard_retrieval | WHAT=retrieval_bloqueado | "
-                "WHY=collection_invalida | WHERE=guard_retrieval | "
-                f"collection={collection!r}"
-            )
+            self._log_retrieval_blocked(collection, "collection_invalida", None)
             return False
         if not valid_query:
-            logger.warning(
-                "MemoryGuard.guard_retrieval | WHAT=retrieval_bloqueado | "
-                "WHY=query_vacia | WHERE=guard_retrieval | "
-                f"collection={collection!r} | agent={self._origin_from_query(query)!r}"
-            )
+            self._log_retrieval_blocked(collection, "query_vacia", query)
             return False
         if collection not in self._schemas:
-            logger.warning(
-                "MemoryGuard.guard_retrieval | WHAT=retrieval_bloqueado | "
-                "WHY=coleccion_no_gobernada | WHERE=guard_retrieval | "
-                f"collection={collection!r} | agent={self._origin_from_query(query)!r}"
-            )
+            self._log_retrieval_blocked(collection, "coleccion_no_gobernada", query)
             return self._allow_unknown
         return True
+
+    def _log_retrieval_blocked(
+        self, collection: str, why: str, query: str | None
+    ) -> None:
+        """Registra en warning un retrieval bloqueado con su motivo.
+
+        Args:
+            collection: Coleccion consultada.
+            why: Codigo del motivo de bloqueo.
+            query: Query original o None si la coleccion es invalida.
+        """
+        message = (
+            "MemoryGuard.guard_retrieval | WHAT=retrieval_bloqueado | "
+            f"WHY={why} | WHERE=guard_retrieval | collection={collection!r}"
+        )
+        if query is not None:
+            message = f"{message} | agent={self._origin_from_query(query)!r}"
+        logger.warning(message)
 
     def validate(
         self,
@@ -286,12 +337,10 @@ class MemoryGuard:
     ) -> list[str]:
         """Diagnostico estricto: lista todos los errores del record vs schema.
 
-        A diferencia de ``guard_write`` (que limpia campos extra antes de
-        validar), este metodo reporta tambien los campos no permitidos: son
-        sintoma de poisoning y conviene visibilizarlos.
+        A diferencia de ``guard_write``, tambien reporta campos extra.
 
         Args:
-            collection: Coleccion destino (solo informativa para el mensaje).
+            collection: Coleccion destino (informativa para el mensaje).
             record: dict a diagnosticar.
             schema: Schema override; None -> registrado o default minimal.
 
@@ -302,16 +351,26 @@ class MemoryGuard:
         if self._allow_unknown and schema is None and collection not in self._schemas:
             return []
         if not isinstance(record, dict):
-            return [
-                (
-                    "MemoryGuard.validate | WHAT=record_invalido | "
-                    f"WHY=record_no_dict | WHERE=validate | tipo={type(record).__name__}"
-                )
-            ]
+            return [self._record_type_error(record)]
         errors = list(self._validate_clean(record, active_schema))
         extras = sorted(set(record) - set(active_schema))
         errors.extend(f"campo_no_permitido={field}" for field in extras)
         return errors
+
+    @staticmethod
+    def _record_type_error(record: object) -> str:
+        """Mensaje de error para un record que no es dict.
+
+        Args:
+            record: Valor recibido como record.
+
+        Returns:
+            Mensaje legible WHAT+WHY+WHERE.
+        """
+        return (
+            "MemoryGuard.validate | WHAT=record_invalido | "
+            f"WHY=record_no_dict | WHERE=validate | tipo={type(record).__name__}"
+        )
 
     # ------------------------------------------------------------------
     # Helpers internos
@@ -362,7 +421,7 @@ class MemoryGuard:
         return "|".join(t.__name__ for t in expected_types)
 
     @staticmethod
-    def _origin_agent(record: dict) -> str | None:
+    def _origin_agent(record: dict[str, Any]) -> str | None:
         """Agente origen desde meta.agent o agent top-level, si existe."""
         meta = record.get("meta")
         if isinstance(meta, dict) and isinstance(meta.get("agent"), str):

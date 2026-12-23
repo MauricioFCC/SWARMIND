@@ -45,37 +45,51 @@ class _OllamaClientInferenceMixin:
         ) -> dict[str, Any]: ...
 
     def generate(
-        self,
-        model: str,
-        prompt: str,
-        keep_alive: str = DEFAULT_KEEP_ALIVE,
-        images: list[str] | None = None,
-        options: dict[str, Any] | None = None,
+        self, model: str, prompt: str, keep_alive: str = DEFAULT_KEEP_ALIVE,
+        images: list[str] | None = None, options: dict[str, Any] | None = None,
     ) -> str:
         """Genera texto (POST /v1/chat/completions, sin stream).
 
-        OpenAI no tiene un endpoint /completions fiable en todos los
-        backends, asi que un prompt unico viaja como un mensaje de chat
-        ``{"role": "user", "content": prompt}``.
+        OpenAI no tiene un endpoint /completions fiable en todos los backends, asi que un
+        prompt unico viaja como un mensaje de chat ``{"role": "user", "content": prompt}``.
 
         Args:
             model: Id del modelo (ej. "llama3.2:3b").
             prompt: Texto de entrada para el modelo.
             keep_alive: Residencia en RAM; viaja como campo extra (Ollama lo
                 respeta; llama-server/llama-swap lo ignoran).
-            images: Imagenes base64 opcionales para modelos vision; viajan
-                como campo extra "images" del body.
+            images: Imagenes base64 opcionales para modelos vision; viajan como campo extra "images" del body.
             options: Opciones tipo Ollama por llamada (num_ctx, num_gpu,
-                keep_alive, temperature, num_predict, think...). Se fusionan
-                en el body: ``num_predict`` -> ``max_tokens``; ``think`` ->
-                ``chat_template_kwargs.enable_thinking`` (conservando
-                ``think`` nativo); el resto como campos extra. None = defaults
-                del modelo.
+                keep_alive, temperature, num_predict, think...). Se fusionan en
+                el body: ``num_predict`` -> ``max_tokens``; ``think`` ->
+                ``chat_template_kwargs.enable_thinking`` (conservando ``think``
+                nativo); el resto como campos extra. None = defaults del modelo.
 
         Returns:
             Texto generado (``choices[0].message.content``); si viene vacio,
             el ``reasoning_content`` limpio de envoltorios. El crudo queda en
             ``last_reasoning_content``.
+
+        Raises:
+            OllamaError: Si la llamada falla o la respuesta no trae contenido.
+        """
+        return self._generate_impl(model, prompt, keep_alive, images, options)
+
+    def _generate_impl(
+        self, model: str, prompt: str, keep_alive: str,
+        images: list[str] | None, options: dict[str, Any] | None,
+    ) -> str:
+        """Implementa ``generate``: arma el body, invoca y extrae el texto.
+
+        Args:
+            model: Id del modelo.
+            prompt: Texto de entrada.
+            keep_alive: Residencia en RAM.
+            images: Imagenes base64 opcionales.
+            options: Opciones tipo Ollama por llamada.
+
+        Returns:
+            Texto generado por el modelo.
 
         Raises:
             OllamaError: Si la llamada falla o la respuesta no trae contenido.
@@ -89,11 +103,29 @@ class _OllamaClientInferenceMixin:
         if images:
             body["images"] = list(images)
         _apply_options(body, options)
+        return self._chat_request(body, model, "generate")
+
+    def _chat_request(
+        self, body: dict[str, Any], model: str, label: str
+    ) -> str:
+        """Envía un body de chat, valida el error y extrae el texto.
+
+        Args:
+            body: Body JSON de la petición de chat.
+            model: Id del modelo (contexto de error).
+            label: Nombre del método llamador para el mensaje de error.
+
+        Returns:
+            Texto del asistente.
+
+        Raises:
+            OllamaError: Si el backend reporta error o no trae contenido.
+        """
         data = self._request("POST", CHAT_COMPLETIONS_PATH, body=body)
         error = data.get("error")
         if error:
             raise _build_error(
-                "Backend reporto error en generate", str(error),
+                f"Backend reporto error en {label}", str(error),
                 f"POST {CHAT_COMPLETIONS_PATH} (model={model})",
             )
         message = _extract_message_content(data, CHAT_COMPLETIONS_PATH, model)
@@ -101,8 +133,7 @@ class _OllamaClientInferenceMixin:
         return message.text
 
     def chat(
-        self, model: str, messages: list[dict[str, Any]],
-        keep_alive: str = DEFAULT_KEEP_ALIVE,
+        self, model: str, messages: list[dict[str, Any]], keep_alive: str = DEFAULT_KEEP_ALIVE,
         options: dict[str, Any] | None = None,
     ) -> str:
         """Mantiene una conversacion (POST /v1/chat/completions).
@@ -126,22 +157,11 @@ class _OllamaClientInferenceMixin:
             OllamaError: Si la llamada falla o la respuesta no trae contenido.
         """
         body: dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": False,
+            "model": model, "messages": messages, "stream": False,
             "keep_alive": keep_alive,
         }
         _apply_options(body, options)
-        data = self._request("POST", CHAT_COMPLETIONS_PATH, body=body)
-        error = data.get("error")
-        if error:
-            raise _build_error(
-                "Backend reporto error en chat", str(error),
-                f"POST {CHAT_COMPLETIONS_PATH} (model={model})",
-            )
-        message = _extract_message_content(data, CHAT_COMPLETIONS_PATH, model)
-        self._last_reasoning_content = message.reasoning_content
-        return message.text
+        return self._chat_request(body, model, "chat")
 
     def embed(self, model: str, input_text: str | list[str]) -> list[list[float]]:
         """Genera embeddings del texto con el modelo local (POST /v1/embeddings).
@@ -171,10 +191,7 @@ class _OllamaClientInferenceMixin:
             return []
         # Orden estable por `index`: la API OpenAI no garantiza el orden de llegada.
         ordered = sorted(items, key=lambda item: item.get("index", 0))
-        return [
-            [float(value) for value in item.get("embedding", [])]
-            for item in ordered
-        ]
+        return [[float(value) for value in item.get("embedding", [])] for item in ordered]
 
     # ------------------------------------------------------------------
     # Ciclo de vida en RAM

@@ -220,6 +220,18 @@ def dispatch(
     Raises:
         ValueError: Si la tarea esta vacia o max_skills < 1.
     """
+    _validate_dispatch_args(task, max_skills)
+    selector = selector or AgentSelector()
+    bundler = bundler or SkillBundler()
+    return _dispatch_plan(task, max_skills, oracle_sample, selector, bundler)
+
+
+def _validate_dispatch_args(task: str, max_skills: int) -> None:
+    """Valida tarea no vacia y tope de skills >= 1.
+
+    Raises:
+        ValueError: Si la tarea esta vacia o max_skills < 1 (WHAT+WHY+WHERE).
+    """
     if not task.strip():
         raise ValueError(
             "WHAT: tarea vacia. "
@@ -232,42 +244,181 @@ def dispatch(
             "WHY: se necesita al menos 1 skill. "
             "WHERE: dispatch"
         )
-    lowered = task.strip().lower()
-    active_selector = selector or AgentSelector()
-    active_bundler = bundler or SkillBundler()
+
+
+def _dispatch_plan(
+    task: str,
+    max_skills: int,
+    oracle_sample: bool,
+    selector: AgentSelector,
+    bundler: SkillBundler,
+) -> DispatchPlan:
+    """Construye el plan de despacho para tarea cerrada o abierta.
+
+    Args:
+        task, max_skills, oracle_sample, selector, bundler: datos del despacho.
+
+    Returns:
+        DispatchPlan resultante.
+    """
     if is_closed_task(task):
-        agents = active_selector.select(task, skill="general")
-        agent = agents[0] if agents else "coordinator"
-        logger.info("dispatch: tarea cerrada -> deterministico (%s)", agent)
-        return DispatchPlan(
-            agent=agent, skills=(),
-            backend="local", deterministic=True,
-            output_contract='{"result": "string"}',
-            oracle=oracle_sample, cloud_tokens=0,
-            reason="tarea cerrada: path deterministico sin LLM",
-        )
-    agents = active_selector.select(task, skill="general")
+        return _closed_dispatch_plan(task, oracle_sample, selector)
+    return _open_dispatch_plan(
+        task, max_skills, oracle_sample, selector, bundler
+    )
+
+
+def _closed_dispatch_plan(
+    task: str, oracle_sample: bool, selector: AgentSelector
+) -> DispatchPlan:
+    """Construye el plan deterministico local para una tarea cerrada.
+
+    Args:
+        task: Descripcion de la tarea.
+        oracle_sample: True si toco muestreo del oraculo.
+        selector: AgentSelector activo.
+
+    Returns:
+        DispatchPlan deterministico local.
+    """
+    agents = selector.select(task, skill="general")
     agent = agents[0] if agents else "coordinator"
+    logger.info("dispatch: tarea cerrada -> deterministico (%s)", agent)
+    return DispatchPlan(
+        agent=agent, skills=(),
+        backend="local", deterministic=True,
+        output_contract='{"result": "string"}',
+        oracle=oracle_sample, cloud_tokens=0,
+        reason="tarea cerrada: path deterministico sin LLM",
+    )
+
+
+def _open_dispatch_plan(
+    task: str,
+    max_skills: int,
+    oracle_sample: bool,
+    selector: AgentSelector,
+    bundler: SkillBundler,
+) -> DispatchPlan:
+    """Construye el plan de despacho para una tarea abierta (con LLM).
+
+    Args:
+        task, max_skills, oracle_sample, selector, bundler: datos del despacho.
+
+    Returns:
+        DispatchPlan con agente, skills, backend y modelo resueltos.
+    """
+    lowered = task.strip().lower()
+    agents = selector.select(task, skill="general")
+    agent = agents[0] if agents else "coordinator"
+    skills = _select_skills(agent, lowered, task, max_skills, bundler)
+    agent, skills, mutation = _apply_mutation(agent, skills, task)
+    return _build_open_plan(
+        task, agent, skills, lowered, oracle_sample, mutation
+    )
+
+
+def _select_skills(
+    agent: str,
+    lowered: str,
+    task: str,
+    max_skills: int,
+    bundler: SkillBundler,
+) -> tuple[str, ...]:
+    """Selecciona y topa las skills del agente para la tarea.
+
+    Args:
+        agent: Agente elegido.
+        lowered: Tarea normalizada en minusculas.
+        task: Descripcion original de la tarea.
+        max_skills: Tope de skills.
+        bundler: SkillBundler activo.
+
+    Returns:
+        Tupla de skills topada al presupuesto.
+    """
     domain = _domain_for(lowered)
-    skills = tuple(active_bundler.select_skills(domain, task))
-    # El agente elegido carga su skill homonima (SSOT del registry) antes del
-    # tope de presupuesto: "evolve" debe llevar la skill "evolve".
-    agent_skill = active_bundler.skill_for_agent(agent)
+    skills = tuple(bundler.select_skills(domain, task))
+    agent_skill = bundler.skill_for_agent(agent)
     if agent_skill:
         skills = tuple(dict.fromkeys((agent_skill, *skills)))
     skills = skills[:max_skills]
-    if not skills:
-        skills = ("general",)
+    return skills or ("general",)
+
+
+def _apply_mutation(
+    agent: str, skills: tuple[str, ...], task: str
+) -> tuple[str, tuple[str, ...], str]:
+    """Aplica una mutacion segura de routing si el flag la habilita.
+
+    Args:
+        agent: Agente baseline.
+        skills: Skills baseline.
+        task: Tarea (seed determinista).
+
+    Returns:
+        Tupla (agente, skills, detalle_mutacion); sin mutacion, detalle vacio.
+    """
     mutant = _mutate_routing(agent, skills, task)
-    mutation = ""
-    if mutant is not None:
-        agent = mutant.agents[0] if mutant.agents else agent
-        skills = tuple(mutant.skills) or skills
-        mutation = (
-            f"routing mutado (QD): persona={mutant.persona}, "
-            f"topo={mutant.topology}, temp={mutant.temperature}"
-        )
+    if mutant is None:
+        return agent, skills, ""
+    new_agent = mutant.agents[0] if mutant.agents else agent
+    mutation = (
+        f"routing mutado (QD): persona={mutant.persona}, "
+        f"topo={mutant.topology}, temp={mutant.temperature}"
+    )
+    return new_agent, tuple(mutant.skills) or skills, mutation
+
+
+def _build_open_plan(
+    task: str,
+    agent: str,
+    skills: tuple[str, ...],
+    lowered: str,
+    oracle_sample: bool,
+    mutation: str,
+) -> DispatchPlan:
+    """Ensambla el DispatchPlan final de una tarea abierta.
+
+    Args:
+        task, agent, skills, lowered, oracle_sample, mutation:
+            datos ya resueltos del despacho.
+
+    Returns:
+        DispatchPlan frozen.
+    """
     tools = servers_for_task(lowered)
+    backend, reason = _resolve_backend_and_reason(agent, skills, lowered, tools)
+    plan_model = frugal_dispatch_model(task, is_deep_task=_is_deep_task(task))
+    reason = _finalize_reason(reason, mutation, plan_model)
+    logger.info("dispatch: %s -> %s/%s", task[:60], agent, backend)
+    return DispatchPlan(
+        agent=agent, skills=skills, tools=tools, backend=backend,
+        deterministic=False,
+        output_contract='{"result": "string", "evidence": ["string"]}',
+        oracle=oracle_sample, cloud_tokens=0 if backend == "local" else -1,
+        reason=reason, mutated=bool(mutation), mutation=mutation,
+        model=plan_model,
+    )
+
+
+def _resolve_backend_and_reason(
+    agent: str,
+    skills: tuple[str, ...],
+    lowered: str,
+    tools: tuple[str, ...],
+) -> tuple[str, str]:
+    """Resuelve backend local/cloud y motivo base del despacho.
+
+    Args:
+        agent: Agente resuelto.
+        skills: Skills resueltas.
+        lowered: Tarea en minusculas.
+        tools: Servers MCP aplicables.
+
+    Returns:
+        Tupla (backend, reason).
+    """
     backend = "local"
     reason = f"agente {agent} + {len(skills)} skills (local-first)"
     if _is_frontier_task(lowered):
@@ -275,20 +426,28 @@ def dispatch(
         reason = "tarea frontier-only: cloud justificado (TKN)"
     if tools:
         reason = f"{reason}; {len(tools)} herramientas MCP: {', '.join(tools)}"
+    return backend, reason
+
+
+def _finalize_reason(
+    base_reason: str, mutation: str, plan_model: str
+) -> str:
+    """Agrega mutacion y modelo frugal al motivo del despacho.
+
+    Args:
+        base_reason: Motivo base resuelto.
+        mutation: Detalle de mutacion ("" si no hubo).
+        plan_model: Modelo frugal elegido ("" si no aplica).
+
+    Returns:
+        Motivo enriquecido.
+    """
+    reason = base_reason
     if mutation:
         reason = f"{reason}; {mutation}"
-    plan_model = frugal_dispatch_model(task, is_deep_task=_is_deep_task(task))
     if plan_model:
         reason = f"{reason}; modelo frugal ({plan_model})"
-    logger.info("dispatch: %s -> %s/%s", task[:60], agent, backend)
-    return DispatchPlan(
-        agent=agent, skills=skills, tools=tools, backend=backend,
-        deterministic=False,
-        output_contract='{"result": "string", "evidence": ["string"]}',
-        oracle=oracle_sample, cloud_tokens=0 if backend == "local" else -1,
-        reason=reason, mutated=mutant is not None, mutation=mutation,
-        model=plan_model,
-    )
+    return reason
 
 
 def _is_deep_task(task: str) -> bool:

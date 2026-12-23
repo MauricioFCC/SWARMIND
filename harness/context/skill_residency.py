@@ -137,6 +137,54 @@ def _extract_frontmatter(skill_md: Path) -> str:
     return "\n".join(lines[1:closing])
 
 
+def _audit_entry(skill_md: Path) -> SkillResidency:
+    """Construye la residencia estimada de un SKILL.md.
+
+    Args:
+        skill_md: Ruta al archivo SKILL.md.
+
+    Returns:
+        SkillResidency con nombre, ruta y tokens del frontmatter.
+    """
+    frontmatter = _extract_frontmatter(skill_md)
+    return SkillResidency(
+        name=skill_md.parent.name,
+        path=skill_md,
+        description_tokens=estimate_tokens(frontmatter),
+    )
+
+
+def _build_residency_report(entries: list[SkillResidency]) -> ResidencyReport:
+    """Agrega las entradas en un ResidencyReport con advertencias.
+
+    Args:
+        entries: Residencias individuales ya auditadas.
+
+    Returns:
+        ResidencyReport con totales, warnings y log de auditoria.
+    """
+    total_cost = sum(s.description_tokens for s in entries)
+    warnings: list[str] = []
+    if len(entries) > RESIDENT_SLOT_BUDGET:
+        warnings.append(
+            f"Libreria ({len(entries)}) excede el presupuesto de slots "
+            f"auto-trigger ({RESIDENT_SLOT_BUDGET}): podar antes de instalar."
+        )
+    if len(entries) > TARGET_RESIDENT_MAX:
+        warnings.append(
+            f"Si todas fueran INSTALLED superarian el objetivo "
+            f"(<{TARGET_RESIDENT_MAX} residentes): clasificar en tiers."
+        )
+    logger.info(
+        "skill_residency: %d skills auditadas, costo si-todas-instaladas=%d tok",
+        len(entries), total_cost,
+    )
+    return ResidencyReport(
+        skills=tuple(entries), total_skills=len(entries),
+        resident_if_all_tokens=total_cost, warnings=tuple(warnings),
+    )
+
+
 def audit_residency(skills_dir: Path) -> ResidencyReport:
     """Audita el presupuesto de residencia de una libreria de skills.
 
@@ -158,38 +206,37 @@ def audit_residency(skills_dir: Path) -> ResidencyReport:
             "directorio. WHY: audit_residency requiere un directorio valido "
             "con subdirectorios SKILL.md. WHERE: argumento 'skills_dir'."
         )
-    entries: list[SkillResidency] = []
-    for skill_md in sorted(root.glob(f"*/{SKILL_FILENAME}")):
-        frontmatter = _extract_frontmatter(skill_md)
-        entries.append(
-            SkillResidency(
-                name=skill_md.parent.name,
-                path=skill_md,
-                description_tokens=estimate_tokens(frontmatter),
-            )
+    entries = [
+        _audit_entry(skill_md)
+        for skill_md in sorted(root.glob(f"*/{SKILL_FILENAME}"))
+    ]
+    return _build_residency_report(entries)
+
+
+def _validate_essential(report: ResidencyReport, essential: set[str]) -> None:
+    """Valida los nombres esenciales contra el presupuesto y la libreria.
+
+    Args:
+        report: Reporte producido por audit_residency.
+        essential: Nombres de skills esenciales solicitados.
+
+    Raises:
+        ValueError: Si essential excede el maximo o hay nombres inexistentes.
+    """
+    if len(essential) > TARGET_RESIDENT_MAX:
+        raise ValueError(
+            f"ValueError: essential={len(essential)} excede "
+            f"TARGET_RESIDENT_MAX={TARGET_RESIDENT_MAX}. WHY: solo las skills "
+            "que deben disparar sin ser pedidas merecen residencia en prompt. "
+            "WHERE: argumento 'essential' de recommend_tiers."
         )
-    total_cost = sum(s.description_tokens for s in entries)
-    warnings: list[str] = []
-    if len(entries) > RESIDENT_SLOT_BUDGET:
-        warnings.append(
-            f"Libreria ({len(entries)}) excede el presupuesto de slots "
-            f"auto-trigger ({RESIDENT_SLOT_BUDGET}): podar antes de instalar."
+    unknown = essential - {s.name for s in report.skills}
+    if unknown:
+        raise ValueError(
+            f"ValueError: skills esenciales inexistentes: {sorted(unknown)}. "
+            "WHY: no se puede instalar lo que no existe en la libreria. "
+            "WHERE: argumento 'essential' de recommend_tiers."
         )
-    if len(entries) > TARGET_RESIDENT_MAX:
-        warnings.append(
-            f"Si todas fueran INSTALLED superarian el objetivo "
-            f"(<{TARGET_RESIDENT_MAX} residentes): clasificar en tiers."
-        )
-    logger.info(
-        "skill_residency: %d skills auditadas, costo si-todas-instaladas=%d tok",
-        len(entries), total_cost,
-    )
-    return ResidencyReport(
-        skills=tuple(entries),
-        total_skills=len(entries),
-        resident_if_all_tokens=total_cost,
-        warnings=tuple(warnings),
-    )
 
 
 def recommend_tiers(
@@ -209,20 +256,7 @@ def recommend_tiers(
         ValueError: si `essential` excede TARGET_RESIDENT_MAX
             (WHAT exceso / WHY presupuesto residente / WHERE argumento).
     """
-    if len(essential) > TARGET_RESIDENT_MAX:
-        raise ValueError(
-            f"ValueError: essential={len(essential)} excede "
-            f"TARGET_RESIDENT_MAX={TARGET_RESIDENT_MAX}. WHY: solo las skills "
-            "que deben disparar sin ser pedidas merecen residencia en prompt. "
-            "WHERE: argumento 'essential' de recommend_tiers."
-        )
-    unknown = essential - {s.name for s in report.skills}
-    if unknown:
-        raise ValueError(
-            f"ValueError: skills esenciales inexistentes: {sorted(unknown)}. "
-            "WHY: no se puede instalar lo que no existe en la libreria. "
-            "WHERE: argumento 'essential' de recommend_tiers."
-        )
+    _validate_essential(report, essential)
     return {
         s.name: (SkillTier.INSTALLED if s.name in essential else SkillTier.REFERENCE)
         for s in report.skills

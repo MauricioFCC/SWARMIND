@@ -95,32 +95,37 @@ class FTSSearch:
         logger.info("FTSSearch using in-memory index (FTS5 not available)")
         self._fts_available = False
 
+    def _open_connection(self) -> None:
+        """Abre la conexion SQLite configurada para FTS5."""
+        os.makedirs(str(self.db_path.parent), exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        # `_search_fts` accede por nombre (row["content"], row["metadata"]):
+        # sin row_factory sqlite3 devuelve TUPLAS y la busqueda reventaba con
+        # "tuple indices must be integers", devolviendo 0 hits en silencio.
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+
+    def _create_fts_schema(self) -> bool:
+        """Crea las tablas FTS5 y de metadatos si no existen."""
+        self._conn.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts "
+            "USING fts5(id UNINDEXED, domain, content, tokenize='porter unicode61')"
+        )
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS doc_metadata "
+            "(id TEXT PRIMARY KEY, domain TEXT, source TEXT, "
+            "created_at TEXT, metadata TEXT)"
+        )
+        self._fts_available = True
+        logger.info("FTSSearch initialized with SQLite FTS5 at %s", self.db_path)
+        return True
+
     def _init_sqlite_fts(self) -> bool:
         """Initialize SQLite with FTS5 support."""
         try:
-            os.makedirs(str(self.db_path.parent), exist_ok=True)
-
-            self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-            # `_search_fts` accede por nombre (row["content"], row["metadata"]):
-            # sin row_factory sqlite3 devuelve TUPLAS y la busqueda reventaba con
-            # "tuple indices must be integers", devolviendo 0 hits en silencio.
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("PRAGMA journal_mode=WAL")
-
-            # Try to create FTS5 table
+            self._open_connection()
             try:
-                self._conn.execute(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts "
-                    "USING fts5(id UNINDEXED, domain, content, tokenize='porter unicode61')"
-                )
-                self._conn.execute(
-                    "CREATE TABLE IF NOT EXISTS doc_metadata "
-                    "(id TEXT PRIMARY KEY, domain TEXT, source TEXT, "
-                    "created_at TEXT, metadata TEXT)"
-                )
-                self._fts_available = True
-                logger.info("FTSSearch initialized with SQLite FTS5 at %s", self.db_path)
-                return True
+                return self._create_fts_schema()
             except sqlite3.OperationalError as exc:
                 if "no such module" in str(exc) and "fts5" in str(exc):
                     logger.warning("FTS5 not available in this SQLite build")
@@ -190,6 +195,8 @@ class FTSSearch:
         try:
             import json
 
+            if self._conn is None:
+                raise RuntimeError("FTS connection no disponible")
             # Remove old entry if exists
             self._conn.execute("DELETE FROM documents_fts WHERE id = ?", (doc_id,))
             self._conn.execute("DELETE FROM doc_metadata WHERE id = ?", (doc_id,))
@@ -203,12 +210,8 @@ class FTSSearch:
             self._conn.execute(
                 "INSERT INTO doc_metadata (id, domain, source, created_at, metadata) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (
-                    doc_id, domain,
-                    metadata.get("source", ""),
-                    metadata.get("created_at", ""),
-                    json.dumps(metadata),
-                ),
+                (doc_id, domain, metadata.get("source", ""),
+                 metadata.get("created_at", ""), json.dumps(metadata)),
             )
             self._conn.commit()
             return True
@@ -246,48 +249,60 @@ class FTSSearch:
             return self._search_fts(query, top_k, domain_filter)
         return self._search_memory(query, top_k, domain_filter)
 
+    @staticmethod
+    def _sanitize_fts_query(query: str) -> str:
+        """Construye la consulta MATCH sanitizada para FTS5."""
+        return " OR ".join(
+            f'"{w}"' for w in query.split() if len(w) > 2 and w.lower() not in STOPWORDS
+        )
+
+    @staticmethod
+    def _parse_fts_metadata(raw: str | None) -> Any:
+        """Decodifica la metadata JSON de una fila FTS con fallback seguro."""
+        if not raw:
+            return {}
+        import json
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return {"raw": str(raw)}
+
+    @staticmethod
+    def _build_fts_sql(
+        safe_query: str, top_k: int, domain_filter: str | None,
+    ) -> tuple[str, list[Any]]:
+        """Construye el SQL parametrizado y sus parametros para FTS5."""
+        sql = """
+            SELECT d.id, d.domain, d.content,
+                   rank as score, m.metadata
+            FROM documents_fts d
+            LEFT JOIN doc_metadata m ON d.id = m.id
+            WHERE documents_fts MATCH ?
+        """
+        params: list[Any] = [safe_query]
+        if domain_filter:
+            sql += " AND d.domain = ?"
+            params.append(domain_filter)
+        sql += " ORDER BY rank LIMIT ?"
+        params.append(top_k)
+        return sql, params
+
     def _search_fts(
         self, query: str, top_k: int, domain_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search using SQLite FTS5."""
         try:
-            # Sanitize FTS5 query
-            safe_query = " OR ".join(
-                f'"{w}"' for w in query.split() if len(w) > 2 and w.lower() not in STOPWORDS
-            )
+            if self._conn is None:
+                raise RuntimeError("FTS connection no disponible")
+            safe_query = self._sanitize_fts_query(query)
             if not safe_query:
                 return []
-
-            sql = """
-                SELECT d.id, d.domain, d.content, 
-                       rank as score, m.metadata
-                FROM documents_fts d
-                LEFT JOIN doc_metadata m ON d.id = m.id
-                WHERE documents_fts MATCH ?
-            """
-            params: list[Any] = [safe_query]
-
-            if domain_filter:
-                sql += " AND d.domain = ?"
-                params.append(domain_filter)
-
-            sql += " ORDER BY rank LIMIT ?"
-            params.append(top_k)
-
+            sql, params = self._build_fts_sql(safe_query, top_k, domain_filter)
             cursor = self._conn.execute(sql, params)
             results = []
-            import json
-
             for row in cursor.fetchall():
-                meta = {}
-                if row["metadata"]:
-                    try:
-                        meta = json.loads(row["metadata"])
-                    except (json.JSONDecodeError, TypeError):
-                        meta = {"raw": str(row["metadata"])}
-
+                meta = self._parse_fts_metadata(row["metadata"])
                 snippet = self._make_snippet(row["content"], query)
-
                 results.append({
                     "id": row["id"],
                     "score": max(0.0, 1.0 - float(row["score"]) / 100.0),
@@ -295,44 +310,46 @@ class FTSSearch:
                     "domain": row["domain"],
                     "metadata": meta,
                 })
-
             return results
-
         except Exception as exc:  # noqa: BLE001
             logger.warning("FTS search failed: %s", exc)
             return []
+
+    @staticmethod
+    def _query_terms(query: str) -> set[str]:
+        """Extrae los terminos normalizados de la consulta."""
+        return {
+            w.lower() for w in query.split()
+            if len(w) > 2 and w.lower() not in STOPWORDS
+        }
+
+    @staticmethod
+    def _score_memory_doc(content: str, query_terms: set[str]) -> float:
+        """Calcula el score TF de un documento frente a los terminos."""
+        content_lower = content.lower()
+        score = 0.0
+        for term in query_terms:
+            count = content_lower.count(term)
+            if count > 0:
+                score += count * (1.0 / len(query_terms))
+        return score
 
     def _search_memory(
         self, query: str, top_k: int, domain_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search in memory (fallback using TF scoring)."""
-        query_terms = {
-            w.lower() for w in query.split()
-            if len(w) > 2 and w.lower() not in STOPWORDS
-        }
+        query_terms = self._query_terms(query)
         if not query_terms:
             return []
-
         scored: list[tuple[str, float, str, dict[str, Any]]] = []
-
         for doc_id, (content, metadata) in self._mem_index.items():
             if domain_filter and metadata.get("domain") != domain_filter:
                 continue
-
-            content_lower = content.lower()
-            score = 0.0
-            for term in query_terms:
-                count = content_lower.count(term)
-                if count > 0:
-                    score += count * (1.0 / len(query_terms))
-
+            score = self._score_memory_doc(content, query_terms)
             if score > 0:
                 snippet = self._make_snippet(content, query)
                 scored.append((doc_id, score, snippet, metadata))
-
-        # Sort by score descending
         scored.sort(key=lambda x: -x[1])
-
         return [
             {"id": doc_id, "score": score, "snippet": snippet, "metadata": meta}
             for doc_id, score, snippet, meta in scored[:top_k]
@@ -402,46 +419,18 @@ class FTSSearch:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _make_snippet(text: str, query: str, context_chars: int = 80) -> str:
-        """
-        Create a highlighted snippet around query matches.
-
-        Similar a SQLite snippet() de FTS5.
-        """
-        if not text or not query:
-            return text[:200] if text else ""
-
-        query_terms = {
-            w.lower() for w in query.split()
-            if len(w) > 2 and w.lower() not in STOPWORDS
-        }
-
-        text_lower = text.lower()
-
-        # Find the first occurrence of any term
+    def _find_best_pos(text_lower: str, query_terms: set[str]) -> int:
+        """Busca la primera posicion de cualquier termino en el texto."""
         best_pos = -1
         for term in query_terms:
             pos = text_lower.find(term)
             if pos != -1 and (best_pos == -1 or pos < best_pos):
                 best_pos = pos
+        return best_pos
 
-        if best_pos == -1:
-            return text[:200] + ("..." if len(text) > 200 else "")
-
-        # Extract context around the match
-        start = max(0, best_pos - context_chars)
-        end = min(len(text), best_pos + context_chars)
-
-        snippet = ""
-        if start > 0:
-            snippet += "..."
-
-        snippet += text[start:end]
-
-        if end < len(text):
-            snippet += "..."
-
-        # Bold the matched terms (using ** for markdown)
+    @staticmethod
+    def _highlight_terms(snippet: str, query_terms: set[str]) -> str:
+        """Rodea con ``**`` cada termino encontrado en el snippet."""
         for term in query_terms:
             snippet = re.sub(
                 re.escape(term),
@@ -449,8 +438,28 @@ class FTSSearch:
                 snippet,
                 flags=re.IGNORECASE,
             )
-
         return snippet
+
+    @staticmethod
+    def _make_snippet(text: str, query: str, context_chars: int = 80) -> str:
+        """Create a highlighted snippet around query matches.
+
+        Similar a SQLite snippet() de FTS5.
+        """
+        if not text or not query:
+            return text[:200] if text else ""
+        query_terms = FTSSearch._query_terms(query)
+        text_lower = text.lower()
+        best_pos = FTSSearch._find_best_pos(text_lower, query_terms)
+        if best_pos == -1:
+            return text[:200] + ("..." if len(text) > 200 else "")
+        start = max(0, best_pos - context_chars)
+        end = min(len(text), best_pos + context_chars)
+        snippet = "..." if start > 0 else ""
+        snippet += text[start:end]
+        if end < len(text):
+            snippet += "..."
+        return FTSSearch._highlight_terms(snippet, query_terms)
 
 
 # Shorter alias for convenience

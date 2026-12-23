@@ -43,11 +43,8 @@ class _ReadingMixin:
         return [self._deserialize_message(r) for r in results]
 
     def poll_channel(
-        self,
-        channel: str,
-        agent_name: str,
-        since_timestamp: str | None = None,
-        limit: int = 50,
+        self, channel: str, agent_name: str,
+        since_timestamp: str | None = None, limit: int = 50,
     ) -> list[dict[str, Any]]:
         """Busca mensajes no leidos para un agente en un canal.
 
@@ -67,7 +64,18 @@ class _ReadingMixin:
             filters={"channel": channel, "to_agent": agent_name},
             top_k=limit,
         )
-        # Incluir mensajes @all que no sean duplicados de los que ya recibio
+        results = self._include_broadcasts(results, channel, limit)
+
+        if since_timestamp:
+            results = [m for m in results if m.get("created_at", "") >= since_timestamp]
+
+        results.sort(key=lambda m: m.get("created_at", ""))
+        return results
+
+    def _include_broadcasts(
+        self, results: list[dict[str, Any]], channel: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Incluye mensajes @all no duplicados de los ya recibidos."""
         all_messages = self._search_messages(
             filters={"channel": channel, "to_agent": "@all"},
             top_k=limit,
@@ -77,11 +85,6 @@ class _ReadingMixin:
             if m.get("id") not in seen_ids:
                 results.append(m)
                 seen_ids.add(m.get("id"))
-
-        if since_timestamp:
-            results = [m for m in results if m.get("created_at", "") >= since_timestamp]
-
-        results.sort(key=lambda m: m.get("created_at", ""))
         return results
 
     def get_thread(self, thread_id: str, limit: int = 100) -> list[dict[str, Any]]:

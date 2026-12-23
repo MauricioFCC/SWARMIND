@@ -124,6 +124,25 @@ class _LlamaSwapTransportMixin:
         """
         url = f"{self._config.base_url}{path}"
         total = attempts if attempts is not None else self._config.retry_attempts
+        return self._retry_loop(method, url, json_body, timeout, total)
+
+    def _retry_loop(
+        self, method: str, url: str, json_body: dict[str, Any] | None,
+        timeout: float, total: int,
+    ) -> requests.Response:
+        """Bucle de intentos con backoff y error final encadenado.
+
+        Args:
+            method: "GET" o "POST".
+            url: URL completa del endpoint.
+            json_body: Cuerpo JSON para POST.
+            timeout: Timeout por intento en segundos.
+            total: Intentos totales a realizar.
+        Returns:
+            La ``requests.Response`` con status 200.
+        Raises:
+            LlamaSwapError: Si se agotan los intentos.
+        """
         last_error: LlamaSwapError | None = None
         for attempt in range(total):
             try:
@@ -346,19 +365,28 @@ class _LlamaSwapTransportMixin:
                     "llama_swap_manager: backend ya arriba en %s", self._config.base_url
                 )
                 return True
-            try:
-                logger.info(
-                    "llama_swap_manager: backend caido, lanzando %s", self._config.launcher
-                )
-                self._spawn()
-            except LlamaSwapError as exc:
-                logger.warning("llama_swap_manager: no se pudo lanzar el backend (%s)", exc)
-                return False
-            if self._wait_until_up(self._config.start_timeout_s):
-                logger.info("llama_swap_manager: backend arriba en %s", self._config.base_url)
-                return True
-            logger.warning(
-                "llama_swap_manager: backend no respondio tras %ss",
-                self._config.start_timeout_s,
+            return self._launch_and_wait()
+
+    def _launch_and_wait(self) -> bool:
+        """Lanza el backend y espera a que responda (single-flight ya tomado).
+
+        Returns:
+            True si el backend quedo arriba; False si fallo el lanzamiento o
+            no respondio a tiempo.
+        """
+        try:
+            logger.info(
+                "llama_swap_manager: backend caido, lanzando %s", self._config.launcher
             )
+            self._spawn()
+        except LlamaSwapError as exc:
+            logger.warning("llama_swap_manager: no se pudo lanzar el backend (%s)", exc)
             return False
+        if self._wait_until_up(self._config.start_timeout_s):
+            logger.info("llama_swap_manager: backend arriba en %s", self._config.base_url)
+            return True
+        logger.warning(
+            "llama_swap_manager: backend no respondio tras %ss",
+            self._config.start_timeout_s,
+        )
+        return False

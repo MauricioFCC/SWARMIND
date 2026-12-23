@@ -28,6 +28,63 @@ def _resolve_participants(agents: list[str] | None) -> list[str]:
     return [a for a in agents if a in AGENT_PROFILES]
 
 
+#: Palabras clave que identifican un tema de software.
+_SOFTWARE_KEYWORDS = (
+    "software", "api", "web", "app", "codigo", "code", "rust", "python",
+    "javascript", "typescript", "frontend", "backend", "database", "arquitectura",
+    "architecture", "testing", "test", "devops", "deploy", "microservicio",
+    "microservice", "algoritmo", "algorithm", "sistema", "system",
+)
+
+
+def _is_software_topic(topic: str) -> bool:
+    """Detecta si el tema pertenece al dominio de software por palabras clave."""
+    topic_lower = topic.lower()
+    return any(kw in topic_lower for kw in _SOFTWARE_KEYWORDS)
+
+
+def _classic_profiles(
+    available_agents: list[str] | None,
+) -> list[dict[str, Any]]:
+    """Devuelve perfiles clasicos de AGENT_PROFILES filtrados por disponibilidad."""
+    if available_agents:
+        return [
+            {**AGENT_PROFILES[a], "agent_name": a}
+            for a in available_agents if a in AGENT_PROFILES
+        ]
+    return [
+        {**p, "agent_name": name}
+        for name, p in AGENT_PROFILES.items()
+    ]
+
+
+def _profile_from_config(config: Any) -> dict[str, Any]:
+    """Convierte un config de SkillBundler a perfil de agente de Worktable."""
+    skills_str = ", ".join(config.bundled_skills[:3])
+    return {
+        "agent_name": config.name,
+        "name": config.name.capitalize(),
+        "abbr": config.name[:4].upper(),
+        "description": f"{config.name} con skills: {skills_str}",
+        "bias": f"Especializado en {config.domain} via {config.lead_skill}",
+        "questions": [
+            f"Como {config.name}, cual es tu enfoque?",
+            f"Que skills ({skills_str}) aplicas?",
+        ],
+    }
+
+
+def _bundled_profiles(
+    topic: str, available_agents: list[str] | None
+) -> list[dict[str, Any]]:
+    """Compone perfiles de agente desde skills usando SkillBundler."""
+    bundler = SkillBundler()
+    configs = bundler.compose(topic, available_agents=available_agents or [
+        "coordinator", "builder", "scientist", "guardian", "evolve",
+    ])
+    return [_profile_from_config(config) for config in configs]
+
+
 class Worktable:
     """
     Mesa de Trabajo — Debate multi-agente sobre calidad de software.
@@ -74,51 +131,9 @@ class Worktable:
         Returns:
             Lista de perfiles de agente compuestos.
         """
-        # Detectar si el tema es de software
-        software_keywords = [
-            "software", "api", "web", "app", "codigo", "code", "rust", "python",
-            "javascript", "typescript", "frontend", "backend", "database", "arquitectura",
-            "architecture", "testing", "test", "devops", "deploy", "microservicio",
-            "microservice", "algoritmo", "algorithm", "sistema", "system",
-        ]
-        topic_lower = topic.lower()
-        is_software = any(kw in topic_lower for kw in software_keywords)
-
-        if not is_software:
-            # Usar perfiles clasicos de AGENT_PROFILES
-            if available_agents:
-                return [
-                    {**AGENT_PROFILES[a], "agent_name": a}
-                    for a in available_agents if a in AGENT_PROFILES
-                ]
-            return [
-                {**p, "agent_name": name}
-                for name, p in AGENT_PROFILES.items()
-            ]
-
-        # Componer desde skills usando SkillBundler
-        bundler = SkillBundler()
-        configs = bundler.compose(topic, available_agents=available_agents or [
-            "coordinator", "builder", "scientist", "guardian", "evolve",
-        ])
-
-        # Convertir a formato de perfiles de Worktable
-        profiles = []
-        for config in configs:
-            skills_str = ", ".join(config.bundled_skills[:3])
-            profiles.append({
-                "agent_name": config.name,
-                "name": config.name.capitalize(),
-                "abbr": config.name[:4].upper(),
-                "description": f"{config.name} con skills: {skills_str}",
-                "bias": f"Especializado en {config.domain} via {config.lead_skill}",
-                "questions": [
-                    f"Como {config.name}, cual es tu enfoque?",
-                    f"Que skills ({skills_str}) aplicas?",
-                ],
-            })
-
-        return profiles
+        if not _is_software_topic(topic):
+            return _classic_profiles(available_agents)
+        return _bundled_profiles(topic, available_agents)
 
     def _resolve_bundler_agents(
         self, topic: str, agents: list[str] | None
@@ -216,6 +231,61 @@ class Worktable:
             self._run_refinement_round(topic, agents)
         return self._generate_compendium(topic, agents)
 
+    def _summarize_positions(
+        self, agents: list[str]
+    ) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+        """Agrega acuerdos, trade-offs y recomendaciones desde las posiciones."""
+        agreements: set[str] = set()
+        trade_offs: list[dict[str, Any]] = []
+        recommendations: list[str] = []
+        for agent in agents:
+            pos = self._positions[agent]
+            if pos.vote == "aceptar":
+                agreements.add(f"{AGENT_PROFILES[agent]['abbr']}: acepta")
+            elif pos.vote == "rechazar":
+                recommendations.append(
+                    f"{AGENT_PROFILES[agent]['name']} recomienda rechazar "
+                    f"por: {'; '.join(pos.concerns[:2])}"
+                )
+            # Identificar trade-offs
+            for concern in pos.concerns[:3]:
+                trade_offs.append({
+                    "from": AGENT_PROFILES[agent]['abbr'],
+                    "concern": concern,
+                })
+        return list(agreements), trade_offs, recommendations
+
+    def _compendium_summary(
+        self,
+        topic: str,
+        agents: list[str],
+        trade_off_count: int,
+        recommendations: list[str],
+    ) -> str:
+        """Genera el summary del compendio segun el balance de votos."""
+        accept_count = sum(1 for a in agents if self._positions[a].vote == "aceptar")
+        reject_count = sum(1 for a in agents if self._positions[a].vote == "rechazar")
+        total = len(agents)
+        if accept_count > total * 0.6:
+            return (
+                f"COMPENDIO APROBADO: {accept_count}/{total} agentes aceptan "
+                f"la propuesta para '{topic}'. "
+                f"Se identificaron {trade_off_count} trade-offs y "
+                f"{len(recommendations)} recomendaciones de mejora."
+            )
+        if reject_count > total * 0.6:
+            return (
+                f"COMPENDIO RECHAZADO: {reject_count}/{total} agentes rechazan "
+                f"la propuesta para '{topic}'. "
+                f"Se requiere rediseno considerando: "
+                f"{'; '.join(r[:50] for r in recommendations[:3])}"
+            )
+        return (
+            f"COMPENDIO EN DISCUSION: {accept_count}/{total} aceptan, "
+            f"{reject_count}/{total} rechazan. "
+            f"Se requieren mas iteraciones para alcanzar consenso."
+        )
+
     def _generate_compendium(
         self,
         topic: str,
@@ -226,59 +296,13 @@ class Worktable:
             participants=list(agents),
             rounds=self._round,
         )
-
-        # Resumen: puntos de acuerdo
-        agreements = set()
-        trade_offs = []
-        recommendations = []
-
-        for agent in agents:
-            pos = self._positions[agent]
-            if pos.vote == "aceptar":
-                agreements.add(f"{AGENT_PROFILES[agent]['abbr']}: acepta")
-            elif pos.vote == "rechazar":
-                recommendations.append(
-                    f"{AGENT_PROFILES[agent]['name']} recomienda rechazar "
-                    f"por: {'; '.join(pos.concerns[:2])}"
-                )
-
-            # Identificar trade-offs
-            for concern in pos.concerns[:3]:
-                trade_offs.append({
-                    "from": AGENT_PROFILES[agent]['abbr'],
-                    "concern": concern,
-                })
-
-        comp.agreements = list(agreements)
+        agreements, trade_offs, recommendations = self._summarize_positions(agents)
+        comp.agreements = agreements
         comp.trade_offs = trade_offs[:5]
         comp.recommendations = recommendations
-
-        # Summary generado con IA o por defecto
-        accept_count = sum(1 for a in agents if self._positions[a].vote == "aceptar")
-        reject_count = sum(1 for a in agents if self._positions[a].vote == "rechazar")
-        total = len(agents)
-
-        if accept_count > total * 0.6:
-            comp.summary = (
-                f"COMPENDIO APROBADO: {accept_count}/{total} agentes aceptan "
-                f"la propuesta para '{topic}'. "
-                f"Se identificaron {len(trade_offs)} trade-offs y "
-                f"{len(recommendations)} recomendaciones de mejora."
-            )
-        elif reject_count > total * 0.6:
-            comp.summary = (
-                f"COMPENDIO RECHAZADO: {reject_count}/{total} agentes rechazan "
-                f"la propuesta para '{topic}'. "
-                f"Se requiere rediseno considerando: "
-                f"{'; '.join(r[:50] for r in recommendations[:3])}"
-            )
-        else:
-            comp.summary = (
-                f"COMPENDIO EN DISCUSION: {accept_count}/{total} aceptan, "
-                f"{reject_count}/{total} rechazan. "
-                f"Se requieren mas iteraciones para alcanzar consenso."
-            )
-
+        comp.summary = self._compendium_summary(
+            topic, agents, len(trade_offs), recommendations
+        )
         return comp
 
     def _creative_debate(self, topic: str, agents: list[str] | None = None) -> Compendium:
@@ -300,7 +324,6 @@ class Worktable:
         # Fase convergente: seleccion bajo restricciones
         selected = cw.convergent_phase(ideas,
             constraints=["debe ser innovador", "debe ser factible"])
-
         # Fase de integracion
         proposal = cw.integration_phase(selected)
 
@@ -313,6 +336,41 @@ class Worktable:
             rounds=3,
         )
 
+    def _mock_opening(self, topic: str, profile: dict[str, Any]) -> dict[str, Any]:
+        """Respuesta simulada para la ronda OPENING."""
+        bias = profile.get("bias", "")
+        questions = profile.get("questions", [])
+        return {
+            "stance": "a favor" if len(topic) % 2 == 0 else "en contra",
+            "arguments": [
+                f"Desde {profile['abbr']}: {questions[0] if questions else 'Analisis requerido'}",
+                f"Recomiendo: {bias[:100]}",
+            ],
+        }
+
+    def _mock_critique(
+        self, profile: dict[str, Any], other_agents: list[str] | None
+    ) -> dict[str, Any]:
+        """Respuesta simulada para la ronda CRITIQUE."""
+        concerns = []
+        if other_agents:
+            for other in other_agents[:2]:
+                other_profile = AGENT_PROFILES.get(other, {})
+                concerns.append(
+                    f"Preocupacion sobre {other_profile.get('abbr', other)}: "
+                    f"su enfoque podria comprometer {profile['abbr']}"
+                )
+        return {"concerns": concerns}
+
+    def _mock_refinement(
+        self, agent: str, topic: str, profile: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Respuesta simulada para la ronda REFINEMENT."""
+        return {
+            "arguments": [f"{profile['abbr']}: Propuesta refinada para {topic[:50]}"],
+            "vote": "aceptar" if len(agent) % 2 == 0 else "rechazar",
+        }
+
     def _mock_dispatch(
         self,
         agent: str,
@@ -323,32 +381,11 @@ class Worktable:
         other_agents: list[str] | None = None,
     ) -> dict[str, Any]:
         """Dispatch simulado para modo offline."""
-        bias = profile.get("bias", "")
-        questions = profile.get("questions", [])
-
         if round_type == DebateRound.OPENING:
-            return {
-                "stance": "a favor" if len(topic) % 2 == 0 else "en contra",
-                "arguments": [
-                    f"Desde {profile['abbr']}: {questions[0] if questions else 'Analisis requerido'}",
-                    f"Recomiendo: {bias[:100]}",
-                ],
-            }
-        elif round_type == DebateRound.CRITIQUE:
-            concerns = []
-            if other_agents:
-                for other in other_agents[:2]:
-                    other_profile = AGENT_PROFILES.get(other, {})
-                    concerns.append(
-                        f"Preocupacion sobre {other_profile.get('abbr', other)}: "
-                        f"su enfoque podria comprometer {profile['abbr']}"
-                    )
-            return {"concerns": concerns}
-        else:
-            return {
-                "arguments": [f"{profile['abbr']}: Propuesta refinada para {topic[:50]}"],
-                "vote": "aceptar" if len(agent) % 2 == 0 else "rechazar",
-            }
+            return self._mock_opening(topic, profile)
+        if round_type == DebateRound.CRITIQUE:
+            return self._mock_critique(profile, other_agents)
+        return self._mock_refinement(agent, topic, profile)
 
     def get_log(self) -> list[dict[str, Any]]:
         """

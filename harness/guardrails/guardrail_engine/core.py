@@ -78,37 +78,51 @@ class GuardrailEngine(_RulesMixin, _ChecksMixin):
             max_output_tokens: Maximo de tokens para output (default: 4096).
         """
         self._lock: threading.Lock = threading.Lock()
+        self._init_guardians(tool_guardian, governance_guard)
+        self._allowed_tools: set[str] = allowed_tools or set()
+        self._max_output_tokens: int = max_output_tokens
+        self._rules: dict[GuardrailLayer, list[GuardrailRule]] = {layer: [] for layer in GuardrailLayer}
+        self._stats: dict[str, Any] = self._init_stats()
+        self._load_builtin_rules()
+        self._log_init()
 
-        # Guardianes externos con lazy loading
+    def _init_guardians(
+        self, tool_guardian: Any | None, governance_guard: Any | None
+    ) -> None:
+        """Carga perezosamente los guardianes externos configurados.
+
+        Args:
+            tool_guardian: ToolGuardian inyectado o None.
+            governance_guard: GovernanceGuard inyectado o None.
+        """
         from harness.orchestrator.governance_guard import GovernanceGuard as _GG
         from harness.orchestrator.tool_guardian import ToolGuardian as _TG
         self._tool_guardian: _TG = tool_guardian or _TG()
         self._governance_guard: _GG = governance_guard or _GG()
 
-        # Configuracion
-        self._allowed_tools: set[str] = allowed_tools or set()
-        self._max_output_tokens: int = max_output_tokens
+    def _init_stats(self) -> dict[str, Any]:
+        """Construye el diccionario inicial de estadisticas de uso.
 
-        # Reglas activas
-        self._rules: dict[GuardrailLayer, list[GuardrailRule]] = {
-            layer: [] for layer in GuardrailLayer
-        }
-
-        # Estadisticas
-        self._stats: dict[str, Any] = {
+        Returns:
+            Dict de estadisticas en cero por capa.
+        """
+        return {
             "total_checks": 0,
             "blocked": 0,
             "flagged": 0,
             "passed": 0,
             "rewrites": 0,
-            "by_layer": {layer.value: {"checks": 0, "blocked": 0}
-                         for layer in GuardrailLayer},
+            "by_layer": {
+                layer.value: {"checks": 0, "blocked": 0}
+                for layer in GuardrailLayer
+            },
             "rule_hits": {},
             "last_checked": 0.0,
             "avg_check_time_ms": 0.0,
         }
 
-        self._load_builtin_rules()
+    def _log_init(self) -> None:
+        """Registra el arranque del motor con el conteo de reglas."""
         logger.info(
             "[GuardrailEngine] Inicializado con %d reglas built-in "
             "en 5 capas",
@@ -147,6 +161,18 @@ class GuardrailEngine(_RulesMixin, _ChecksMixin):
             "",
             "  -- Reglas por capa --",
         ]
+        lines.extend(self._summary_rules_lines())
+        lines.extend(self._summary_stats_lines(stats))
+        lines.extend(self._summary_hits_lines(stats))
+        return "\n".join(lines)
+
+    def _summary_rules_lines(self) -> list[str]:
+        """Genera las lineas del resumen con reglas por capa.
+
+        Returns:
+            Lineas formateadas por cada capa de guardrails.
+        """
+        lines: list[str] = []
         for layer in GuardrailLayer:
             rules: list[GuardrailRule] = self._rules[layer]
             enabled: int = sum(1 for r in rules if r.enabled)
@@ -154,8 +180,19 @@ class GuardrailEngine(_RulesMixin, _ChecksMixin):
                 f"    {layer.value:10s}: {len(rules)} reglas "
                 f"({enabled} habilitadas)"
             )
+        return lines
 
-        lines.extend([
+    @staticmethod
+    def _summary_stats_lines(stats: dict[str, Any]) -> list[str]:
+        """Genera las lineas del resumen con estadisticas de uso.
+
+        Args:
+            stats: Estadisticas obtenidas del motor.
+
+        Returns:
+            Lineas formateadas de contadores y tiempos.
+        """
+        return [
             "",
             "  -- Estadisticas de uso --",
             f"    Total checks:    {stats['total_checks']}",
@@ -165,14 +202,24 @@ class GuardrailEngine(_RulesMixin, _ChecksMixin):
             f"    Limpios (PASS):  {stats['passed']}",
             f"    Tiempo promedio: {stats['avg_check_time_ms']}ms",
             f"    Ultimo check:    {stats['last_checked']:.2f}",
-        ])
+        ]
 
-        if stats["rule_hits"]:
-            lines.extend(["", "  -- Reglas mas violadas --"])
-            for name, count in sorted(
-                stats["rule_hits"].items(),
-                key=lambda x: -x[1],
-            )[:10]:
-                lines.append(f"    {name}: {count} veces")
+    @staticmethod
+    def _summary_hits_lines(stats: dict[str, Any]) -> list[str]:
+        """Genera las lineas del resumen con las reglas mas violadas.
 
-        return "\n".join(lines)
+        Args:
+            stats: Estadisticas obtenidas del motor.
+
+        Returns:
+            Lineas formateadas o lista vacia si no hay hits.
+        """
+        if not stats["rule_hits"]:
+            return []
+        lines: list[str] = ["", "  -- Reglas mas violadas --"]
+        for name, count in sorted(
+            stats["rule_hits"].items(),
+            key=lambda x: -x[1],
+        )[:10]:
+            lines.append(f"    {name}: {count} veces")
+        return lines

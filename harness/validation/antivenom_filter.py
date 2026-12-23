@@ -58,9 +58,7 @@ def antivenom_check(
         SourceVerdict con pass/fallo y justificacion.
     """
     if not has_method:
-        if is_vendor:
-            return _fail("V3", url, "vendor sin metodo reproducible: direccion si, cifra no")
-        return _fail("V1", url, "sin metodo ni autoridad lateral: spam/autoridad no verificada")
+        return _verdict_sin_metodo(url, is_vendor)
     if months_old > TECH_FRESH_MONTHS:
         return _fail(
             "V2", url,
@@ -69,6 +67,21 @@ def antivenom_check(
     if venue is None:
         return _fail("V4", url, "sin venue verificable ni trazado a primaria: no entra al veredicto")
     return SourceVerdict(passed=True, reason=f"fuente limpia: {url}")
+
+
+def _verdict_sin_metodo(url: str, is_vendor: bool) -> SourceVerdict:
+    """Veredicto V1/V3 cuando la fuente no aporta metodo replicable.
+
+    Args:
+        url: URL evaluada.
+        is_vendor: True si es comparativa de vendor.
+
+    Returns:
+        ``SourceVerdict`` de fallo por V3 (vendor) o V1.
+    """
+    if is_vendor:
+        return _fail("V3", url, "vendor sin metodo reproducible: direccion si, cifra no")
+    return _fail("V1", url, "sin metodo ni autoridad lateral: spam/autoridad no verificada")
 
 
 def _fail(cut: str, url: str, reason: str) -> SourceVerdict:

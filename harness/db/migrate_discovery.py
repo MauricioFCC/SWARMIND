@@ -76,35 +76,54 @@ def detect_format(
     Returns:
         Dict con status, collections, differences
     """
-    result: dict[str, Any] = {
-        "status": "compatible",
-        "collections": [],
-        "differences": [],
-    }
-
+    result = _base_format_result()
     lancedb = _try_import_lancedb()
     if lancedb is None:
-        return {
-            "status": "unknown",
-            "collections": [],
-            "differences": ["LanceDB no instalado"],
-        }
-
+        return _unknown_format("LanceDB no instalado")
     try:
         db = lancedb.connect(db_path)
     except Exception as exc:  # noqa: BLE001
-        return {
-            "status": "unknown",
-            "collections": [],
-            "differences": [f"No se pudo abrir la BD: {exc}"],
-        }
-
+        return _unknown_format(f"No se pudo abrir la BD: {exc}")
     old_tables = set(db.list_tables().tables)
     new_tables = set(current_collections.keys())
-
     result["collections"] = sorted(old_tables)
+    _compare_removed(result, old_tables, new_tables)
+    _check_shared_tables(result, db, old_tables & new_tables)
+    _compare_new(result, new_tables, old_tables)
+    return result
 
-    # Colecciones que ya no existen en el schema actual
+
+def _base_format_result() -> dict[str, Any]:
+    """Resultado inicial de comparacion de formato.
+
+    Returns:
+        Dict con status ``compatible`` y listas vacias.
+    """
+    return {"status": "compatible", "collections": [], "differences": []}
+
+
+def _unknown_format(reason: str) -> dict[str, Any]:
+    """Resultado de comparacion cuando el formato no se puede determinar.
+
+    Args:
+        reason: Motivo legible de la indeterminacion.
+
+    Returns:
+        Dict con status ``unknown`` y la diferencia indicada.
+    """
+    return {"status": "unknown", "collections": [], "differences": [reason]}
+
+
+def _compare_removed(
+    result: dict[str, Any], old_tables: set[str], new_tables: set[str]
+) -> None:
+    """Registra colecciones obsoletas respecto al schema actual.
+
+    Args:
+        result: Dict de resultado a mutar.
+        old_tables: Colecciones presentes en la BD.
+        new_tables: Colecciones del schema actual.
+    """
     removed = old_tables - new_tables
     if removed:
         result["differences"].append(
@@ -113,25 +132,39 @@ def detect_format(
         )
         result["status"] = "needs_migration"
 
-    # Verificar que las colecciones compartidas se pueden leer
-    for name in sorted(old_tables & new_tables):
+
+def _check_shared_tables(result: dict[str, Any], db: Any, shared: set[str]) -> None:
+    """Verifica que las colecciones compartidas se puedan leer.
+
+    Args:
+        result: Dict de resultado a mutar.
+        db: Conexion LanceDB abierta.
+        shared: Nombres de colecciones en ambos schemas.
+    """
+    for name in sorted(shared):
         try:
             tbl = db.open_table(name)
             _ = tbl.head(1).to_pylist()
         except Exception as exc:  # noqa: BLE001
-            result["differences"].append(
-                f"'{name}': error al leer datos: {exc}"
-            )
+            result["differences"].append(f"'{name}': error al leer datos: {exc}")
             result["status"] = "unknown"
 
-    # Colecciones nuevas que no existian
+
+def _compare_new(
+    result: dict[str, Any], new_tables: set[str], old_tables: set[str]
+) -> None:
+    """Registra colecciones nuevas que no existian en la BD.
+
+    Args:
+        result: Dict de resultado a mutar.
+        new_tables: Colecciones del schema actual.
+        old_tables: Colecciones presentes en la BD.
+    """
     new_only = new_tables - old_tables
     if new_only:
         result["differences"].append(
             f"Nuevas colecciones a crear: {', '.join(sorted(new_only))}"
         )
-
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -153,15 +186,7 @@ def probe_db(path: str) -> dict[str, Any] | None:
         tables = db.list_tables().tables
         if not tables:
             return None
-
-        size = sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file())
-        return {
-            "path": path,
-            "name": Path(path).name,
-            "collections": tables,
-            "estimated_size": size,
-            "estimated_size_human": _human_size(size),
-        }
+        return _probe_metadata(path, tables)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "migrate_discovery: WHAT=no se pudo inspeccionar la BD; WHY=%s; "
@@ -170,6 +195,26 @@ def probe_db(path: str) -> dict[str, Any] | None:
             path,
         )
         return None
+
+
+def _probe_metadata(path: str, tables: list[str]) -> dict[str, Any]:
+    """Construye los metadatos de una base LanceDB abierta.
+
+    Args:
+        path: Ruta de la base de datos.
+        tables: Nombres de tablas detectadas.
+
+    Returns:
+        Dict con ruta, nombre, colecciones y tamano estimado.
+    """
+    size = sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file())
+    return {
+        "path": path,
+        "name": Path(path).name,
+        "collections": tables,
+        "estimated_size": size,
+        "estimated_size_human": _human_size(size),
+    }
 
 
 # ---------------------------------------------------------------------------

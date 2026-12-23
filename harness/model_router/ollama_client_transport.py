@@ -62,10 +62,7 @@ class _OllamaClientTransportMixin:
     # Helper privado centralizado
     # ------------------------------------------------------------------
     def _request(
-        self,
-        method: str,
-        path: str,
-        body: dict[str, Any] | None = None,
+        self, method: str, path: str, body: dict[str, Any] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
         """Ejecuta una peticion HTTP contra el backend y traduce fallos a OllamaError.
@@ -87,21 +84,59 @@ class _OllamaClientTransportMixin:
         """
         url = f"{self._base_url}{path}"
         effective_timeout = self._timeout if timeout is None else timeout
+        response = self._http_request(method, url, body, effective_timeout)
+        if response.status_code != 200:
+            error_text = self._extract_error(response)
+            raise _build_error(f"HTTP {response.status_code}", error_text, f"{method} {url}")
+        return self._parse_json(response, method, url)
+
+    def _http_request(
+        self, method: str, url: str, body: dict[str, Any] | None, timeout: float
+    ) -> requests.Response:
+        """Ejecuta requests.request traduciendo fallos de red a OllamaError.
+
+        Args:
+            method: Verbo HTTP.
+            url: URL completa.
+            body: Payload JSON opcional.
+            timeout: Timeout efectivo en segundos.
+
+        Returns:
+            La ``requests.Response`` cruda.
+
+        Raises:
+            OllamaError: Si ocurre un fallo de conexión, timeout u otro.
+        """
         try:
-            response = requests.request(method, url, json=body, timeout=effective_timeout)
+            return requests.request(method, url, json=body, timeout=timeout)
         except requests.ConnectionError as exc:
             raise _build_error("ConnectionError al conectar con Ollama", str(exc), f"{method} {url}") from exc
         except requests.Timeout as exc:
-            raise _build_error(f"Timeout tras {effective_timeout}s", str(exc), f"{method} {url}") from exc
+            raise _build_error(f"Timeout tras {timeout}s", str(exc), f"{method} {url}") from exc
         except requests.RequestException as exc:
             raise _build_error(
                 f"{type(exc).__name__} al comunicarse con el backend",
                 str(exc) or "fallo de red no clasificado",
                 f"{method} {url}",
             ) from exc
-        if response.status_code != 200:
-            error_text = self._extract_error(response)
-            raise _build_error(f"HTTP {response.status_code}", error_text, f"{method} {url}")
+
+    @staticmethod
+    def _parse_json(
+        response: requests.Response, method: str, url: str
+    ) -> dict[str, Any]:
+        """Parsea el JSON de la respuesta o lanza OllamaError si es invalido.
+
+        Args:
+            response: Respuesta HTTP.
+            method: Verbo HTTP.
+            url: URL completa.
+
+        Returns:
+            Dict JSON parseado.
+
+        Raises:
+            OllamaError: Si el body no es JSON valido.
+        """
         try:
             return cast(dict[str, Any], response.json())
         except ValueError as exc:

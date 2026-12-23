@@ -55,15 +55,25 @@ def gpu_embedding(
         Vector de embedding (1D si text, 2D si texts).
     """
     if texts:
-        # Batch mode: procesar todos los textos en GPU
-        if HAVE_CUDA:
-            return _gpu_batch_embedding(texts, dim)
-        return np.array([fallback_embedding(t, dim) for t in texts])
-
-    # Single mode
+        return _embed_batch(texts, dim)
     if HAVE_CUDA:
         return _gpu_single_embedding(text, dim)
     return fallback_embedding(text, dim)
+
+
+def _embed_batch(texts: list[str], dim: int) -> np.ndarray:
+    """Genera embeddings batch en GPU o CPU segun disponibilidad.
+
+    Args:
+        texts: Lista de textos a embedder.
+        dim: Dimension del embedding.
+
+    Returns:
+        Matriz de embeddings (N, dim).
+    """
+    if HAVE_CUDA:
+        return _gpu_batch_embedding(texts, dim)
+    return np.array([fallback_embedding(t, dim) for t in texts])
 
 
 def _cpu_embedding(text: str, dim: int = 384) -> np.ndarray:
@@ -159,27 +169,74 @@ def gpu_similarity_search(
     Returns:
         Lista de (índice, similitud) ordenada por similitud descendente.
     """
+    return _search_similarity(query, candidates, top_k, threshold, min_gpu_size)
+
+
+def _search_similarity(
+    query: np.ndarray,
+    candidates: np.ndarray,
+    top_k: int,
+    threshold: float,
+    min_gpu_size: int,
+) -> list[tuple[int, float]]:
+    """Ejecuta la similitud coseno y devuelve el top-k filtrado.
+
+    Args:
+        query: Vector query (1D o 2D).
+        candidates: Matriz de candidatos (N x D).
+        top_k: Numero de resultados a retornar.
+        threshold: Umbral minimo de similitud.
+        min_gpu_size: Minimo de vectores para usar GPU.
+
+    Returns:
+        Lista de (indice, similitud) ordenada por similitud descendente.
+    """
     if query.ndim == 1:
         query = query.reshape(1, -1)
+    scores_np = _similarity_scores(query, candidates, min_gpu_size)
+    return _top_k_results(scores_np, top_k, threshold)
 
+
+def _similarity_scores(
+    query: np.ndarray, candidates: np.ndarray, min_gpu_size: int
+) -> np.ndarray:
+    """Calcula similitudes coseno usando GPU o CPU segun el tamano del lote.
+
+    Args:
+        query: Vector query ya en forma 2D.
+        candidates: Matriz de candidatos (N x D).
+        min_gpu_size: Minimo de vectores para usar GPU.
+
+    Returns:
+        Array de similitudes (N,).
+    """
     N = candidates.shape[0]
-
-    # Smart routing: GPU solo para batches grandes
     use_gpu = HAVE_CUDA and min_gpu_size <= N
-
     if use_gpu:
         import torch
         tq = torch.from_numpy(query).to(DEVICE)
         tc = torch.from_numpy(candidates).to(DEVICE)
         scores = torch.nn.functional.cosine_similarity(tq, tc)
-        scores_np = np.asarray(scores.cpu().numpy())
-    else:
-        q_norm = np.linalg.norm(query)
-        c_norms = np.linalg.norm(candidates, axis=1)
-        denom = c_norms * q_norm + 1e-12
-        scores_np = np.asarray(np.dot(candidates, query.flatten()) / denom)
+        return np.asarray(scores.cpu().numpy())
+    q_norm = np.linalg.norm(query)
+    c_norms = np.linalg.norm(candidates, axis=1)
+    denom = c_norms * q_norm + 1e-12
+    return np.asarray(np.dot(candidates, query.flatten()) / denom)
 
-    # Filtrar por threshold y tomar top_k
+
+def _top_k_results(
+    scores_np: np.ndarray, top_k: int, threshold: float
+) -> list[tuple[int, float]]:
+    """Filtra por threshold y selecciona los mejores ``top_k`` indices.
+
+    Args:
+        scores_np: Similitudes calculadas.
+        top_k: Numero de resultados a retornar.
+        threshold: Umbral minimo de similitud.
+
+    Returns:
+        Lista de (indice, similitud).
+    """
     if threshold > 0:
         valid = np.where(scores_np >= threshold)[0]
         if len(valid) == 0:
@@ -187,7 +244,6 @@ def gpu_similarity_search(
         indices = valid[np.argsort(-scores_np[valid])[:top_k]]
     else:
         indices = np.argsort(-scores_np)[:top_k]
-
     return [(int(idx), float(scores_np[idx])) for idx in indices]
 
 
@@ -224,30 +280,12 @@ def gpu_self_test() -> dict:
     """
     DIM = 384
     N = 1000
-
-    # Test 1: Cosine similarity batch (GPU vs CPU)
     q = np.random.randn(DIM).astype(np.float32)
     batch = np.random.randn(N, DIM).astype(np.float32)
-
-    t0 = time.perf_counter()
-    for _ in range(100):
-        _ = gpu_similarity_search(q, batch, top_k=5)
-    t_cos = (time.perf_counter() - t0) / 100 * 1000
-
-    # CPU baseline para el mismo search
-    q_norm = q / (np.linalg.norm(q) + 1e-12)
-    t0 = time.perf_counter()
-    for _ in range(100):
-        _ = np.argsort(-(batch @ q_norm))[:5]
-    t_cpu = (time.perf_counter() - t0) / 100 * 1000
-
-    # Test 2: Batch embedding (vectorizado)
+    t_cos = _bench_cosine_search(q, batch)
+    t_cpu = _bench_cpu_baseline(q, batch)
     texts = ["test message " + str(i) for i in range(N)]
-
-    t0 = time.perf_counter()
-    _ = batch_embed_messages(texts, DIM)
-    t_emb = (time.perf_counter() - t0) * 1000
-
+    t_emb = _bench_batch_embedding(texts, DIM)
     return {
         "gpu_available": HAVE_CUDA,
         "device": "cuda:0" if HAVE_CUDA else "cpu",
@@ -256,3 +294,51 @@ def gpu_self_test() -> dict:
         "search_speedup_x": round(t_cpu / t_cos, 2) if t_cos > 0 else 1.0,
         "batch_embed_1000_ms": round(t_emb, 2),
     }
+
+
+def _bench_cosine_search(q: np.ndarray, batch: np.ndarray) -> float:
+    """Mide el tiempo promedio de 100 busquedas coseno.
+
+    Args:
+        q: Vector query.
+        batch: Matriz de candidatos.
+
+    Returns:
+        Tiempo promedio en milisegundos.
+    """
+    t0 = time.perf_counter()
+    for _ in range(100):
+        _ = gpu_similarity_search(q, batch, top_k=5)
+    return (time.perf_counter() - t0) / 100 * 1000
+
+
+def _bench_cpu_baseline(q: np.ndarray, batch: np.ndarray) -> float:
+    """Mide el baseline CPU de busqueda por producto punto.
+
+    Args:
+        q: Vector query.
+        batch: Matriz de candidatos.
+
+    Returns:
+        Tiempo promedio en milisegundos.
+    """
+    q_norm = q / (np.linalg.norm(q) + 1e-12)
+    t0 = time.perf_counter()
+    for _ in range(100):
+        _ = np.argsort(-(batch @ q_norm))[:5]
+    return (time.perf_counter() - t0) / 100 * 1000
+
+
+def _bench_batch_embedding(texts: list[str], dim: int) -> float:
+    """Mide el tiempo de un batch de embeddings.
+
+    Args:
+        texts: Textos a embedder.
+        dim: Dimension del embedding.
+
+    Returns:
+        Tiempo total en milisegundos.
+    """
+    t0 = time.perf_counter()
+    _ = batch_embed_messages(texts, dim)
+    return (time.perf_counter() - t0) * 1000

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 def jaccard_similarity(a: str, b: str) -> float:
@@ -42,7 +43,7 @@ class ConsolidationResult:
     source_entries: int = 0
     removed: int = 0
     compacted: int = 0
-    entries: list[dict] = field(default_factory=list)
+    entries: list[dict[str, Any]] = field(default_factory=list)
 
 
 class DreamingConsolidator:
@@ -80,7 +81,7 @@ class DreamingConsolidator:
     # Consolidación principal
     # ------------------------------------------------------------------
 
-    def consolidate(self, entries: list[dict]) -> ConsolidationResult:
+    def consolidate(self, entries: list[dict[str, Any]]) -> ConsolidationResult:
         """Consolida una lista de entradas sin mutar el input.
 
         Args:
@@ -93,23 +94,32 @@ class DreamingConsolidator:
         result = ConsolidationResult(source_entries=len(entries))
         # Copia de trabajo (copy-on-write: el input nunca se muta).
         working = [dict(e) for e in entries]
-
-        # 1) Stale removal.
-        working = [
-            e for e in working
-            if not self._is_stale(e)
-        ]
+        working = [e for e in working if not self._is_stale(e)]
         result.removed += len(entries) - len(working)
+        deduped = self._deduplicate(working, result)
+        self._compact_deduped(deduped, result)
+        result.entries = deduped
+        return result
 
-        # 2) Deduplicación por similitud (greedy, orden estable).
-        deduped: list[dict] = []
+    def _deduplicate(
+        self, working: list[dict[str, Any]], result: ConsolidationResult
+    ) -> list[dict[str, Any]]:
+        """Deduplica entradas por similitud Jaccard conservando la mas reciente.
+
+        Args:
+            working: Entradas tras el filtro de stale.
+            result: Resultado acumulador donde se suma ``removed``.
+
+        Returns:
+            Lista deduplicada de entradas.
+        """
+        deduped: list[dict[str, Any]] = []
         for entry in working:
             merged_into = False
             for kept in deduped:
                 if jaccard_similarity(
                     kept.get("content", ""), entry.get("content", "")
                 ) >= self._similarity_threshold:
-                    # Conservar la más reciente.
                     if self._ts(entry) > self._ts(kept):
                         deduped.remove(kept)
                         deduped.append(entry)
@@ -118,16 +128,22 @@ class DreamingConsolidator:
                     break
             if not merged_into:
                 deduped.append(entry)
+        return deduped
 
-        # 3) Compacción por densidad.
-        for entry in deduped:
+    def _compact_deduped(
+        self, entries: list[dict[str, Any]], result: ConsolidationResult
+    ) -> None:
+        """Compacta entradas largas y suma el contador de compactadas.
+
+        Args:
+            entries: Entradas deduplicadas a compactar en sitio.
+            result: Resultado acumulador donde se suma ``compacted``.
+        """
+        for entry in entries:
             content = entry.get("content", "")
             if len(content) > self._min_density_chars:
                 entry["content"] = self._compact(content)
                 result.compacted += 1
-
-        result.entries = deduped
-        return result
 
     # ------------------------------------------------------------------
     # Consolidación de directorios
@@ -156,11 +172,26 @@ class DreamingConsolidator:
                 f"WHY: la consolidación requiere un source válido. "
                 f"WHERE: consolidate_dir() en dreaming.py. Path: {source_path}"
             )
-
         dest_path = Path(dest) if dest else source_path / "consolidated"
         dest_path.mkdir(parents=True, exist_ok=True)
+        entries = self._load_dir_entries(source_path)
+        result = self.consolidate(entries)
+        self._write_consolidated(result, dest_path)
+        return result
 
-        entries: list[dict] = []
+    def _load_dir_entries(self, source_path: Path) -> list[dict[str, Any]]:
+        """Carga y normaliza las entradas JSON de un directorio.
+
+        Args:
+            source_path: Directorio con archivos ``*.json`` de entradas.
+
+        Returns:
+            Lista de entradas normalizadas.
+
+        Raises:
+            ValueError: Si un archivo no se puede leer o decodificar.
+        """
+        entries: list[dict[str, Any]] = []
         for fpath in sorted(source_path.glob("*.json")):
             try:
                 data = json.loads(fpath.read_text(encoding="utf-8"))
@@ -177,9 +208,18 @@ class DreamingConsolidator:
                     self._normalize_entry(item)
                     for item in data if isinstance(item, dict)
                 )
+        return entries
 
-        result = self.consolidate(entries)
+    @staticmethod
+    def _write_consolidated(
+        result: ConsolidationResult, dest_path: Path
+    ) -> None:
+        """Escribe cada entrada consolidada como JSON en el destino.
 
+        Args:
+            result: Resultado de consolidación con las entradas finales.
+            dest_path: Directorio destino donde escribir los JSON.
+        """
         for position, entry in enumerate(result.entries):
             key = entry.get(
                 "key", entry.get("id", f"entry_{position}")
@@ -189,13 +229,12 @@ class DreamingConsolidator:
             out_path.write_text(
                 json.dumps(entry, indent=2, ensure_ascii=False), encoding="utf-8"
             )
-        return result
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    def _normalize_entry(self, entry: dict) -> dict:
+    def _normalize_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
         """Normaliza una entrada al contrato interno de DreamingConsolidator.
 
         Acepta tanto el esquema canónico (content, reference_count, age_days,
@@ -243,14 +282,14 @@ class DreamingConsolidator:
         except ValueError:
             return 0.0
 
-    def _is_stale(self, entry: dict) -> bool:
+    def _is_stale(self, entry: dict[str, Any]) -> bool:
         """True si la entrada es vieja y no tiene referencias."""
         refs = int(entry.get("reference_count", 0))
         age = float(entry.get("age_days", 0.0))
         return age > self._max_age_days and refs == 0
 
     @staticmethod
-    def _ts(entry: dict) -> str:
+    def _ts(entry: dict[str, Any]) -> str:
         """Retorna updated_at como string comparable (ISO)."""
         return str(entry.get("updated_at", entry.get("ts", "")))
 

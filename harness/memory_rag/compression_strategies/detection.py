@@ -18,6 +18,18 @@ from harness.memory_rag.compression_types import (
     estimate_tokens,
 )
 
+#: Palabras clave que marcan una seccion critica (debe preservarse intacta).
+_CRITICAL_TRIGGERS = (
+    "eres", "you are", "actua como", "act as",
+    "importante", "important", "regla", "rule",
+    "prohibido", "forbidden", "nunca", "never",
+    "siempre", "always", "seguridad", "security",
+    "guardrail", "peligro", "danger",
+    "debes", "must", "debes de",
+    "tool", "function", "herramienta",
+    "system", "sistema",
+)
+
 
 class _MethodDetectionMixin:
     """Metodos de deteccion de metodo, tokenizacion y secciones."""
@@ -61,36 +73,49 @@ class _MethodDetectionMixin:
             Nombre del metodo recomendado.
         """
         stripped = text.strip()
-
-        # JSON/YAML detection
-        if stripped.startswith(("{", "[")):
+        if self._looks_structured(stripped):
             return METHOD_STRUCTURED
-
-        # YAML detection (lineas con key: value)
-        yaml_lines = sum(1 for line in stripped.split("\n") if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*:', line))
-        if yaml_lines > 3 and yaml_lines > len(stripped.split("\n")) * 0.3:
-            return METHOD_STRUCTURED
-
-        # Compresion agresiva -> abstractive
         if ratio < 0.4:
             return METHOD_ABSTRACTIVE
-
-        # Texto largo con secciones -> abstractive
-        tokens = self._count_tokens(stripped)
-        sections = self._split_into_sections(stripped)
-        if tokens > 200 and len(sections) >= 3:
+        if self._count_tokens(stripped) > 200 and len(self._split_into_sections(stripped)) >= 3:
             return METHOD_ABSTRACTIVE
-
-        # Alta densidad de stop words -> extractive
-        words = stripped.split()
-        if words:
-            stop_word_ratio = sum(
-                1 for w in words if w.lower().strip(".,;:!?") in STOP_WORDS
-            ) / len(words)
-            if stop_word_ratio > 0.4:
-                return METHOD_EXTRACTIVE
-
+        if self._high_stop_word_density(stripped):
+            return METHOD_EXTRACTIVE
         return self._method_fallback
+
+    @staticmethod
+    def _looks_structured(stripped: str) -> bool:
+        """Detecta si el texto parece JSON o YAML estructurado.
+
+        Args:
+            stripped: Texto sin espacios externos.
+
+        Returns:
+            True si detecta JSON o YAML con lineas ``key: value``.
+        """
+        if stripped.startswith(("{", "[")):
+            return True
+        lines = stripped.split("\n")
+        yaml_lines = sum(1 for line in lines if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*:', line))
+        return yaml_lines > 3 and yaml_lines > len(lines) * 0.3
+
+    @staticmethod
+    def _high_stop_word_density(stripped: str) -> bool:
+        """Indica si el texto tiene alta densidad de stop words (>40%).
+
+        Args:
+            stripped: Texto sin espacios externos.
+
+        Returns:
+            True si mas del 40% de las palabras son stop words.
+        """
+        words = stripped.split()
+        if not words:
+            return False
+        stop_word_ratio = sum(
+            1 for w in words if w.lower().strip(".,;:!?") in STOP_WORDS
+        ) / len(words)
+        return stop_word_ratio > 0.4
 
     def _split_into_sections(self, text: str) -> list[str]:
         """
@@ -125,20 +150,42 @@ class _MethodDetectionMixin:
         """
         if not section:
             return ""
-
         original_tokens = self._count_tokens(section)
         if original_tokens <= budget_tokens:
             return section
-
         # Dividir en oraciones (separador basico: . + espacio)
         sentences = re.split(r'(?<=[.!?])\s+', section)
-
         if len(sentences) <= 1:
-            # Una sola oracion: truncar
             ratio = budget_tokens / max(original_tokens, 1)
             return self.extractive_compress(section, ratio)
+        return self._fit_summary(sentences, budget_tokens)
 
-        # Acumular oraciones hasta llenar presupuesto
+    def _fit_summary(self, sentences: list[str], budget_tokens: int) -> str:
+        """Resume oraciones acumuladas y aplica extractive si exceden budget.
+
+        Args:
+            sentences: Oraciones de la seccion.
+            budget_tokens: Tokens maximos permitidos.
+
+        Returns:
+            Seccion resumida dentro del presupuesto.
+        """
+        result = self._accumulate_sentences(sentences, budget_tokens)
+        if self._count_tokens(result) > budget_tokens:
+            ratio = budget_tokens / max(self._count_tokens(result), 1)
+            result = self.extractive_compress(result, ratio)
+        return result
+
+    def _accumulate_sentences(self, sentences: list[str], budget_tokens: int) -> str:
+        """Acumula oraciones hasta llenar el presupuesto de tokens.
+
+        Args:
+            sentences: Oraciones de la seccion.
+            budget_tokens: Tokens maximos permitidos.
+
+        Returns:
+            Resumen formado por oraciones dentro del presupuesto.
+        """
         summary_parts: list[str] = []
         used = 0
         for sentence in sentences:
@@ -147,7 +194,6 @@ class _MethodDetectionMixin:
                 summary_parts.append(sentence)
                 used += sent_tokens
             else:
-                # Comprimir esta oracion parcialmente
                 if used < budget_tokens:
                     remaining = budget_tokens - used
                     ratio = remaining / max(sent_tokens, 1)
@@ -155,21 +201,9 @@ class _MethodDetectionMixin:
                     if compressed.strip():
                         summary_parts.append(compressed)
                 break
+        return " ".join(summary_parts)
 
-        result = " ".join(summary_parts)
-
-        # Si aun excede, aplicar extractive
-        if self._count_tokens(result) > budget_tokens:
-            ratio = budget_tokens / max(self._count_tokens(result), 1)
-            result = self.extractive_compress(result, ratio)
-
-        return result
-
-    def _distribute_budget_proportional(
-        self,
-        token_counts: list[int],
-        total_budget: int,
-    ) -> list[int]:
+    def _distribute_budget_proportional(self, token_counts: list[int], total_budget: int) -> list[int]:
         """
         Distribuye un presupuesto proporcionalmente entre secciones.
 
@@ -185,20 +219,31 @@ class _MethodDetectionMixin:
         """
         if not token_counts:
             return []
-
         total_tokens = sum(token_counts)
         if total_tokens <= total_budget:
             return list(token_counts)
+        return self._hamilton_allocation(token_counts, total_tokens, total_budget)
 
-        # Distribucion proporcional con algoritmo de mayor resto
+    @staticmethod
+    def _hamilton_allocation(
+        token_counts: list[int], total_tokens: int, total_budget: int,
+    ) -> list[int]:
+        """Reparte el presupuesto con el algoritmo de Hamilton (mayor resto).
+
+        Args:
+            token_counts: Tokens por seccion.
+            total_tokens: Suma de tokens de las secciones.
+            total_budget: Presupuesto total disponible.
+
+        Returns:
+            Tokens asignados por seccion (minimo 1).
+        """
         base_allocation = [t * total_budget // total_tokens for t in token_counts]
         remainders = [
             (t * total_budget / total_tokens) - base_allocation[i]
             for i, t in enumerate(token_counts)
         ]
         remainder_sum = total_budget - sum(base_allocation)
-
-        # Asignar resto a las secciones con mayor fraccion decimal
         if remainder_sum > 0:
             indices = sorted(
                 range(len(token_counts)),
@@ -207,7 +252,6 @@ class _MethodDetectionMixin:
             )
             for i in indices[:remainder_sum]:
                 base_allocation[i] += 1
-
         return [max(1, a) for a in base_allocation]
 
     def _is_critical_section(self, section: str) -> bool:
@@ -227,27 +271,11 @@ class _MethodDetectionMixin:
             True si la seccion se considera critica.
         """
         lower = section.lower()
-
-        # Palabras clave de secciones criticas
-        critical_triggers = [
-            "eres", "you are", "actua como", "act as",
-            "importante", "important", "regla", "rule",
-            "prohibido", "forbidden", "nunca", "never",
-            "siempre", "always", "seguridad", "security",
-            "guardrail", "peligro", "danger",
-            "debes", "must", "debes de",
-            "tool", "function", "herramienta",
-            "system", "sistema",
-        ]
-
-        for trigger in critical_triggers:
-            if trigger in lower:
-                return True
-
+        if any(trigger in lower for trigger in _CRITICAL_TRIGGERS):
+            return True
         # Secciones muy cortas (< 50 tokens) se consideran criticas
         if self._count_tokens(section) < 50:
             return True
-
         # Secciones que parecen definiciones de herramientas
         if '"""' in section or "'''" in section:
             return True

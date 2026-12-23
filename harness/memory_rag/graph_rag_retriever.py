@@ -107,9 +107,7 @@ class GraphRAGRetriever:
                 neighbors[key] = item
         return list(neighbors.values())
 
-    def _fuse(
-        self, local: list[dict[str, Any]], graph: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _fuse(self, local: list[dict[str, Any]], graph: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Fusiona los dos niveles con Reciprocal Rank Fusion.
 
         Args:

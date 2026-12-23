@@ -174,10 +174,7 @@ def _permissions_from_v1(permission: Mapping[str, Any]) -> list[dict[str, str]]:
                 ((str(res), str(eff)) for res, eff in value.items()),
                 key=lambda kv: kv[0] != "*",
             )
-            rules.extend(
-                {"action": action, "resource": res, "effect": eff}
-                for res, eff in ordered
-            )
+            rules.extend({"action": action, "resource": res, "effect": eff} for res, eff in ordered)
         else:
             rules.append({"action": action, "resource": "*", "effect": str(value)})
     return rules
@@ -265,15 +262,51 @@ def migrate_opencode_v1_to_v2(document: Mapping[str, Any]) -> dict[str, Any]:
     Raises:
         TypeError: Si ``document`` no es un mapping.
     """
+    doc = _require_v2_document(document)
+    _migrate_v1_sections(doc)
+    return doc
+
+
+def _require_v2_document(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Valida el documento y devuelve una copia mutable.
+
+    Args:
+        document: Documento de config de opencode.
+
+    Returns:
+        Copia dict del documento (no muta la entrada).
+
+    Raises:
+        TypeError: Si ``document`` no es un mapping.
+    """
     if not isinstance(document, Mapping):
         raise TypeError(
             f"WHAT: document tipo {type(document).__name__} no es mapping. "
             "WHY: migrate_opencode_v1_to_v2 espera un documento de config. "
             "WHERE: local_models.migrate_opencode_v1_to_v2."
         )
-    doc: dict[str, Any] = dict(document)
+    return dict(document)
 
-    # 1) provider (V1) -> providers (V2); el bloque V2 ya existente gana.
+
+def _migrate_v1_sections(doc: dict[str, Any]) -> None:
+    """Aplica en orden las migraciones V1 -> V2 sobre ``doc``.
+
+    Args:
+        doc: Documento mutable (copia) a normalizar in-place.
+    """
+    _migrate_providers(doc)
+    _migrate_agents(doc)
+    _migrate_small_model(doc)
+    _migrate_compaction(doc)
+    _migrate_skills(doc)
+
+
+def _migrate_providers(doc: dict[str, Any]) -> None:
+    """Migra ``provider`` (V1) a ``providers`` (V2); el bloque V2 gana.
+
+    Args:
+        doc: Documento mutable a normalizar.
+    """
     v1_provider = doc.pop("provider", None)
     if isinstance(v1_provider, Mapping):
         providers = {
@@ -283,7 +316,13 @@ def migrate_opencode_v1_to_v2(document: Mapping[str, Any]) -> dict[str, Any]:
         providers.update(doc.get("providers") or {})
         doc["providers"] = providers
 
-    # 2) agent (V1) -> agents (V2) + permission (mapa) -> permissions (lista).
+
+def _migrate_agents(doc: dict[str, Any]) -> None:
+    """Migra ``agent`` y ``permission`` (mapa) a agents/permissions V2.
+
+    Args:
+        doc: Documento mutable a normalizar.
+    """
     v1_agents = doc.pop("agent", None)
     if isinstance(v1_agents, Mapping):
         agents: dict[str, Any] = {}
@@ -296,7 +335,13 @@ def migrate_opencode_v1_to_v2(document: Mapping[str, Any]) -> dict[str, Any]:
         agents.update(doc.get("agents") or {})
         doc["agents"] = agents
 
-    # 3) small_model (V1) -> agents.title.model (V2); el title V2 gana.
+
+def _migrate_small_model(doc: dict[str, Any]) -> None:
+    """Migra ``small_model`` a ``agents.title.model``; el title V2 gana.
+
+    Args:
+        doc: Documento mutable a normalizar.
+    """
     small_model = doc.pop("small_model", None)
     if small_model and not (((doc.get("agents") or {}).get("title")) or {}).get("model"):
         agents_block = dict(doc.get("agents") or {})
@@ -305,8 +350,16 @@ def migrate_opencode_v1_to_v2(document: Mapping[str, Any]) -> dict[str, Any]:
         agents_block["title"] = title
         doc["agents"] = agents_block
 
-    # 4) compaction V1 -> V2 (prune/tail_turns no tienen equivalente: se
-    #    eliminan; reserved/preserve_recent_tokens -> buffer/keep.tokens).
+
+def _migrate_compaction(doc: dict[str, Any]) -> None:
+    """Migra el bloque ``compaction`` V1 a la forma V2.
+
+    Elimina ``prune``/``tail_turns`` y traduce ``reserved`` y
+    ``preserve_recent_tokens`` a ``buffer`` y ``keep.tokens``.
+
+    Args:
+        doc: Documento mutable a normalizar.
+    """
     compaction = doc.get("compaction")
     if isinstance(compaction, Mapping):
         converted_compaction: dict[str, Any] = {
@@ -321,14 +374,18 @@ def migrate_opencode_v1_to_v2(document: Mapping[str, Any]) -> dict[str, Any]:
             converted_compaction["keep"] = keep
         doc["compaction"] = converted_compaction
 
-    # 5) skills V1 {paths, urls} -> array V2 (solo si existe la forma V1).
+
+def _migrate_skills(doc: dict[str, Any]) -> None:
+    """Migra ``skills`` V1 ``{paths, urls}`` al array V2.
+
+    Args:
+        doc: Documento mutable a normalizar.
+    """
     skills = doc.get("skills")
     if isinstance(skills, Mapping):
         combined = [str(p) for p in (skills.get("paths") or [])]
         combined += [str(u) for u in (skills.get("urls") or [])]
         doc["skills"] = combined
-
-    return doc
 
 
 def merge_opencode_document(
@@ -351,22 +408,50 @@ def merge_opencode_document(
     provider_id = str(rendered["provider_id"])
     providers = dict(document.get("providers") or {})
     entry = dict(providers.get(provider_id) or {})
+    entry = _updated_provider_entry(entry, rendered)
+    providers[provider_id] = entry
+    document["providers"] = providers
+    document["model"] = rendered["model"]
+    _merge_agent_refs(document, dict(rendered["agents"]))
+    return document
+
+
+def _updated_provider_entry(
+    entry: dict[str, Any], rendered: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Actualiza la entrada del provider renderizado en forma V2.
+
+    Args:
+        entry: Entrada existente del provider (o dict vacío).
+        rendered: Resultado de ``render_opencode_provider``.
+
+    Returns:
+        Entrada del provider con package/name/settings/models actualizados.
+    """
     entry["package"] = OPENCODE_PACKAGE
     entry["name"] = OPENCODE_PROVIDER_NAME
     settings = dict(entry.get("settings") or {})
     settings["baseURL"] = rendered["base_url"]
     entry["settings"] = settings
     entry["models"] = rendered["models"]
-    providers[provider_id] = entry
-    document["providers"] = providers
-    document["model"] = rendered["model"]
+    return entry
+
+
+def _merge_agent_refs(
+    document: dict[str, Any], rendered_agents: dict[str, Any]
+) -> None:
+    """Fusiona las referencias de agentes renderizadas en el documento.
+
+    Args:
+        document: Documento mutable a actualizar.
+        rendered_agents: Mapa agente -> referencia de modelo.
+    """
     agents = dict(document.get("agents") or {})
-    for name, model_ref in rendered["agents"].items():
+    for name, model_ref in rendered_agents.items():
         agent_entry = dict(agents.get(name) or {})
         agent_entry["model"] = model_ref
         agents[name] = agent_entry
     document["agents"] = agents
-    return document
 
 
 def dump_opencode_document(document: Mapping[str, Any]) -> str:

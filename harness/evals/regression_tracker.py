@@ -85,9 +85,7 @@ class RegressionTracker:
         self._path = history_path
 
     def evaluate_and_record(
-        self,
-        suite: str,
-        scores: Mapping[str, float],
+        self, suite: str, scores: Mapping[str, float],
         min_pass_rate: float = MIN_REGRESSION_PASS_RATE,
         max_drop_pp: float = MAX_DROP_PP,
     ) -> RegressionReport:
@@ -107,34 +105,13 @@ class RegressionTracker:
         """
         current = self._validate(scores)
         prior = self._history(suite)
-        baseline = self._baseline_scores(prior)
-        pass_rate = sum(current.values()) / len(current)
-        baseline_rate: float | None = None
-        if prior:
-            prior_rates = [sum(run.values()) / len(run) for run in prior]
-            baseline_rate = sum(prior_rates) / len(prior_rates)
-        max_fraction = max_drop_pp / 100.0
-        dropped = tuple(
-            sorted(
-                task
-                for task, score in current.items()
-                if task in baseline and baseline[task] - score > max_fraction
-            )
-        )
-        report = RegressionReport(
-            suite=suite,
-            pass_rate=pass_rate,
-            baseline_pass_rate=baseline_rate,
-            dropped=dropped,
-            saturated=pass_rate >= _SATURATION_FRACTION,
-            below_bar=pass_rate < min_pass_rate,
-        )
+        report = _build_regression_report(
+            suite, current, prior, min_pass_rate, max_drop_pp)
         self._append(suite, current)
         if report.is_regression:
             logger.warning(
                 "regression_tracker: REGRESSION en suite '%s': tareas caidas %s",
-                suite,
-                list(report.dropped),
+                suite, list(report.dropped),
             )
         return report
 
@@ -206,3 +183,49 @@ class RegressionTracker:
                 json.dumps({"suite": suite, "scores": dict(scores)}, ensure_ascii=False)
                 + "\n"
             )
+
+
+def _prior_pass_rate(prior: list[dict[str, float]]) -> float | None:
+    """Calcula el pass-rate medio de las corridas previas.
+
+    Args:
+        prior: Corridas previas del mismo suite.
+
+    Returns:
+        Pass-rate medio o None si no hay historial.
+    """
+    if not prior:
+        return None
+    prior_rates = [sum(run.values()) / len(run) for run in prior]
+    return sum(prior_rates) / len(prior_rates)
+
+
+def _build_regression_report(
+    suite: str, current: Mapping[str, float], prior: list[dict[str, float]],
+    min_pass_rate: float, max_drop_pp: float,
+) -> RegressionReport:
+    """Construye el RegressionReport comparando la corrida con la baseline.
+
+    Args:
+        suite: Nombre de la suite evaluada.
+        current: Scores validados de la corrida actual.
+        prior: Corridas previas del mismo suite.
+        min_pass_rate: Umbral para marcar below_bar.
+        max_drop_pp: Caida maxima tolerada en puntos porcentuales.
+
+    Returns:
+        RegressionReport con baseline, tareas caidas y flags.
+    """
+    baseline = RegressionTracker._baseline_scores(prior)
+    pass_rate = sum(current.values()) / len(current)
+    max_fraction = max_drop_pp / 100.0
+    dropped = tuple(sorted(
+        task for task, score in current.items()
+        if task in baseline and baseline[task] - score > max_fraction
+    ))
+    return RegressionReport(
+        suite=suite, pass_rate=pass_rate,
+        baseline_pass_rate=_prior_pass_rate(prior), dropped=dropped,
+        saturated=pass_rate >= _SATURATION_FRACTION,
+        below_bar=pass_rate < min_pass_rate,
+    )

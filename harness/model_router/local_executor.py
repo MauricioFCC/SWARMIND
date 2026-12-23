@@ -114,6 +114,20 @@ class LocalExecutor(_LocalExecutorGenerationMixin, _LocalExecutorCoreMixin):
         """
         if self._unsloth is None:
             return None
+        generated = self._unsloth_generate(task)
+        if generated is None:
+            return None
+        return self._unsloth_result(*generated)
+
+    def _unsloth_generate(self, task: str) -> tuple[str, str] | None:
+        """Intenta generar en Unsloth con gate de VRAM y manejo de fallos.
+
+        Args:
+            task: Tarea cerrada ya validada.
+
+        Returns:
+            Tupla (modelo, salida) o None si no disponible/falla/no cabe.
+        """
         try:
             if not self._unsloth.is_available():
                 return None
@@ -133,7 +147,19 @@ class LocalExecutor(_LocalExecutorGenerationMixin, _LocalExecutorCoreMixin):
         except Exception as exc:  # noqa: BLE001 - fallback a Ollama, no crash
             logger.warning("local_executor: Unsloth fallo (%s), sigue Ollama", exc)
             return None
-        if _is_degenerate_output(str(output)):
+        return model, str(output)
+
+    def _unsloth_result(self, model: str, output: str) -> LocalExecutionResult | None:
+        """Valida la salida de Unsloth y arma el resultado local.
+
+        Args:
+            model: Id del modelo Unsloth usado.
+            output: Salida generada por Unsloth.
+
+        Returns:
+            Resultado local o None si la salida es degenerada.
+        """
+        if _is_degenerate_output(output):
             logger.warning(
                 "local_executor: Unsloth %s devolvio salida degenerada, "
                 "sigue Ollama", model,
@@ -142,6 +168,6 @@ class LocalExecutor(_LocalExecutorGenerationMixin, _LocalExecutorCoreMixin):
         self._count_local()
         logger.info("local_executor: tarea cerrada en Unsloth %s (0 tokens cloud)", model)
         return LocalExecutionResult(
-            output=str(output), executed_locally=True, model=f"unsloth:{model}",
+            output=output, executed_locally=True, model=f"unsloth:{model}",
             reason=f"ejecutada en Unsloth con {model}",
         )

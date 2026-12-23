@@ -129,6 +129,52 @@ def print_last_report() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _format_history_row(index: int, report: dict[str, Any]) -> str:
+    """Formatea una fila del historial de iteraciones."""
+    raw_ts = report.get("timestamp")
+    fecha = raw_ts[:19] if isinstance(raw_ts, str) else "?"
+    tc = report.get("bugs_critical", report.get("bugs_found", 0))
+    tm = report.get("bugs_major", 0)
+    tmn = report.get("bugs_minor", 0)
+    if not tmn:
+        tmn = max(0, report.get("bugs_found", 0) - tc - tm)
+    bugs = f"{tc}C/{tm}M/{tmn}m"
+    token_report = report.get("token_report") or {}
+    if isinstance(token_report, dict):
+        tin = token_report.get("tokens_input_total", 0)
+        tout = token_report.get("tokens_output_total", 0)
+    else:
+        tin = report.get("token_input", 0)
+        tout = report.get("token_output", 0)
+    tokens = f"~{tin:,}in/~{tout:,}out"
+    status = report.get("status", "ok")
+    return f"  #{index:<3} {fecha:<22} {bugs:<22} {tokens:<24} {status:<10}"
+
+
+def _print_history_header(
+    limit: int, actual_limit: int | None, reports: list[dict[str, Any]], icon: str
+) -> None:
+    """Imprime el titulo del historial con conteo total si aplica."""
+    if actual_limit is not None and len(reports) < len(list_iteration_reports(0)):
+        total_reports = len(list_iteration_reports(0))
+        _safe_print(
+            f"\n  {_bold(f'{icon} Historial de Iteraciones (mostrando {len(reports)} de {total_reports})')}:"
+        )
+    else:
+        _safe_print(f"\n  {_bold(f'{icon} Historial de Iteraciones ({len(reports)})')}:")
+
+
+def _print_history_footer(limit: int, reports: list[dict[str, Any]]) -> None:
+    """Imprime las notas finales de paginacion del historial."""
+    if limit > 10 or limit == 0:
+        _safe_print()
+    elif len(reports) >= limit:
+        _safe_print()
+        _safe_print(f"  Usa {_bold('!iteration history --all')} para ver todas.")
+    _safe_print(f"  Usa {_bold('!iteration diff --last')} para ver detalles de la ultima.")
+    _safe_print(f"  Usa {_bold('!iteration diff --n 3')} para ver la iteracion #3.")
+
+
 def show_iteration_history(limit: int = 10) -> None:
     """Muestra timeline de iteraciones en consola.
 
@@ -137,54 +183,19 @@ def show_iteration_history(limit: int = 10) -> None:
     """
     icon = "" if not _supports_unicode() else "\U0001F4CB"
     sep = "=" if not _supports_unicode() else "\u2500"
-
     actual_limit = limit if limit > 0 else None
     reports = list_iteration_reports(max(0, limit))
-
     if not reports:
         _safe_print()
         _safe_print(f"  {_warn('[WARN]')} No hay reports de iteracion aun.")
         _safe_print(f"  Ejecuta: {_bold('!iteration end')}")
         return
-
-    if actual_limit is not None and len(reports) < len(list_iteration_reports(0)):
-        total_reports = len(list_iteration_reports(0))
-        _safe_print(f"\n  {_bold(f'{icon} Historial de Iteraciones (mostrando {len(reports)} de {total_reports})')}:")
-    else:
-        _safe_print(f"\n  {_bold(f'{icon} Historial de Iteraciones ({len(reports)})')}:")
-
+    _print_history_header(limit, actual_limit, reports, icon)
     _safe_print(f"  {'#':<5} {'Fecha':<22} {'Bugs':<22} {'Tokens':<24} {'Estado':<10}")
     _safe_print(f"  {sep * 75}")
-
-    for i, r in enumerate(reports, 1):
-        fecha = r.get("timestamp", "?")[:19] if isinstance(r.get("timestamp"), str) else "?"
-        tc = r.get("bugs_critical", r.get("bugs_found", 0))
-        tm = r.get("bugs_major", 0)
-        tmn = r.get("bugs_minor", 0)
-        if not tmn:
-            tmn = max(0, r.get("bugs_found", 0) - tc - tm)
-
-        bugs = f"{tc}C/{tm}M/{tmn}m"
-
-        tr = r.get("token_report") or {}
-        if isinstance(tr, dict):
-            tin = tr.get("tokens_input_total", 0)
-            tout = tr.get("tokens_output_total", 0)
-        else:
-            tin = r.get("token_input", 0)
-            tout = r.get("token_output", 0)
-        tokens = f"~{tin:,}in/~{tout:,}out"
-
-        status = r.get("status", "ok")
-        _safe_print(f"  #{i:<3} {fecha:<22} {bugs:<22} {tokens:<24} {status:<10}")
-
-    if limit > 10 or limit == 0:
-        _safe_print()
-    elif len(reports) >= limit:
-        _safe_print()
-        _safe_print(f"  Usa {_bold('!iteration history --all')} para ver todas.")
-    _safe_print(f"  Usa {_bold('!iteration diff --last')} para ver detalles de la ultima.")
-    _safe_print(f"  Usa {_bold('!iteration diff --n 3')} para ver la iteracion #3.")
+    for i, report in enumerate(reports, 1):
+        _safe_print(_format_history_row(i, report))
+    _print_history_footer(limit, reports)
 
 
 # ---------------------------------------------------------------------------

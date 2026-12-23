@@ -37,38 +37,49 @@ def evaluate(
         ValueError: Si falta una columna hoja del panel (WHAT+WHY+WHERE).
     """
     if expr.op is None:
-        field = expr.field
-        if field is None or field not in panel:
-            available = ", ".join(sorted(f.value for f in panel))
-            raise ValueError(
-                f"WHAT: campo '{field.value if field else None}' ausente en el "
-                f"panel (disponibles: {available}). WHY: toda hoja del AST "
-                "debe existir. WHERE: evaluate."
-            )
-        return np.asarray(panel[field], dtype=float)
+        return _eval_leaf(expr, panel)
     args = [evaluate(child, panel) for child in expr.children]
     with np.errstate(all="ignore"):
         return _apply_op(expr.op, args, expr.window)
 
 
+def _eval_leaf(
+    expr: Expr, panel: Mapping[Field, NDArray[np.float64]]
+) -> NDArray[np.float64]:
+    """Resuelve una hoja del AST contra el panel.
+
+    Args:
+        expr: Hoja del AST (``op`` es None).
+        panel: Mapping Field -> ndarray (T, N).
+
+    Returns:
+        ndarray float64 (T, N) del campo hoja.
+
+    Raises:
+        ValueError: Si la columna hoja falta en el panel.
+    """
+    field = expr.field
+    if field is None or field not in panel:
+        available = ", ".join(sorted(f.value for f in panel))
+        raise ValueError(
+            f"WHAT: campo '{field.value if field else None}' ausente en el "
+            f"panel (disponibles: {available}). WHY: toda hoja del AST "
+            "debe existir. WHERE: evaluate."
+        )
+    return np.asarray(panel[field], dtype=float)
+
+
 def _apply_op(op: Operator, args: list[NDArray[np.float64]], window: int | None) -> NDArray[np.float64]:
     """Dispatch del evaluador por operador (total por construccion)."""
+    win = int(window or 0)
+    windowed = _apply_windowed(op, args, win)
+    if windowed is not None:
+        return windowed
+    binary = _apply_binary(op, args)
+    if binary is not None:
+        return binary
     if op is Operator.RANK:
         return _cs_rank(args[0])
-    if op is Operator.TS_RANK:
-        return _ts_rank(args[0], int(window or 0))
-    if op is Operator.TS_MEAN:
-        return _rolling(args[0], int(window or 0), np.mean)
-    if op is Operator.TS_STD:
-        return _rolling(args[0], int(window or 0), _std_roll)
-    if op is Operator.TS_MAX:
-        return _rolling(args[0], int(window or 0), np.max)
-    if op is Operator.TS_MIN:
-        return _rolling(args[0], int(window or 0), np.min)
-    if op is Operator.DELTA:
-        return _delta(args[0], int(window or 0))
-    if op is Operator.ZSCORE:
-        return _zscore(args[0], int(window or 0))
     if op is Operator.SCALE:
         return _scale(args[0])
     if op is Operator.SIGN:
@@ -77,6 +88,56 @@ def _apply_op(op: Operator, args: list[NDArray[np.float64]], window: int | None)
         return np.abs(args[0])
     if op is Operator.LOG:
         return np.sign(args[0]) * np.log1p(np.abs(args[0]))
+    raise ValueError(  # pragma: no cover - registro cerrado ya validado
+        f"WHAT: operador '{op.value}' sin implementacion. WHY: registro DSL "
+        "cerrado. WHERE: _apply_op."
+    )
+
+
+def _apply_windowed(
+    op: Operator, args: list[NDArray[np.float64]], window: int
+) -> NDArray[np.float64] | None:
+    """Despacha operadores con ventana temporal; None si no aplica.
+
+    Args:
+        op: Operador del DSL.
+        args: Argumentos ya evaluados.
+        window: Ventana entera (0 si no se indico).
+
+    Returns:
+        Resultado del operador o None si no es windowed.
+    """
+    if op is Operator.TS_RANK:
+        return _ts_rank(args[0], window)
+    if op is Operator.TS_MEAN:
+        return _rolling(args[0], window, np.mean)
+    if op is Operator.TS_STD:
+        return _rolling(args[0], window, _std_roll)
+    if op is Operator.TS_MAX:
+        return _rolling(args[0], window, np.max)
+    if op is Operator.TS_MIN:
+        return _rolling(args[0], window, np.min)
+    if op is Operator.DELTA:
+        return _delta(args[0], window)
+    if op is Operator.ZSCORE:
+        return _zscore(args[0], window)
+    if op is Operator.TS_CORR:
+        return _ts_corr(args[0], args[1], window)
+    return None
+
+
+def _apply_binary(
+    op: Operator, args: list[NDArray[np.float64]]
+) -> NDArray[np.float64] | None:
+    """Despacha operadores binarios; None si el operador no es binario.
+
+    Args:
+        op: Operador del DSL.
+        args: Argumentos ya evaluados.
+
+    Returns:
+        Resultado del operador o None si no es binario.
+    """
     if op is Operator.ADD:
         return args[0] + args[1]
     if op is Operator.SUB:
@@ -85,12 +146,7 @@ def _apply_op(op: Operator, args: list[NDArray[np.float64]], window: int | None)
         return args[0] * args[1]
     if op is Operator.DIV:
         return np.where(args[1] == 0, np.nan, args[0] / args[1])
-    if op is Operator.TS_CORR:
-        return _ts_corr(args[0], args[1], int(window or 0))
-    raise ValueError(  # pragma: no cover - registro cerrado ya validado
-        f"WHAT: operador '{op.value}' sin implementacion. WHY: registro DSL "
-        "cerrado. WHERE: _apply_op."
-    )
+    return None
 
 
 def _cs_rank(x: NDArray[np.float64]) -> NDArray[np.float64]:

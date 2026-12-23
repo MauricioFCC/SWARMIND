@@ -364,45 +364,19 @@ class TestUpdate:
 # ===========================================================================
 
 
+def _clear_partial_failure_side_effect() -> list[object]:
+    """Devuelve efectos para que los drop_table 1 y 3 fallen y el resto no."""
+    effects: list[object] = [RuntimeError("fail1"), None, RuntimeError("fail3")]
+    effects.extend([None] * (len(DEFAULT_COLLECTIONS) - len(effects)))
+    return effects
+
+
 class TestClearEdgeCases:
     """Edge cases de clear()."""
 
     def test_clear_lancedb_partial_failure(self, lancedb_store, mock_lancedb, caplog):
         """clear continúa aunque algunos drop_table fallen."""
-        # Simular que el primer drop falla, el segundo también...
-        mock_lancedb["db_conn"].drop_table.side_effect = [
-            RuntimeError("fail1"),
-            None,  # éxito
-            RuntimeError("fail3"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ]
+        mock_lancedb["db_conn"].drop_table.side_effect = _clear_partial_failure_side_effect()
         with caplog.at_level(logging.WARNING):
             lancedb_store.clear()
         # Debió intentar dropear todas

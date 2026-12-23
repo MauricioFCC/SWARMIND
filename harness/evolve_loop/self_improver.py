@@ -9,50 +9,16 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from harness.evolve_loop.cognition_sync import CognitionLesson, CognitionSync
 from harness.evolve_loop.evaluator import CASEEvaluator, FullEvaluation
+from harness.evolve_loop.self_improver_types import (
+    ImprovementRound,
+    SkillImprovementStatus,
+)
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Data types
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class ImprovementRound:
-    """Records the result of a single improvement round."""
-
-    round_number: int
-    skill_name: str
-    input_response: str
-    output_response: str
-    evaluation: FullEvaluation
-    score_delta: float  # improvement over previous round
-    lesson: CognitionLesson | None = None
-    timestamp: str = ""
-
-    def __post_init__(self) -> None:
-        """Post init."""
-        if not self.timestamp:
-            self.timestamp = datetime.now(UTC).isoformat()
-
-
-@dataclass
-class SkillImprovementStatus:
-    """Aggregate status for a skill being improved."""
-
-    skill_name: str
-    total_rounds: int
-    best_score: float
-    current_score: float
-    last_round_timestamp: str
-    snapshot_history: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -111,22 +77,40 @@ class SelfImprover:
         Cablea ``RecursiveHarness`` al flujo de self-improvement. Si no hay
         ``recursive_harness`` inyectado, se crea uno con ``proposer_fn``.
         """
+        harness = self._ensure_recursive_harness(proposer_fn, base_dir)
+        from harness.harness2 import HarnessTree
+        tree = (
+            base_harness if isinstance(base_harness, HarnessTree)
+            else HarnessTree.from_dict(base_harness or {})
+        )
+        result = harness.run(
+            task_id=skill_name, base_harness=tree, executor=executor, mode=mode, k=k,
+        )
+        if result.finals:
+            harness.adopt(
+                f"{skill_name}-{result.finals[0]}", tree, lesson=f"recursive round {mode}",
+            )
+        return result
+
+    def _ensure_recursive_harness(self, proposer_fn: Any, base_dir: Any) -> Any:
+        """Crea ``RecursiveHarness`` si aun no esta inyectado.
+
+        Args:
+            proposer_fn: Funcion proponente requerida si falta el harness.
+            base_dir: Directorio base para el harness.
+
+        Returns:
+            La instancia activa de ``RecursiveHarness``.
+
+        Raises:
+            ValueError: Si falta ``proposer_fn`` al crear el harness.
+        """
         if self.recursive_harness is None:
             if proposer_fn is None:
                 raise ValueError("proposer_fn requerido para crear RecursiveHarness")
             from harness.evolve_loop.recursive_harness import RecursiveHarness
             self.recursive_harness = RecursiveHarness(base_dir or ".", proposer_fn)
-        from harness.harness2 import HarnessTree
-        tree = base_harness if isinstance(base_harness, HarnessTree) else HarnessTree.from_dict(base_harness or {})
-        result = self.recursive_harness.run(
-            task_id=skill_name, base_harness=tree, executor=executor, mode=mode, k=k,
-        )
-        # adopt best final if available
-        if result.finals:
-            self.recursive_harness.adopt(
-                f"{skill_name}-{result.finals[0]}", tree, lesson=f"recursive round {mode}",
-            )
-        return result
+        return self.recursive_harness
 
     # ------------------------------------------------------------------
     # Public API
@@ -159,65 +143,114 @@ class SelfImprover:
         if skill_name not in self._rounds:
             self._rounds[skill_name] = []
             self._best_scores[skill_name] = 0.0
+        return self._run_rounds(skill_name, rounds, input_text)
 
+    def _run_rounds(
+        self, skill_name: str, rounds: int, input_text: str | None
+    ) -> list[ImprovementRound]:
+        """Ejecuta ``rounds`` rondas de mejora y devuelve los registros.
+
+        Args:
+            skill_name: Nombre del skill a mejorar.
+            rounds: Numero de rondas a ejecutar.
+            input_text: Texto base opcional.
+
+        Returns:
+            Lista de ``ImprovementRound`` completadas.
+        """
         completed: list[ImprovementRound] = []
-
-        for r in range(1, rounds + 1):
+        for _ in range(1, rounds + 1):
             round_num = len(self._rounds[skill_name]) + 1
-
-            # Determine input for this round
-            current_input = input_text or self._generate_input_placeholder(
-                skill_name, round_num
-            )
-
-            # --- Step 1: Evaluate with C.A.S.E. ---
-            evaluation = self.evaluator.evaluate_full(current_input)
-
-            # --- Step 2: Compute delta ---
-            previous_score = self._best_scores.get(skill_name, 0.0)
-            delta = evaluation.overall - previous_score
-
-            # --- Step 3: Build "improved" response (simulated) ---
-            improved = self._simulate_improvement(
-                current_input, evaluation, skill_name
-            )
-
-            # --- Step 4: Store as cognition lesson ---
-            lesson = self._store_lesson(skill_name, round_num, evaluation)
-
-            # --- Step 5: Record round ---
-            improvement_round = ImprovementRound(
-                round_number=round_num,
-                skill_name=skill_name,
-                input_response=current_input,
-                output_response=improved,
-                evaluation=evaluation,
-                score_delta=round(delta, 4),
-                lesson=lesson,
-            )
-
-            self._rounds[skill_name].append(improvement_round)
-
-            # Update best score
-            if evaluation.overall > self._best_scores.get(skill_name, 0.0):
-                self._best_scores[skill_name] = evaluation.overall
-                snapshot_id = self._take_snapshot(
-                    skill_name, improved, evaluation
-                )
-                self._current_snapshots[skill_name] = snapshot_id
-
-            completed.append(improvement_round)
-
-            logger.info(
-                "Round %d for '%s' — score=%.2f, delta=%.2f, lesson=%s",
-                round_num,
-                skill_name,
-                evaluation.overall,
-                delta,
-                lesson.id if lesson else "none",
-            )
-
+            completed.append(self._execute_round(skill_name, round_num, input_text))
         return completed
+
+    def _execute_round(
+        self, skill_name: str, round_num: int, input_text: str | None
+    ) -> ImprovementRound:
+        """Ejecuta una ronda de mejora para ``skill_name``.
+
+        Args:
+            skill_name: Nombre del skill.
+            round_num: Numero de ronda.
+            input_text: Texto base opcional.
+
+        Returns:
+            El ``ImprovementRound`` registrado.
+        """
+        current_input = input_text or self._generate_input_placeholder(
+            skill_name, round_num
+        )
+        evaluation = self.evaluator.evaluate_full(current_input)
+        delta = evaluation.overall - self._best_scores.get(skill_name, 0.0)
+        improved = self._simulate_improvement(current_input, evaluation, skill_name)
+        lesson = self._store_lesson(skill_name, round_num, evaluation)
+        improvement_round = self._build_round(
+            skill_name, round_num, current_input, improved, evaluation, delta, lesson
+        )
+        self._rounds[skill_name].append(improvement_round)
+        self._maybe_update_best(skill_name, improved, evaluation)
+        self._log_round(skill_name, round_num, evaluation, delta, lesson)
+        return improvement_round
+
+    @staticmethod
+    def _build_round(
+        skill_name: str, round_num: int, current_input: str, improved: str,
+        evaluation: FullEvaluation, delta: float, lesson: CognitionLesson,
+    ) -> ImprovementRound:
+        """Construye el ``ImprovementRound`` de la ronda ejecutada.
+
+        Args:
+            skill_name: Nombre del skill.
+            round_num: Numero de ronda.
+            current_input: Entrada evaluada en la ronda.
+            improved: Respuesta mejorada simulada.
+            evaluation: Evaluacion C.A.S.E. de la ronda.
+            delta: Diferencia contra el mejor score previo.
+            lesson: Leccion de cognition almacenada.
+
+        Returns:
+            El ``ImprovementRound`` construido.
+        """
+        return ImprovementRound(
+            round_number=round_num, skill_name=skill_name,
+            input_response=current_input, output_response=improved,
+            evaluation=evaluation, score_delta=round(delta, 4), lesson=lesson,
+        )
+
+    def _maybe_update_best(
+        self, skill_name: str, improved: str, evaluation: FullEvaluation
+    ) -> None:
+        """Actualiza mejor score y snapshot si la ronda mejora el maximo.
+
+        Args:
+            skill_name: Nombre del skill.
+            improved: Respuesta mejorada simulada.
+            evaluation: Evaluacion C.A.S.E. de la ronda.
+        """
+        if evaluation.overall > self._best_scores.get(skill_name, 0.0):
+            self._best_scores[skill_name] = evaluation.overall
+            snapshot_id = self._take_snapshot(skill_name, improved, evaluation)
+            self._current_snapshots[skill_name] = snapshot_id
+
+    @staticmethod
+    def _log_round(
+        skill_name: str, round_num: int, evaluation: FullEvaluation,
+        delta: float, lesson: CognitionLesson | None,
+    ) -> None:
+        """Registra en log el resultado de una ronda de mejora.
+
+        Args:
+            skill_name: Nombre del skill.
+            round_num: Numero de ronda.
+            evaluation: Evaluacion C.A.S.E. de la ronda.
+            delta: Diferencia contra el mejor score previo.
+            lesson: Leccion almacenada o None.
+        """
+        logger.info(
+            "Round %d for '%s' — score=%.2f, delta=%.2f, lesson=%s",
+            round_num, skill_name, evaluation.overall, delta,
+            lesson.id if lesson else "none",
+        )
 
     def promote_best_snapshot(self, skill_name: str) -> str | None:
         """
@@ -239,23 +272,25 @@ class SelfImprover:
                 "No snapshot available for '%s'; cannot promote.", skill_name
             )
             return None
-
         best = self._best_scores.get(skill_name, 0.0)
-
-        # In production this would:
-        #   1. Load the snapshot from the store
-        #   2. Replace the live skill definition
-        #   3. Run validation tests
-        #   4. Deploy the updated skill
-
         self._promoted[skill_name] = True
         logger.info(
             "Promoted snapshot '%s' for skill '%s' (score=%.2f).",
-            snapshot_id,
-            skill_name,
-            best,
+            snapshot_id, skill_name, best,
         )
+        self._record_promotion(skill_name, snapshot_id, best)
+        return snapshot_id
 
+    def _record_promotion(
+        self, skill_name: str, snapshot_id: str, best: float
+    ) -> None:
+        """Registra la promocion como leccion en la cognition store.
+
+        Args:
+            skill_name: Nombre del skill promovido.
+            snapshot_id: Id del snapshot promovido.
+            best: Mejor score C.A.S.E. del skill.
+        """
         self.cognition.add_lesson(
             title=f"Snapshot promoted: {skill_name}",
             content=(
@@ -266,8 +301,6 @@ class SelfImprover:
             tags=["promotion", skill_name, "snapshot"],
             metrics={"best_score": best, "snapshot_id": snapshot_id},
         )
-
-        return snapshot_id
 
     def get_status(self) -> list[SkillImprovementStatus]:
         """
@@ -339,6 +372,22 @@ class SelfImprover:
         In production this would call an LLM or apply a transformation rule.
         Here we simply append a reflection paragraph.
         """
+        improvements = self._improvement_messages(evaluation)
+        suffix = " ".join(improvements) if improvements else (
+            "I have addressed the C.A.S.E. dimensions and improved the response."
+        )
+        return f"{input_text}\n\n[Improved round]: {suffix}"
+
+    @staticmethod
+    def _improvement_messages(evaluation: FullEvaluation) -> list[str]:
+        """Sugiere mejoras segun las dimensiones C.A.S.E. debiles.
+
+        Args:
+            evaluation: Evaluacion C.A.S.E. de la ronda.
+
+        Returns:
+            Lista de mensajes de mejora para dimensiones con score < 0.3.
+        """
         improvements: list[str] = []
         if evaluation.clarify.score < 0.3:
             improvements.append(
@@ -356,53 +405,55 @@ class SelfImprover:
             improvements.append(
                 "I will evaluate trade-offs, risks, and alternative approaches."
             )
-
-        suffix = " ".join(improvements) if improvements else (
-            "I have addressed the C.A.S.E. dimensions and improved the response."
-        )
-
-        return f"{input_text}\n\n[Improved round]: {suffix}"
+        return improvements
 
     def _store_lesson(
         self, skill_name: str, round_num: int, evaluation: FullEvaluation
     ) -> CognitionLesson:
         """Persist the round result as a cognition lesson."""
         domain = f"self_improvement.{skill_name}"
-        tags = [
-            "self_improvement",
-            skill_name,
-            f"round_{round_num}",
-        ]
-
-        # Determine the weakest dimension
+        tags = ["self_improvement", skill_name, f"round_{round_num}"]
         scores = {
             "clarify": evaluation.clarify.score,
             "architect": evaluation.architect.score,
             "solve": evaluation.solve.score,
             "evaluate": evaluation.evaluate.score,
         }
+        content = self._lesson_content(skill_name, round_num, evaluation, scores)
+        metrics = {
+            "round": round_num,
+            "overall_score": evaluation.overall,
+            **{f"case_{k}": v for k, v in scores.items()},
+        }
+        return self.cognition.add_lesson(
+            title=f"Evolve round {round_num}: {skill_name}",
+            content=content, domain=domain, tags=tags, metrics=metrics,
+        )
+
+    @staticmethod
+    def _lesson_content(
+        skill_name: str, round_num: int, evaluation: FullEvaluation,
+        scores: dict[str, float],
+    ) -> str:
+        """Compone el contenido textual de la leccion de una ronda.
+
+        Args:
+            skill_name: Nombre del skill.
+            round_num: Numero de ronda.
+            evaluation: Evaluacion C.A.S.E. de la ronda.
+            scores: Scores por dimension C.A.S.E.
+
+        Returns:
+            Contenido de la leccion para la cognition store.
+        """
         weakest = min(scores, key=scores.get)
         strongest = max(scores, key=scores.get)
-
-        content = (
+        return (
             f"C.A.S.E. evaluation for {skill_name} round {round_num}.\n"
             f"Overall score: {evaluation.overall:.2f}\n"
             f"Strongest dimension: {strongest} ({scores[strongest]:.2f})\n"
             f"Weakest dimension: {weakest} ({scores[weakest]:.2f})\n"
         )
-
-        lesson = self.cognition.add_lesson(
-            title=f"Evolve round {round_num}: {skill_name}",
-            content=content,
-            domain=domain,
-            tags=tags,
-            metrics={
-                "round": round_num,
-                "overall_score": evaluation.overall,
-                **{f"case_{k}": v for k, v in scores.items()},
-            },
-        )
-        return lesson
 
     def _take_snapshot(
         self,
@@ -417,7 +468,25 @@ class SelfImprover:
             A unique snapshot identifier.
         """
         snapshot_id = f"snap_{skill_name}_{uuid.uuid4().hex[:8]}"
+        self._record_snapshot(skill_name, response, evaluation, snapshot_id)
+        logger.info(
+            "Snapshot '%s' taken for '%s' (score=%.2f).",
+            snapshot_id, skill_name, evaluation.overall,
+        )
+        return snapshot_id
 
+    def _record_snapshot(
+        self, skill_name: str, response: str,
+        evaluation: FullEvaluation, snapshot_id: str,
+    ) -> None:
+        """Guarda la leccion snapshot en la cognition store.
+
+        Args:
+            skill_name: Nombre del skill.
+            response: Respuesta mejorada congelada.
+            evaluation: Evaluacion C.A.S.E. asociada.
+            snapshot_id: Id unico del snapshot.
+        """
         self.cognition.add_lesson(
             title=f"Snapshot: {skill_name} ({evaluation.overall:.2f})",
             content=response,
@@ -428,12 +497,3 @@ class SelfImprover:
                 "score": evaluation.overall,
             },
         )
-
-        logger.info(
-            "Snapshot '%s' taken for '%s' (score=%.2f).",
-            snapshot_id,
-            skill_name,
-            evaluation.overall,
-        )
-
-        return snapshot_id

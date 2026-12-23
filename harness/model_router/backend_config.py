@@ -214,6 +214,15 @@ class GpuBudget:
 
     def __post_init__(self) -> None:
         """Valida invariantes del presupuesto (WHAT+WHY+WHERE si viola)."""
+        self._validate_contexts()
+        self._validate_memory()
+
+    def _validate_contexts(self) -> None:
+        """Valida topes y granularidad de contexto del presupuesto.
+
+        Raises:
+            ValueError: Si los contextos o su paso son invalidos.
+        """
         if self.safe_ctx_max <= 0 or self.min_safe_ctx <= 0:
             raise ValueError(
                 f"WHAT: contextos no positivos (max={self.safe_ctx_max}, min={self.min_safe_ctx}). "
@@ -232,6 +241,13 @@ class GpuBudget:
                 "WHY: la granularidad debe ser positiva. "
                 "WHERE: GpuBudget.__post_init__"
             )
+
+    def _validate_memory(self) -> None:
+        """Valida VRAM y margen de seguridad del presupuesto.
+
+        Raises:
+            ValueError: Si el presupuesto o el margen son invalidos.
+        """
         if not (0.0 < self.vram_safety <= 1.0):
             raise ValueError(
                 f"WHAT: vram_safety invalido ({self.vram_safety}). "

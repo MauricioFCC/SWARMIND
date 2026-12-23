@@ -163,7 +163,30 @@ class VisualAnomalyDetector:
         hallazgos: list[AnomalyFinding] = []
         if len(valores) < _VENTANA_MINIMA:
             return hallazgos
+        stats = self._estadisticas(valores, ubicacion)
+        if stats is None:
+            return hallazgos
+        media, desviacion = stats
+        for idx, valor in enumerate(valores):
+            z_score = abs(valor - media) / desviacion
+            if z_score > self._z_score_threshold:
+                hallazgos.append(
+                    self._construir_outlier(idx, valor, media, z_score, ubicacion)
+                )
+        return hallazgos
 
+    def _estadisticas(
+        self, valores: list[float], ubicacion: str
+    ) -> tuple[float, float] | None:
+        """Calcula media y desviacion; ``None`` si no son utilizables.
+
+        Args:
+            valores: Lista de valores numericos.
+            ubicacion: Contexto para el log de error.
+
+        Returns:
+            Tuple ``(media, desviacion)`` o ``None`` si falla o es cero.
+        """
         try:
             media = statistics.mean(valores)
             desviacion = statistics.stdev(valores)
@@ -174,30 +197,39 @@ class VisualAnomalyDetector:
                 f"WHY: datos insuficientes o varianza cero. "
                 f"WHERE: _detectar_outliers_zscore."
             )
-            return hallazgos
-
+            return None
         if desviacion == 0.0:
-            return hallazgos
+            return None
+        return media, desviacion
 
-        for idx, valor in enumerate(valores):
-            z_score = abs(valor - media) / desviacion
-            if z_score > self._z_score_threshold:
-                severidad = min(1.0, (z_score - self._z_score_threshold) / 3.0)
-                hallazgos.append(
-                    AnomalyFinding(
-                        tipo=AnomalyType.DURATION_SPIKE,
-                        severidad=severidad,
-                        descripcion=(
-                            f"Outlier Z-score={z_score:.2f} en indice {idx} "
-                            f"(valor={valor:.4f}, media={media:.4f})"
-                        ),
-                        ubicacion=f"{ubicacion}[{idx}]",
-                        valor_observado=valor,
-                        valor_esperado=media,
-                        metadata=self._metadata,
-                    )
-                )
-        return hallazgos
+    def _construir_outlier(
+        self, idx: int, valor: float, media: float, z_score: float, ubicacion: str
+    ) -> AnomalyFinding:
+        """Construye el ``AnomalyFinding`` de un outlier Z-score.
+
+        Args:
+            idx: Indice del valor en la serie.
+            valor: Valor observado.
+            media: Media de la serie.
+            z_score: Puntuacion Z calculada.
+            ubicacion: Contexto de la serie.
+
+        Returns:
+            Hallazgo ``DURATION_SPIKE`` con su severidad.
+        """
+        severidad = min(1.0, (z_score - self._z_score_threshold) / 3.0)
+        return AnomalyFinding(
+            tipo=AnomalyType.DURATION_SPIKE,
+            severidad=severidad,
+            descripcion=(
+                f"Outlier Z-score={z_score:.2f} en indice {idx} "
+                f"(valor={valor:.4f}, media={media:.4f})"
+            ),
+            ubicacion=f"{ubicacion}[{idx}]",
+            valor_observado=valor,
+            valor_esperado=media,
+            metadata=self._metadata,
+        )
 
     def _validar_resultados(self, resultados: dict[str, float]) -> None:
         """Valida tipo y no vacuidad de ``resultados`` (WHAT/WHY/WHERE)."""

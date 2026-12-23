@@ -79,18 +79,32 @@ def restrict_markdown(raw: str) -> str:
             "WHERE: restrict_markdown"
         )
     text = raw.strip()
-    if text.startswith(("{", "[")):
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            data = None
-        if data is not None:
-            organic = _organic_markdown(data)
-            if organic:
-                logger.info(
-                    "content_restrictor: %d -> %d chars (organico)",
-                    len(raw), len(organic),
-                )
-                return organic
-    cleaned = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return cleaned
+    organic = _try_organic(text)
+    if organic:
+        logger.info(
+            "content_restrictor: %d -> %d chars (organico)",
+            len(raw), len(organic),
+        )
+        return organic
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _try_organic(text: str) -> str | None:
+    """Intenta extraer contenido organico de un texto JSON.
+
+    Args:
+        text: Texto con posibles datos JSON.
+
+    Returns:
+        Markdown organico no vacio o None si no aplica.
+    """
+    if not text.startswith(("{", "[")):
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = None
+    if data is None:
+        return None
+    organic = _organic_markdown(data)
+    return organic or None

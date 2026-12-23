@@ -148,10 +148,7 @@ class ToolRegistry:
         for name, cls in self._tools.items():
             if name in self._loaded:
                 continue
-            inst = self._instances.get(name)
-            if inst is None:
-                inst = cls()
-                self._instances[name] = inst
+            inst = self._instantiate(name, cls)
             load_hook = getattr(inst, "on_load", None)
             if load_hook is not None:
                 load_hook(ctx)
@@ -160,6 +157,22 @@ class ToolRegistry:
             logger.debug("Loaded plugin: %s", name)
             count += 1
         return count
+
+    def _instantiate(self, name: str, cls: type[PluginBase]) -> PluginBase:
+        """Devuelve la instancia cacheada del plugin o la crea.
+
+        Args:
+            name: Nombre registrado del plugin.
+            cls: Clase del plugin a instanciar si falta.
+
+        Returns:
+            Instancia del plugin registrada en ``_instances``.
+        """
+        inst = self._instances.get(name)
+        if inst is None:
+            inst = cls()
+            self._instances[name] = inst
+        return inst
 
     def unload_all(self, ctx: Any = None) -> int:
         """Descarga todos los plugins vivos.

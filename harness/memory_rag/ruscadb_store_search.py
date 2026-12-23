@@ -130,6 +130,59 @@ class _SearchMixin:
         enabled = self._calibrate_bq if calibrate is None else calibrate
         return bool(enabled and self._calibration_rate > 0 and random.random() < self._calibration_rate)
 
+    def _binary_search_impl(
+        self, collection: str, query_vector: Any, top_k: int,
+        oversample: int | None, calibrate: bool | None, kwargs: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Implementa el flujo del KNN binario con fallback exacto.
+
+        Args:
+            collection: Coleccion destino.
+            query_vector: Vector de consulta.
+            top_k: Numero de resultados finales.
+            oversample: Factor explicito o ``None`` para el tuner.
+            calibrate: Fuerza/desactiva el muestreo.
+            kwargs: Opciones de gobernanza originales.
+
+        Returns:
+            Lista de resultados normalizados.
+        """
+        options = self._retrieval_options(kwargs, collection)
+        if not self._caps.get("ruscadb_search_bq"):
+            logger.warning("search_binary: la DLL no exporta ruscadb_search_bq; KNN exacto")
+            return self.search(collection, query_vector, top_k=top_k, **kwargs)
+        factor = self._binary_factor(collection, oversample)
+        query, hits = self._binary_query(collection, query_vector, top_k, factor)
+        if hits is None or query is None:
+            return self.search(collection, query_vector, top_k=top_k, **kwargs)
+        return self._finish_binary(
+            collection, query, top_k, hits, factor, calibrate, options,
+        )
+
+    def _finish_binary(
+        self, collection: str, query: np.ndarray, top_k: int, hits: list[dict[str, Any]],
+        factor: int, calibrate: bool | None, options: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Normaliza hits binarios, calibra y aplica gobernanza.
+
+        Args:
+            collection: Coleccion destino.
+            query: Vector de consulta float32.
+            top_k: Numero de resultados finales.
+            hits: Hits crudos del motor binario.
+            factor: Factor de oversample aplicado.
+            calibrate: Fuerza/desactiva el muestreo.
+            options: Opciones de gobernanza.
+
+        Returns:
+            Lista de resultados finales.
+        """
+        self._binary_queries += 1
+        items = self._binary_items(collection, hits, factor)
+        if self._should_calibrate(calibrate):
+            self._calibrate_oversample(collection, query, top_k, items)
+        return cast(list[dict[str, Any]], self._apply_trust_and_recency(items, top_k, **options))
+
     def search_binary(
         self,
         collection: str,
@@ -141,14 +194,9 @@ class _SearchMixin:
     ) -> list[dict[str, Any]]:
         """KNN binario RaBitQ (1 bit/dim) con rescore exacto float32.
 
-        Usa ``ruscadb_search_bq`` (SPEC-0171): el motor estima distancias con
-        codigos de 1 bit, conserva ``top_k * oversample`` candidatos y los
-        re-puntua con los float32 originales. Si la DLL no expone el simbolo,
-        degrada al KNN exacto con warning (nunca falla en silencio).
-
-        El oversample se ajusta por carga real (``OversampleTuner``): con
-        ``calibrate`` activo se muestrea una fraccion de queries, se compara
-        contra el KNN exacto y se corrige el factor.
+        Usa ``ruscadb_search_bq``; si la DLL no lo expone degrada al KNN exacto
+        con warning. El oversample se ajusta por carga real con
+        ``OversampleTuner`` cuando ``calibrate`` esta activo.
 
         Args:
             collection: Coleccion destino.
@@ -159,21 +207,11 @@ class _SearchMixin:
             **kwargs: Opciones de gobernanza (``filters``/``trust``/``recency``).
 
         Returns:
-            Lista de ``{id, text, metadata, distance, score, trust_tier}``.
+            Lista de resultados con ``id``, ``text``, ``metadata`` y ``score``.
         """
-        options = self._retrieval_options(kwargs, collection)
-        if not self._caps.get("ruscadb_search_bq"):
-            logger.warning("search_binary: la DLL no exporta ruscadb_search_bq; KNN exacto")
-            return self.search(collection, query_vector, top_k=top_k, **kwargs)
-        factor = self._binary_factor(collection, oversample)
-        query, hits = self._binary_query(collection, query_vector, top_k, factor)
-        if hits is None or query is None:
-            return self.search(collection, query_vector, top_k=top_k, **kwargs)
-        self._binary_queries += 1
-        items = self._binary_items(collection, hits, factor)
-        if self._should_calibrate(calibrate):
-            self._calibrate_oversample(collection, query, top_k, items)
-        return cast(list[dict[str, Any]], self._apply_trust_and_recency(items, top_k, **options))
+        return self._binary_search_impl(
+            collection, query_vector, top_k, oversample, calibrate, kwargs,
+        )
 
     def search_quantized(self, collection: str, query_vector: Any, top_k: int = 10) -> list[dict[str, Any]]:
         """KNN cuantizado (RaBitQ en dos etapas) con fallback binario/exacto.

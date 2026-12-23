@@ -21,6 +21,51 @@ def _client(**kwargs) -> UnslothClient:
     return UnslothClient(UnslothConfig(base_url="http://127.0.0.1:9", **kwargs))
 
 
+class _ChatCompletionsResp:
+    """Respuesta HTTP falsa con body JSON de chat completions."""
+
+    status = 200
+
+    def read(self):
+        """Retorna el body JSON con un mensaje 'hola'."""
+        import json
+
+        return json.dumps(
+            {"choices": [{"message": {"content": "hola"}}]}
+        ).encode()
+
+    def __enter__(self):
+        """Devuelve la propia respuesta como context manager."""
+        return self
+
+    def __exit__(self, *a):
+        """Cierra el context manager sin suprimir excepciones."""
+        return False
+
+
+def _fake_chat_urlopen(seen: dict):
+    """Crea side_effect de urlopen que registra URL, headers y payload."""
+    import json
+
+    def _fake(url_or_req, **kwargs):
+        """Registra la peticion y retorna una respuesta de chat falsa."""
+        url = (
+            url_or_req.full_url
+            if hasattr(url_or_req, "full_url")
+            else url_or_req
+        )
+        seen["url"] = url
+        seen["headers"] = (
+            dict(url_or_req.header_items())
+            if hasattr(url_or_req, "header_items")
+            else {}
+        )
+        seen["payload"] = json.loads(url_or_req.data.decode())
+        return _ChatCompletionsResp()
+
+    return _fake
+
+
 def test_discover_finds_server() -> None:
     """Discovery retorna el primer puerto con /health ok."""
 
@@ -91,33 +136,12 @@ def test_list_models_ids(mocker) -> None:
 
 def test_generate_chat_completions(mocker) -> None:
     """generate usa /v1/chat/completions con Bearer solo si hay key."""
-    import json
     import urllib.request
 
     seen: dict = {}
-
-    class _Resp:
-        status = 200
-
-        def read(self):
-            return json.dumps(
-                {"choices": [{"message": {"content": "hola"}}]}
-            ).encode()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    def _fake(url_or_req, **kwargs):
-        url = url_or_req.full_url if hasattr(url_or_req, "full_url") else url_or_req
-        seen["url"] = url
-        seen["headers"] = dict(url_or_req.header_items()) if hasattr(url_or_req, "header_items") else {}
-        seen["payload"] = json.loads(url_or_req.data.decode())
-        return _Resp()
-
-    mocker.patch.object(urllib.request, "urlopen", side_effect=_fake)
+    mocker.patch.object(
+        urllib.request, "urlopen", side_effect=_fake_chat_urlopen(seen)
+    )
     out = _client(api_key="sk-test").generate("m1", "di hola")
     assert out == "hola"
     assert seen["url"].endswith("/v1/chat/completions")

@@ -281,6 +281,19 @@ class _OpsMixin:
         meta = self._record_metadata(record)
         meta["blob_hash"] = blob_hash
         meta["_rid"] = rid
+        self._update_blob_metadata(collection, rid, meta)
+        return blob_hash
+
+    def _update_blob_metadata(
+        self, collection: str, rid: str, meta: dict[str, Any],
+    ) -> None:
+        """Persiste la metadata con blob_hash y commitea el cambio.
+
+        Args:
+            collection: Coleccion destino.
+            rid: RecordId fisico del registro.
+            meta: Metadata actualizada del registro.
+        """
         try:
             update_record(
                 self._handle,
@@ -292,7 +305,6 @@ class _OpsMixin:
             self.invalidate_cache(collection)
         except RuscadbError as exc:
             logger.warning("attach_blob fallo: %s", exc)
-        return blob_hash
 
     def gc_blobs(self) -> int:
         """Purga blobs sin referencias vivas.

@@ -8,6 +8,7 @@ API publica y privada sin cambios de logica ni de firmas.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from .constants import (
     ALWAYS_LOAD_SKILLS,
@@ -30,44 +31,63 @@ class _TierMixin:
         self,
         domain_filter: list[str] | None = None,
     ) -> str:
-        """
-        Build Tier 1 prompt section: names + descriptions only.
-        This is ALWAYS included in the system prompt.
+        """Construye la seccion Tier 1: nombres + descripciones de skills.
 
         Args:
-            domain_filter: Optional list of domains to include.
-                          If None, all skills are listed.
-                          If ["trading"], only trading skills shown.
+            domain_filter: Dominios a incluir; None lista todos los skills.
 
         Returns:
-            String with skill list (~50 tokens per skill).
+            String con la lista de skills (~50 tokens por skill).
         """
-        lines = ["## Available Skills"]
-        lines.append("")
-        lines.append("Skills are loaded on-demand. Only load what you need.")
-        lines.append("")
-
+        lines = [
+            "## Available Skills",
+            "",
+            "Skills are loaded on-demand. Only load what you need.",
+            "",
+        ]
         included = 0
         for name, skill in sorted(self._skills.items()):
-            # Domain filter
-            if domain_filter and not any(d in domain_filter for d in skill.domain):
+            if not self._is_tier1_included(skill, domain_filter):
                 continue
-
-            # Don't show domain-triggered skills if not in relevant domain
-            if domain_filter is None and name in DOMAIN_TRIGGERED_SKILLS:
-                # Still show but mark as lazy
-                lines.append(f"- **{name}**: {skill.description[:150]} [lazy]")
-            else:
-                lines.append(f"- **{name}**: {skill.description[:200]}")
+            lines.append(self._format_tier1_line(name, skill, domain_filter))
             included += 1
-
         lines.append("")
         if included > 0:
             lines.append("To load a skill: `/load <skill_name>` or use it naturally.")
-
         result = "\n".join(lines)
         self._stats["tier1_tokens"] = len(result) // 4
         return result
+
+    @staticmethod
+    def _is_tier1_included(skill: Any, domain_filter: list[str] | None) -> bool:
+        """Indica si un skill pasa el filtro de dominio del Tier 1.
+
+        Args:
+            skill: Skill candidato con atributo ``domain``.
+            domain_filter: Dominios permitidos o None.
+
+        Returns:
+            True si el skill debe listarse.
+        """
+        return not (domain_filter and not any(d in domain_filter for d in skill.domain))
+
+    @staticmethod
+    def _format_tier1_line(
+        name: str, skill: Any, domain_filter: list[str] | None
+    ) -> str:
+        """Formatea la linea de listado de un skill del Tier 1.
+
+        Args:
+            name: Nombre del skill.
+            skill: Skill con atributo ``description``.
+            domain_filter: Dominios permitidos o None.
+
+        Returns:
+            Linea markdown de listado del skill.
+        """
+        if domain_filter is None and name in DOMAIN_TRIGGERED_SKILLS:
+            return f"- **{name}**: {skill.description[:150]} [lazy]"
+        return f"- **{name}**: {skill.description[:200]}"
 
     # ------------------------------------------------------------------
     # Tier 2: On-demand (minified content)
@@ -78,49 +98,48 @@ class _TierMixin:
         skill_names: list[str],
         force: bool = False,
     ) -> dict[str, bool]:
-        """
-        Load skills at Tier 2 (minified content).
-        Skills are moved from the general pool to 'active'.
+        """Carga skills en Tier 2 (contenido minificado).
 
         Args:
-            skill_names: List of skill names to load.
-            force: If True, load even if already loaded.
+            skill_names: Lista de nombres de skills a cargar.
+            force: Si True, recarga aunque ya esten cargados.
 
         Returns:
-            {skill_name: success}
+            {skill_name: exito}.
         """
         results: dict[str, bool] = {}
-
         for name in skill_names:
             if name not in self._skills:
                 results[name] = False
                 continue
-
-            skill = self._skills[name]
-
-            # Already loaded at tier 2 or higher
-            if skill.tier >= 2 and not force:
-                results[name] = True
-                continue
-
-            # Load tier 2 content
-            if skill.content_tier2:
-                skill.tier = 2
-                skill.tokens = TIER2_TOKENS_PER_SKILL
-                skill.loaded = True
-                self._active_skills[name] = skill
-                self._stats["loads_tier2"] += 1
-                results[name] = True
-                logger.debug("LazySkillLoader: loaded '%s' at tier 2", name)
-            else:
-                # No minified content, try tier 3
-                if skill.content_tier3:
-                    self.load_tier3([name])
-                    results[name] = True
-                else:
-                    results[name] = False
-
+            results[name] = self._load_skill_tier2(name, force)
         return results
+
+    def _load_skill_tier2(self, name: str, force: bool) -> bool:
+        """Carga un skill individual en Tier 2 o degrada a Tier 3.
+
+        Args:
+            name: Nombre del skill (debe existir en ``self._skills``).
+            force: Si True, recarga aunque ya este en Tier 2+.
+
+        Returns:
+            True si el skill quedo cargado en Tier 2 o 3.
+        """
+        skill = self._skills[name]
+        if skill.tier >= 2 and not force:
+            return True
+        if skill.content_tier2:
+            skill.tier = 2
+            skill.tokens = TIER2_TOKENS_PER_SKILL
+            skill.loaded = True
+            self._active_skills[name] = skill
+            self._stats["loads_tier2"] += 1
+            logger.debug("LazySkillLoader: loaded '%s' at tier 2", name)
+            return True
+        if skill.content_tier3:
+            self.load_tier3([name])
+            return True
+        return False
 
     def load_tier3(
         self,
@@ -157,46 +176,45 @@ class _TierMixin:
         domains: list[str],
         tier: int = 2,
     ) -> dict[str, int]:
-        """
-        Load all skills relevant to given domains.
+        """Carga todos los skills relevantes para los dominios dados.
 
         Args:
-            domains: List of domain names (e.g. ["trading", "general"]).
-            tier: Target tier (2 or 3).
+            domains: Lista de dominios (ej. ["trading", "general"]).
+            tier: Tier objetivo (2 o 3).
 
         Returns:
-            {skill_name: tier_loaded}
+            {skill_name: tier_loaded}.
         """
+        to_load = self._collect_domain_skills(domains, tier)
+        loaded = self.load_tier2(to_load) if tier == 2 else self.load_tier3(to_load)
         results: dict[str, int] = {}
-        to_load: list[str] = []
+        for name, success in loaded.items():
+            if success:
+                results[name] = tier
+        for name in ALWAYS_LOAD_SKILLS:
+            skill = self._skills.get(name)
+            if skill and skill.tier >= 2:
+                results[name] = skill.tier
+        return results
 
+    def _collect_domain_skills(self, domains: list[str], tier: int) -> list[str]:
+        """Recolecta skills always-loaded o disparados por dominio a cargar.
+
+        Args:
+            domains: Lista de dominios solicitados.
+            tier: Tier objetivo (2 o 3).
+
+        Returns:
+            Lista de nombres de skills pendientes de carga.
+        """
+        to_load: list[str] = []
         for name, skill in self._skills.items():
-            # Always-loaded skills
             if name in ALWAYS_LOAD_SKILLS:
                 if skill.tier < 2:
                     to_load.append(name)
                 continue
-
-            # Domain-triggered skills
-            for domain in domains:
-                if domain in skill.domain and name in DOMAIN_TRIGGERED_SKILLS:
-                    if skill.tier < tier:
-                        to_load.append(name)
-                    break
-
-        if tier == 2:
-            loaded = self.load_tier2(to_load)
-        else:
-            loaded = self.load_tier3(to_load)
-
-        for name, success in loaded.items():
-            if success:
-                results[name] = tier
-
-        # Also load always-on skills
-        for name in ALWAYS_LOAD_SKILLS:
-            s = self._skills.get(name)
-            if s and s.tier >= 2:
-                results[name] = s.tier
-
-        return results
+            if name not in DOMAIN_TRIGGERED_SKILLS:
+                continue
+            if any(domain in skill.domain for domain in domains) and skill.tier < tier:
+                to_load.append(name)
+        return to_load

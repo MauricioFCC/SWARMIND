@@ -7,6 +7,13 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-22 (Ciclo 11.123 — F3=0 y F5=0)
+
+- **F3 = 0 / F5 = 0**: 44 módulos de test >500LC divididos y todas las
+  funciones >30LC refactorizadas (853 → 0). `architecture_baseline.json`
+  queda en 0/0; 0 `# mypy: ignore-errors`; suite 8596 passed.
+- **Pendiente honesto**: umbral mutación `memory_rag` 0.48.
+
 ### Estado 2026-12-22 (Ciclo 11.122 — SP-18 lote 5 y mypy sin ignore-errors)
 
 - **SP-18 lote 5**: 20 módulos core >500LC divididos en fachada + submódulos

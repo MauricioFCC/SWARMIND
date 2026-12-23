@@ -21,6 +21,30 @@ from harness.orchestrator.multi_harness.converter_base import (
 
 logger = logging.getLogger(__name__)
 
+_GEMINI_INSTRUCTIONS_HEADER = (
+    "# Swarmind â€” Instrucciones de Sistema para Gemini CLI",
+    "",
+    "> Generado automaticamente por Multi-Harness Adapter Layer.",
+    "> Fuente: .opencode/",
+    "",
+    "Eres Swarmind, un sistema multi-agente construido sobre Gemini CLI.",
+    "",
+    "## Agentes disponibles",
+)
+
+_GEMINI_INSTRUCTIONS_FOOTER = (
+    "",
+    "## Reglas de operacion",
+    "- Usa siempre Python 3.12+",
+    "- Sigue PEP 8 con type hints",
+    "- Documentacion en espanol",
+    "- Errores con formato WHAT + WHY + WHERE",
+    "- Tests con pytest, min 80% coverage",
+    "- Sin except:pass silencioso",
+    "- Maximo 900 lines por archivo",
+    "",
+)
+
 
 class GeminiAdapter(HarnessConverter):
     """Adaptador para exportar agentes Swarmind a Gemini CLI."""
@@ -93,64 +117,26 @@ class GeminiAdapter(HarnessConverter):
             target_dir=target_skills_dir,
         )
 
-    def export_config(self, dry_run: bool = False) -> ExportResult:
-        """Genera .gemini/instructions.md con instrucciones de sistema.
-
-        Las instrucciones definen el comportamiento de Gemini CLI cuando
-        trabaja con el proyecto Swarmind. Se genera un resumen de todos
-        los agentes y skills disponibles.
-
-        Args:
-            dry_run: Si es True, solo simula la operacion.
-
-        Returns:
-            ExportResult con el resultado.
-        """
-        instructions: list[str] = [
-            "# Swarmind â€” Instrucciones de Sistema para Gemini CLI",
-            "",
-            "> Generado automaticamente por Multi-Harness Adapter Layer.",
-            "> Fuente: .opencode/",
-            "",
-            "Eres Swarmind, un sistema multi-agente construido sobre Gemini CLI.",
-            "",
-            "## Agentes disponibles",
-        ]
-
-        agents: list[Path] = self._get_opencode_agents()
-        for agent in agents:
+    def _instructions_lines(self) -> list[str]:
+        """Construye instructions.md con agentes, skills y reglas de operacion."""
+        instructions = list(_GEMINI_INSTRUCTIONS_HEADER)
+        for agent in self._get_opencode_agents():
             agent_name: str = agent.stem.replace("-", " ").title()
             instructions.append(f"- {agent_name} (`{agent.name}`)")
-
-        instructions.extend([
-            "",
-            "## Skills disponibles",
-        ])
-
-        skills: list[Path] = self._get_opencode_skills()
-        for skill in skills:
+        instructions.extend(["", "## Skills disponibles"])
+        for skill in self._get_opencode_skills():
             skill_name: str = skill.stem.replace("-", " ").title()
             instructions.append(f"- {skill_name} (`{skill.name}`)")
+        instructions.extend(_GEMINI_INSTRUCTIONS_FOOTER)
+        return instructions
 
-        instructions.extend([
-            "",
-            "## Reglas de operacion",
-            "- Usa siempre Python 3.12+",
-            "- Sigue PEP 8 con type hints",
-            "- Documentacion en espanol",
-            "- Errores con formato WHAT + WHY + WHERE",
-            "- Tests con pytest, min 80% coverage",
-            "- Sin except:pass silencioso",
-            "- Maximo 900 lines por archivo",
-            "",
-        ])
-
+    def export_config(self, dry_run: bool = False) -> ExportResult:
+        """Genera .gemini/instructions.md con instrucciones de sistema."""
+        instructions = self._instructions_lines()
         if dry_run:
             logger.info("[Gemini] DRY-RUN: instructions.md generado")
             return ExportResult(success=True, files_exported=1)
-
-        instructions_path: Path = self._ensure_target_dir()
-        instructions_path = instructions_path / "instructions.md"
+        instructions_path: Path = self._ensure_target_dir() / "instructions.md"
         try:
             instructions_path.write_text("\n".join(instructions), encoding="utf-8")
             logger.info("[Gemini] instructions.md generado: %s", instructions_path)

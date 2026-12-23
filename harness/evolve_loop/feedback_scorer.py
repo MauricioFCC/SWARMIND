@@ -125,6 +125,24 @@ def score_outcome(
     """
     if store is None:
         return False
+    return _write_outcome_rows(store, skill_name, success, agent_role, metrics, state_snapshot)
+
+
+def _write_outcome_rows(
+    store: Any, skill_name: str | None, success: bool, agent_role: str | None,
+    metrics: dict[str, Any] | None, state_snapshot: dict[str, Any] | None,
+) -> bool:
+    """Escribe las filas de skill y agente segun los datos del outcome.
+    Args:
+        store: Vector store inyectado.
+        skill_name: Nombre de la skill usada o None.
+        success: True si la trayectoria fue correcta.
+        agent_role: Rol del agente o None.
+        metrics: Metricas adicionales serializadas a JSON.
+        state_snapshot: Snapshot del estado restaurado.
+    Returns:
+        True si al menos una fila se escribio.
+    """
     ts = datetime.now(UTC).isoformat()
     written = False
     snap_json = json.dumps(state_snapshot or {}, ensure_ascii=False)

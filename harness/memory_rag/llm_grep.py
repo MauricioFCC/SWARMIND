@@ -40,6 +40,9 @@ SUBPROCESS_TIMEOUT_S = 30.0
 STRUCTURAL_RE = re.compile(
     r"\b(def|class|fn|interface|struct|impl|trait|enum|async def)\b"
 )
+_RG_EMPTY_ERROR = "WHAT: patron de busqueda vacioWHY: ripgrep necesita un patron no vacioWHERE: RipgrepBackend.search()"
+_TGREP_EMPTY_ERROR = "WHAT: patron de busqueda vacioWHY: tgrep necesita un patron no vacioWHERE: TgrepBackend.search()"
+_LLM_GREP_EMPTY_ERROR = "WHAT: query vaciaWHY: se necesita patron o pregunta para buscarWHERE: LlmGrep.search()"
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,74 @@ def _parse_vimgrep_line(line: str, root: Path) -> GrepHit | None:
     return GrepHit(path=rel, line=line_no, col=col_no, preview=preview)
 
 
+def _validate_search_args(value: str, top_k: int, where: str, empty_message: str) -> None:
+    """Valida que el patron/consulta no este vacio y ``top_k`` sea positivo.
+
+    Args:
+        value: Patron o consulta a validar.
+        top_k: Maximo de hits solicitado.
+        where: Nombre de la funcion para el mensaje de error.
+        empty_message: Error completo (WHAT/WHY/WHERE) si ``value`` esta vacio.
+
+    Raises:
+        ValueError: Si ``value`` esta vacio o ``top_k`` no es positivo.
+    """
+    if not value.strip():
+        raise ValueError(empty_message)
+    if top_k <= 0:
+        raise ValueError(
+            f"WHAT: top_k invalido: {top_k}"
+            f"WHY: debe ser entero positivo"
+            f"WHERE: {where}"
+        )
+
+
+def _require_ripgrep() -> str:
+    """Retorna la ruta de ``rg`` o falla si no esta instalado.
+
+    Returns:
+        Ruta del binario ``rg`` en el PATH.
+
+    Raises:
+        FileNotFoundError: Si ``rg`` no esta en el PATH.
+    """
+    rg_bin = shutil.which("rg")
+    if rg_bin is None:
+        raise FileNotFoundError(
+            "WHAT: binario 'rg' (ripgrep) no encontrado en PATH"
+            "WHY: la capa lexical lo requiere; instalar desde "
+            "https://github.com/BurntSushi/ripgrep"
+            "WHERE: RipgrepBackend.search()"
+        )
+    return rg_bin
+
+
+def _parse_tgrep_lines(stdout: str, root: Path, top_k: int) -> list[GrepHit]:
+    """Parsea la salida de ``tgrep -n`` a hits (max ``top_k``).
+
+    Args:
+        stdout: Salida estandar de tgrep.
+        root: Raiz para relativizar rutas.
+        top_k: Maximo de hits a parsear.
+
+    Returns:
+        Lista de GrepHit parseados.
+    """
+    hits: list[GrepHit] = []
+    for raw in stdout.splitlines()[:top_k]:
+        hit = _parse_vimgrep_line(raw, root) if ":" in raw else None
+        if hit is None:
+            parts = raw.split(":", 2)
+            if len(parts) == 3 and parts[1].isdigit():
+                hits.append(GrepHit(
+                    path=parts[0], line=int(parts[1]), col=0,
+                    preview=" ".join(parts[2].split())[:MAX_PREVIEW_CHARS],
+                ))
+        else:
+            hits.append(hit)
+    return hits
+
+
 class RipgrepBackend:
     """Backend lexical con binario ``rg`` (gitignore-aware nativo).
 
@@ -224,33 +295,12 @@ class RipgrepBackend:
             ValueError: Si el patron esta vacio o top_k no es positivo.
             FileNotFoundError: Si ``rg`` no esta instalado.
         """
-        if not pattern.strip():
-            raise ValueError(
-                "WHAT: patron de busqueda vacio"
-                "WHY: ripgrep necesita un patron no vacio"
-                "WHERE: RipgrepBackend.search()"
-            )
-        if top_k <= 0:
-            raise ValueError(
-                f"WHAT: top_k invalido: {top_k}"
-                f"WHY: debe ser entero positivo"
-                f"WHERE: RipgrepBackend.search()"
-            )
-        rg_bin = shutil.which("rg")
-        if rg_bin is None:
-            raise FileNotFoundError(
-                "WHAT: binario 'rg' (ripgrep) no encontrado en PATH"
-                "WHY: la capa lexical lo requiere; instalar desde "
-                "https://github.com/BurntSushi/ripgrep"
-                "WHERE: RipgrepBackend.search()"
-            )
+        _validate_search_args(pattern, top_k, "RipgrepBackend.search()", _RG_EMPTY_ERROR)
+        rg_bin = _require_ripgrep()
         proc = subprocess.run(
             [rg_bin, "--vimgrep", "--no-heading", "-m", str(top_k), "-e", pattern, "."],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=self._timeout_s,
-            check=False,
+            cwd=str(root), capture_output=True, text=True,
+            timeout=self._timeout_s, check=False,
         )
         hits: list[GrepHit] = []
         for raw in proc.stdout.splitlines()[:top_k]:
@@ -307,18 +357,7 @@ class TgrepBackend:
         Raises:
             ValueError: Si el patron esta vacio o top_k no es positivo.
         """
-        if not pattern.strip():
-            raise ValueError(
-                "WHAT: patron de busqueda vacio"
-                "WHY: tgrep necesita un patron no vacio"
-                "WHERE: TgrepBackend.search()"
-            )
-        if top_k <= 0:
-            raise ValueError(
-                f"WHAT: top_k invalido: {top_k}"
-                f"WHY: debe ser entero positivo"
-                f"WHERE: TgrepBackend.search()"
-            )
+        _validate_search_args(pattern, top_k, "TgrepBackend.search()", _TGREP_EMPTY_ERROR)
         tgrep_bin = shutil.which("tgrep")
         if tgrep_bin is None:
             logger.info(
@@ -328,26 +367,10 @@ class TgrepBackend:
             return []
         proc = subprocess.run(
             [tgrep_bin, "-n", "-m", str(top_k), pattern, "."],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=self._timeout_s,
-            check=False,
+            cwd=str(root), capture_output=True, text=True,
+            timeout=self._timeout_s, check=False,
         )
-        hits: list[GrepHit] = []
-        for raw in proc.stdout.splitlines()[:top_k]:
-            hit = _parse_vimgrep_line(raw, root) if ":" in raw else None
-            if hit is None:
-                # Formato path:line:text sin columna -> col=0
-                parts = raw.split(":", 2)
-                if len(parts) == 3 and parts[1].isdigit():
-                    hits.append(GrepHit(
-                        path=parts[0], line=int(parts[1]), col=0,
-                        preview=" ".join(parts[2].split())[:MAX_PREVIEW_CHARS],
-                    ))
-            else:
-                hits.append(hit)
-        return hits
+        return _parse_tgrep_lines(proc.stdout, root, top_k)
 
 
 def hybrid_to_hits_adapter(
@@ -430,18 +453,7 @@ class LlmGrep:
         Raises:
             ValueError: Si la query esta vacia o top_k no es positivo.
         """
-        if not query.strip():
-            raise ValueError(
-                "WHAT: query vacia"
-                "WHY: se necesita patron o pregunta para buscar"
-                "WHERE: LlmGrep.search()"
-            )
-        if top_k <= 0:
-            raise ValueError(
-                f"WHAT: top_k invalido: {top_k}"
-                f"WHY: debe ser entero positivo"
-                f"WHERE: LlmGrep.search()"
-            )
+        _validate_search_args(query, top_k, "LlmGrep.search()", _LLM_GREP_EMPTY_ERROR)
         self._total_searches += 1
         lexical_hits = self._lexical.search(query, self._root, top_k)
         if len(lexical_hits) >= MIN_HITS_NO_ESCALATE:

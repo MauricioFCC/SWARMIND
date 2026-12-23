@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum, auto
+from typing import Any
 from uuid import uuid4
 
 from harness.qa.types import QALayer, QAMetadata
@@ -204,20 +205,7 @@ class TestCaseGenerator:
         Returns:
             GuardrailResult con violaciones de invencion encontradas.
         """
-        violaciones: list[GuardrailViolation] = []
-        imports_encontrados = _PATRON_IMPORT_FANTASMA.findall(caso.codigo)
-
-        for modulo in imports_encontrados:
-            if modulo not in _APIS_CONOCIDAS and not modulo.startswith("_"):
-                violaciones.append(
-                    GuardrailViolation(
-                        guardrail=GuardrailType.NO_INVENCION,
-                        descripcion=f"Modulo '{modulo}' no esta en la lista de APIs conocidas.",
-                        ubicacion=f"import {modulo}",
-                        severidad=0.9,
-                    )
-                )
-
+        violaciones = _violaciones_imports(caso)
         return GuardrailResult(
             caso_id=caso.nombre,
             valido=len(violaciones) == 0,
@@ -267,26 +255,11 @@ class TestCaseGenerator:
         Returns:
             GuardrailResult con violaciones de longitud.
         """
-        violaciones: list[GuardrailViolation] = []
         lineas = caso.codigo.strip().split("\n")
-        if len(lineas) < 3:
-            violaciones.append(
-                GuardrailViolation(
-                    guardrail=GuardrailType.LONGITUD,
-                    descripcion=f"Caso demasiado corto: {len(lineas)} lineas (min 3).",
-                    ubicacion="codigo completo",
-                    severidad=0.5,
-                )
-            )
-        elif len(lineas) > 200:
-            violaciones.append(
-                GuardrailViolation(
-                    guardrail=GuardrailType.LONGITUD,
-                    descripcion=f"Caso demasiado largo: {len(lineas)} lineas (max 200).",
-                    ubicacion="codigo completo",
-                    severidad=0.4,
-                )
-            )
+        violaciones: list[GuardrailViolation] = []
+        violacion = _violacion_longitud(len(lineas))
+        if violacion is not None:
+            violaciones.append(violacion)
         return GuardrailResult(
             caso_id=caso.nombre,
             valido=len(violaciones) == 0,
@@ -315,30 +288,7 @@ class TestCaseGenerator:
                 f"WHERE: validar_caso."
             )
 
-        todas_violaciones: list[GuardrailViolation] = []
-        score_total = 1.0
-
-        for guardrail_fn in self._guardrails:
-            try:
-                resultado = guardrail_fn(caso, especificacion)
-                todas_violaciones.extend(resultado.violaciones)
-                score_total = min(score_total, resultado.score_fidelidad)
-            except Exception as exc:  # noqa: BLE001
-                logger.error(
-                    f"[L3][TestCaseGenerator] Guardrail fallo en caso={caso.nombre}. "
-                    f"WHAT: {exc}. "
-                    f"WHY: error interno en validacion. "
-                    f"WHERE: validar_caso -> {guardrail_fn.__name__}."
-                )
-                todas_violaciones.append(
-                    GuardrailViolation(
-                        guardrail=GuardrailType.FIDELIDAD,
-                        descripcion=f"Error interno en guardrail: {exc}",
-                        ubicacion="desconocida",
-                        severidad=1.0,
-                    )
-                )
-
+        todas_violaciones, score_total = self._recolectar_violaciones(caso, especificacion)
         valido = len(todas_violaciones) == 0
         return GuardrailResult(
             caso_id=caso.nombre,
@@ -346,6 +296,22 @@ class TestCaseGenerator:
             violaciones=tuple(todas_violaciones),
             score_fidelidad=max(0.0, score_total),
         )
+
+    def _recolectar_violaciones(
+        self, caso: TestCase, especificacion: str
+    ) -> tuple[list[GuardrailViolation], float]:
+        """Ejecuta los guardrails y acumula violaciones y score minimo."""
+        todas_violaciones: list[GuardrailViolation] = []
+        score_total = 1.0
+        for guardrail_fn in self._guardrails:
+            try:
+                resultado = guardrail_fn(caso, especificacion)
+                todas_violaciones.extend(resultado.violaciones)
+                score_total = min(score_total, resultado.score_fidelidad)
+            except Exception as exc:  # noqa: BLE001
+                _log_guardrail_error(caso.nombre, guardrail_fn, exc)
+                todas_violaciones.append(_violacion_error_guardrail(exc))
+        return todas_violaciones, score_total
 
     def generate(
         self,
@@ -372,62 +338,36 @@ class TestCaseGenerator:
         Raises:
             ValueError: Si cantidad < 1 o especificacion vacia.
         """
-        if not especificacion or not especificacion.strip():
-            raise ValueError(
-                "[L3][TestCaseGenerator] Especificacion vacia. "
-                "WHY: no hay requisitos desde los cuales generar. "
-                "WHERE: generate."
-            )
-        if cantidad < 1:
-            raise ValueError(
-                f"[L3][TestCaseGenerator] cantidad={cantidad} debe ser >= 1. "
-                f"WHY: debe generar al menos un caso. "
-                f"WHERE: generate."
-            )
+        _validate_generate_args(especificacion, cantidad)
+        casos = self._generar_lote(especificacion, lenguaje, framework, cantidad)
+        return self._build_suite(casos, especificacion)
 
+    def _generar_lote(
+        self,
+        especificacion: str,
+        lenguaje: str,
+        framework: str,
+        cantidad: int,
+    ) -> list[TestCase]:
+        """Genera y valida la cantidad solicitada de casos de prueba."""
         casos_generados: list[TestCase] = []
-
         for i in range(cantidad):
-            nombre = f"test_{especificacion.split()[0].lower()}_{i}" if especificacion.split() else f"test_caso_{i}"
-            codigo = (
-                f"def {nombre}():\n"
-                f'    """Test basado en: {especificacion[:60]}"""\n'
-                f"    # TODO: implementar logica de test\n"
-                f"    assert True\n"
-            )
-            caso = TestCase(
-                nombre=nombre,
-                codigo=codigo,
-                lenguaje=lenguaje,
-                framework=framework,
-                requisitos_asociados=(f"REQ-{i:04d}",),
-                tags=frozenset({"generado", f"lote_{uuid4().hex[:4]}"}),
-            )
+            caso = _crear_caso(especificacion, lenguaje, framework, i)
             guardrail_result = self.validar_caso(caso, especificacion)
-            caso = TestCase(
-                nombre=caso.nombre,
-                codigo=caso.codigo,
-                lenguaje=caso.lenguaje,
-                framework=caso.framework,
-                requisitos_asociados=caso.requisitos_asociados,
-                tags=caso.tags,
-                guardrail_result=guardrail_result,
-            )
+            caso = _con_resultado(caso, guardrail_result)
             casos_generados.append(caso)
+            _log_caso_generado(caso.nombre, guardrail_result)
+        return casos_generados
 
-            logger.debug(
-                f"[L3][TestCaseGenerator] Caso generado: {nombre}, "
-                f"valido={guardrail_result.valido}, "
-                f"fidelidad={guardrail_result.score_fidelidad:.2f}. "
-                f"WHERE: generate."
-            )
-
+    def _build_suite(
+        self, casos_generados: list[TestCase], especificacion: str
+    ) -> TestSuite:
+        """Construye la suite final y loggea sus metricas."""
         suite = TestSuite(
             casos=tuple(casos_generados),
             especificacion_origen=especificacion,
             metadata=self._metadata,
         )
-
         logger.info(
             f"[L3][TestCaseGenerator] Suite generada: {suite.total_casos} casos, "
             f"{len(suite.casos_validos)} validos, "
@@ -435,5 +375,123 @@ class TestCaseGenerator:
             f"WHY: finalizacion de generacion L3. "
             f"WHERE: generate."
         )
-
         return suite
+
+
+def _violaciones_imports(caso: TestCase) -> list[GuardrailViolation]:
+    """Detecta imports de APIs o librerias no reconocidas."""
+    violaciones: list[GuardrailViolation] = []
+    for modulo in _PATRON_IMPORT_FANTASMA.findall(caso.codigo):
+        if modulo not in _APIS_CONOCIDAS and not modulo.startswith("_"):
+            violaciones.append(
+                GuardrailViolation(
+                    guardrail=GuardrailType.NO_INVENCION,
+                    descripcion=f"Modulo '{modulo}' no esta en la lista de APIs conocidas.",
+                    ubicacion=f"import {modulo}",
+                    severidad=0.9,
+                )
+            )
+    return violaciones
+
+
+def _violacion_longitud(num_lineas: int) -> GuardrailViolation | None:
+    """Devuelve la violacion de longitud si el caso es demasiado corto/largo."""
+    if num_lineas < 3:
+        return GuardrailViolation(
+            guardrail=GuardrailType.LONGITUD,
+            descripcion=f"Caso demasiado corto: {num_lineas} lineas (min 3).",
+            ubicacion="codigo completo",
+            severidad=0.5,
+        )
+    if num_lineas > 200:
+        return GuardrailViolation(
+            guardrail=GuardrailType.LONGITUD,
+            descripcion=f"Caso demasiado largo: {num_lineas} lineas (max 200).",
+            ubicacion="codigo completo",
+            severidad=0.4,
+        )
+    return None
+
+
+def _validate_generate_args(especificacion: str, cantidad: int) -> None:
+    """Valida especificacion no vacia y cantidad >= 1."""
+    if not especificacion or not especificacion.strip():
+        raise ValueError(
+            "[L3][TestCaseGenerator] Especificacion vacia. "
+            "WHY: no hay requisitos desde los cuales generar. "
+            "WHERE: generate."
+        )
+    if cantidad < 1:
+        raise ValueError(
+            f"[L3][TestCaseGenerator] cantidad={cantidad} debe ser >= 1. "
+            f"WHY: debe generar al menos un caso. "
+            f"WHERE: generate."
+        )
+
+
+def _crear_caso(
+    especificacion: str, lenguaje: str, framework: str, i: int
+) -> TestCase:
+    """Crea el caso base con plantilla para el indice ``i`` del lote."""
+    nombre = (
+        f"test_{especificacion.split()[0].lower()}_{i}"
+        if especificacion.split()
+        else f"test_caso_{i}"
+    )
+    codigo = (
+        f"def {nombre}():\n"
+        f'    """Test basado en: {especificacion[:60]}"""\n'
+        f"    # TODO: implementar logica de test\n"
+        f"    assert True\n"
+    )
+    return TestCase(
+        nombre=nombre,
+        codigo=codigo,
+        lenguaje=lenguaje,
+        framework=framework,
+        requisitos_asociados=(f"REQ-{i:04d}",),
+        tags=frozenset({"generado", f"lote_{uuid4().hex[:4]}"}),
+    )
+
+
+def _con_resultado(caso: TestCase, guardrail_result: GuardrailResult) -> TestCase:
+    """Reemplaza el caso por una copia con su ``guardrail_result``."""
+    return TestCase(
+        nombre=caso.nombre,
+        codigo=caso.codigo,
+        lenguaje=caso.lenguaje,
+        framework=caso.framework,
+        requisitos_asociados=caso.requisitos_asociados,
+        tags=caso.tags,
+        guardrail_result=guardrail_result,
+    )
+
+
+def _log_caso_generado(nombre: str, guardrail_result: GuardrailResult) -> None:
+    """Registra en debug el resultado de un caso generado."""
+    logger.debug(
+        f"[L3][TestCaseGenerator] Caso generado: {nombre}, "
+        f"valido={guardrail_result.valido}, "
+        f"fidelidad={guardrail_result.score_fidelidad:.2f}. "
+        f"WHERE: generate."
+    )
+
+
+def _log_guardrail_error(caso_nombre: str, guardrail_fn: Callable[..., Any], exc: Exception) -> None:
+    """Registra el fallo interno de un guardrail."""
+    logger.error(
+        f"[L3][TestCaseGenerator] Guardrail fallo en caso={caso_nombre}. "
+        f"WHAT: {exc}. "
+        f"WHY: error interno en validacion. "
+        f"WHERE: validar_caso -> {guardrail_fn.__name__}."
+    )
+
+
+def _violacion_error_guardrail(exc: Exception) -> GuardrailViolation:
+    """Construye la violacion FIDELIDAD por error interno de guardrail."""
+    return GuardrailViolation(
+        guardrail=GuardrailType.FIDELIDAD,
+        descripcion=f"Error interno en guardrail: {exc}",
+        ubicacion="desconocida",
+        severidad=1.0,
+    )

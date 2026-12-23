@@ -28,8 +28,33 @@ class _ContextBuilderMixin:
     ) -> ContextWindow:
         """Build initial context window from all parts."""
         window = ContextWindow()
+        self._add_system_sections(window, system_parts)
+        self._add_skill_sections(window, domains)
+        if rag_context:
+            window.add_section(
+                name="rag_context",
+                content=rag_context,
+                max_tokens=2000,
+            )
+        self._add_history_section(window, conversation_history)
+        if tool_outputs:
+            window.add_section(
+                name="tool_outputs",
+                content=tool_outputs,
+                max_tokens=2000,
+            )
+        return window
 
-        # System sections (critical, frozen)
+    @staticmethod
+    def _add_system_sections(
+        window: ContextWindow, system_parts: dict[str, str]
+    ) -> None:
+        """Anade las secciones de sistema congeladas a la ventana.
+
+        Args:
+            window: Ventana de contexto destino.
+            system_parts: Mapa nombre -> contenido de secciones de sistema.
+        """
         for section_name, content in system_parts.items():
             window.add_section(
                 name=section_name,
@@ -37,57 +62,53 @@ class _ContextBuilderMixin:
                 frozen=True,
             )
 
-        # Skill context (if lazy loader enabled)
-        if self._skill_loader:
-            skill_context = self._skill_loader.get_active_skills_context()
-            if skill_context:
-                window.add_section(
-                    name="skill_context",
-                    content=skill_context,
-                    max_tokens=2000,
-                )
+    def _add_skill_sections(self, window: ContextWindow, domains: list[str]) -> None:
+        """Anade contexto de skills activas y catalogo tier1 a la ventana.
 
-            # Tier 1 catalog (always included, compact)
-            tier1 = self._skill_loader.get_tier1_prompt(domain_filter=domains)
+        Args:
+            window: Ventana de contexto destino.
+            domains: Dominios usados para filtrar el catalogo tier1.
+        """
+        if not self._skill_loader:
+            return
+        skill_context = self._skill_loader.get_active_skills_context()
+        if skill_context:
             window.add_section(
-                name="skill_catalog",
-                content=tier1,
-                frozen=True,
-                max_tokens=500,
-            )
-
-        # RAG context
-        if rag_context:
-            window.add_section(
-                name="rag_context",
-                content=rag_context,
+                name="skill_context",
+                content=skill_context,
                 max_tokens=2000,
             )
+        tier1 = self._skill_loader.get_tier1_prompt(domain_filter=domains)
+        window.add_section(
+            name="skill_catalog",
+            content=tier1,
+            frozen=True,
+            max_tokens=500,
+        )
 
-        # Conversation history
-        if conversation_history:
-            # First compress trajectory
-            if self._trajectory_compressor:
-                conversation_history = self._trajectory_compressor.compress(
-                    conversation_history
-                )
+    def _add_history_section(
+        self,
+        window: ContextWindow,
+        conversation_history: list[dict[str, Any]] | None,
+    ) -> None:
+        """Comprime si aplica y anade el historial de conversacion.
 
-            history_text = self._format_history(conversation_history)
-            window.add_section(
-                name="conversation_history",
-                content=history_text,
-                max_tokens=3000,
+        Args:
+            window: Ventana de contexto destino.
+            conversation_history: Historial de mensajes o None.
+        """
+        if not conversation_history:
+            return
+        if self._trajectory_compressor:
+            conversation_history = self._trajectory_compressor.compress(
+                conversation_history
             )
-
-        # Tool outputs
-        if tool_outputs:
-            window.add_section(
-                name="tool_outputs",
-                content=tool_outputs,
-                max_tokens=2000,
-            )
-
-        return window
+        history_text = self._format_history(conversation_history)
+        window.add_section(
+            name="conversation_history",
+            content=history_text,
+            max_tokens=3000,
+        )
 
     def _extract_sections(self, window: ContextWindow) -> dict[str, str]:
         """Extract sections from context window for prompt cache builder."""

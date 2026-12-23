@@ -199,24 +199,35 @@ class LegalAnalyzer:
         sections = re.split(r'\n(?:II\.|III\.|IV\.|V\.|VI\.|VII\.|VIII\.|IX\.|X\.)', text)
         
         for i, section in enumerate(sections):
-            if not section.strip():
-                continue
-            
-            # Buscar premisas (normas citadas) y conclusiones
-            normas = _NORMA_PATTERN.findall(section)
-            conclusion = section[-500:] if len(section) > 500 else section
-            
-            if normas:
-                args = Argument(
-                    premise_major="; ".join(normas[:3]),
-                    premise_minor=section[:200].strip(),
-                    conclusion=conclusion[:300].strip(),
-                    type="ratio_decidendi" if i < 2 else "obiter_dictum",
-                    confidence=0.75,
-                )
-                arguments.append(args)
+            argument = self._argument_from_section(section, i)
+            if argument is not None:
+                arguments.append(argument)
         
         return arguments
+
+    def _argument_from_section(self, section: str, index: int) -> Argument | None:
+        """Extrae un argumento juridico de una seccion del documento.
+
+        Args:
+            section: Texto de la seccion.
+            index: Posicion de la seccion en el documento.
+
+        Returns:
+            ``Argument`` extraido o None si la seccion no aporta.
+        """
+        if not section.strip():
+            return None
+        normas = _NORMA_PATTERN.findall(section)
+        conclusion = section[-500:] if len(section) > 500 else section
+        if not normas:
+            return None
+        return Argument(
+            premise_major="; ".join(normas[:3]),
+            premise_minor=section[:200].strip(),
+            conclusion=conclusion[:300].strip(),
+            type="ratio_decidendi" if index < 2 else "obiter_dictum",
+            confidence=0.75,
+        )
 
     def summarize(self, text: str, max_length: int = 500) -> str:
         """

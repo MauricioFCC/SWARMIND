@@ -98,37 +98,45 @@ class _RecordsMixin:
         stamp = now or _dt.datetime.now(_dt.UTC).isoformat()
         records: list[dict[str, Any]] = []
         for logical_id in ids:
-            rid = self.resolve_rid(collection, str(logical_id))
-            if not rid and self._looks_like_ulid(str(logical_id)):
-                rid = str(logical_id)
-            if not rid:
-                continue
-            raw = self.get_record(collection, rid)
-            if not raw:
-                continue
-            meta = self._record_metadata(raw)
-            meta["last_accessed"] = stamp
-            meta["access_count"] = int(meta.get("access_count", 0) or 0) + 1
-            meta["_rid"] = rid
-            scalars = raw.get("scalars") or {}
-            records.append(
-                {
-                    "id": str(logical_id),
-                    "text": self._unwrap_scalar(scalars.get("text")) or "",
-                    "metadata": meta,
-                }
-            )
+            record = self._access_record(collection, str(logical_id), stamp)
+            if record is not None:
+                records.append(record)
         if records:
             self.update_records(collection, records)
         return len(records)
 
+    def _access_record(
+        self, collection: str, logical_id: str, stamp: str
+    ) -> dict[str, Any] | None:
+        """Construye el registro de acceso actualizado para un id logico.
+        Args:
+            collection: Coleccion de los registros.
+            logical_id: Id logico (o ULID) ya convertido a str.
+            stamp: Timestamp ISO a guardar en ``last_accessed``.
+        Returns:
+            Registro listo para ``update_records`` o None si no se resuelve.
+        """
+        rid = self.resolve_rid(collection, logical_id)
+        if not rid and self._looks_like_ulid(logical_id):
+            rid = logical_id
+        if not rid:
+            return None
+        raw = self.get_record(collection, rid)
+        if not raw:
+            return None
+        meta = self._record_metadata(raw)
+        meta["last_accessed"] = stamp
+        meta["access_count"] = int(meta.get("access_count", 0) or 0) + 1
+        meta["_rid"] = rid
+        scalars = raw.get("scalars") or {}
+        return {
+            "id": logical_id,
+            "text": self._unwrap_scalar(scalars.get("text")) or "",
+            "metadata": meta,
+        }
+
     def _apply_write_gate(self, collection: str, meta: dict[str, Any]) -> dict[str, Any]:
         """Valida la metadata con ``MemoryGuard`` antes de escribir (SSGM).
-
-        Sin guard inyectado no hay cambio de comportamiento (backward
-        compatible). Con guard: si la validacion falla, la entrada se marca en
-        cuarentena; si ``SWARMIND_MEMORY_GUARD_STRICT=1`` se rechaza con
-        WHAT/WHY/WHERE.
 
         Args:
             collection: Coleccion destino.
@@ -147,11 +155,7 @@ class _RecordsMixin:
         if not errors:
             return meta
         if self._strict_guard:
-            raise ValueError(
-                "RuscaDBStore.insert | WHAT=write_bloqueado | "
-                f"WHY=guard_validation | WHERE=_apply_write_gate | "
-                f"collection={collection!r} | errores={errors}"
-            )
+            raise ValueError(self._strict_gate_message(collection, errors))
         logger.warning(
             "write gate: entrada en cuarentena (collection=%s, errores=%s)",
             collection,
@@ -161,6 +165,23 @@ class _RecordsMixin:
         gated["trust_tier"] = "quarantined"
         gated["guard_errors"] = errors
         return gated
+
+    @staticmethod
+    def _strict_gate_message(collection: str, errors: Any) -> str:
+        """Construye el mensaje WHAT/WHY/WHERE del rechazo estricto del guard.
+
+        Args:
+            collection: Coleccion destino del write.
+            errors: Errores reportados por ``MemoryGuard.validate``.
+
+        Returns:
+            Mensaje de error legible para ``ValueError``.
+        """
+        return (
+            "RuscaDBStore.insert | WHAT=write_bloqueado | "
+            f"WHY=guard_validation | WHERE=_apply_write_gate | "
+            f"collection={collection!r} | errores={errors}"
+        )
 
     def _update_by_logical_id(self, collection: str, logical_id: str, scalars: dict[str, Any]) -> None:
         """Actualiza por columna ``id`` usando RQL parametrizado por escape.
@@ -188,30 +209,39 @@ class _RecordsMixin:
             Numero de filas borradas.
         """
         _safe_ident(collection)
-        deleted = 0
-        for ident in ids:
-            rid = ident
-            if self._caps.get("ruscadb_delete_record"):
-                if not self._looks_like_ulid(ident):
-                    rid = self._find_rid(collection, ident) or ""
-                if rid:
-                    try:
-                        deleted += int(delete_record(self._handle, collection, rid))
-                        continue
-                    except RuscadbError as exc:
-                        logger.debug("delete_record fallo: %s", exc)
-            try:
-                rows = execute(
-                    self._handle,
-                    f"DELETE FROM {collection} WHERE id = '{_escape_literal(ident)}'",  # nosec B608
-                )
-                if rows:
-                    deleted += 1
-            except RuscadbError as exc:
-                logger.warning("delete en '%s' fallo: %s", collection, exc)
+        deleted = sum(self._delete_one(collection, ident) for ident in ids)
         self._commit()
         self.invalidate_cache(collection)
         return deleted
+
+    def _delete_one(self, collection: str, ident: str) -> int:
+        """Borra un registro por ULID o por id logico.
+
+        Args:
+            collection: Coleccion destino.
+            ident: Identificador logico o ULID fisico.
+
+        Returns:
+            Numero de filas borradas (0 o 1).
+        """
+        rid = ident
+        if self._caps.get("ruscadb_delete_record"):
+            if not self._looks_like_ulid(ident):
+                rid = self._find_rid(collection, ident) or ""
+            if rid:
+                try:
+                    return int(delete_record(self._handle, collection, rid))
+                except RuscadbError as exc:
+                    logger.debug("delete_record fallo: %s", exc)
+        try:
+            rows = execute(
+                self._handle,
+                f"DELETE FROM {collection} WHERE id = '{_escape_literal(ident)}'",  # nosec B608
+            )
+            return 1 if rows else 0
+        except RuscadbError as exc:
+            logger.warning("delete en '%s' fallo: %s", collection, exc)
+            return 0
 
     @staticmethod
     def _looks_like_ulid(value: str) -> bool:
@@ -236,12 +266,7 @@ class _RecordsMixin:
             El ULID fisico, o None si no se conoce.
         """
         try:
-            rows = execute(
-                self._handle,
-                "SELECT rid FROM _rid_map "  # nosec B608
-                f"WHERE id = '{_escape_literal(logical_id)}' "
-                f"AND collection = '{_escape_literal(collection)}' LIMIT 1",
-            )
+            rows = self._rid_lookup_rows(collection, logical_id)
             parsed = json.loads(rows) if isinstance(rows, str) else rows
             for row in parsed or []:
                 rid = self._unwrap_scalar(row.get("rid"))
@@ -255,8 +280,24 @@ class _RecordsMixin:
                 collection,
                 logical_id,
             )
-            return None
         return None
+
+    def _rid_lookup_rows(self, collection: str, logical_id: str) -> Any:
+        """Ejecuta la consulta de ULID en ``_rid_map``.
+
+        Args:
+            collection: Tabla destino.
+            logical_id: Id logico a resolver.
+
+        Returns:
+            Filas crudas devueltas por el motor.
+        """
+        return execute(
+            self._handle,
+            "SELECT rid FROM _rid_map "  # nosec B608
+            f"WHERE id = '{_escape_literal(logical_id)}' "
+            f"AND collection = '{_escape_literal(collection)}' LIMIT 1",
+        )
 
     def get_record(self, collection: str, rid: str) -> dict[str, Any] | None:
         """Devuelve el registro completo del motor por ULID.

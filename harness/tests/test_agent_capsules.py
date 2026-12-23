@@ -23,6 +23,19 @@ from harness.orchestrator.agent_capsules import (
 # ---------------------------------------------------------------------------
 
 
+def _make_priority_calls(n_calls: int) -> list[AgentCall]:
+    """Crea ``n_calls`` llamadas con prioridad ciclica y tokens crecientes."""
+    return [
+        AgentCall(
+            agent=f"agent-{i}",
+            prompt=f"Tarea prioritaria numero {i} con detalle de ejemplo",
+            priority=(i % 5) + 1,
+            expected_tokens=200 + i * 10,
+        )
+        for i in range(n_calls)
+    ]
+
+
 @pytest.fixture
 def capsule() -> AgentCapsule:
     """AgentCapsule con dispatch mockeado por defecto."""
@@ -290,15 +303,7 @@ class TestAgentCapsule:
         - Se ahorran tokens.
         """
         n_calls = 10
-        calls: list[AgentCall] = [
-            AgentCall(
-                agent=f"agent-{i}",
-                prompt=f"Tarea prioritaria numero {i} con detalle de ejemplo",
-                priority=(i % 5) + 1,
-                expected_tokens=200 + i * 10,
-            )
-            for i in range(n_calls)
-        ]
+        calls = _make_priority_calls(n_calls)
 
         result = capsule.execute(calls, strategy=FusionStrategy.COMPOUND)
 

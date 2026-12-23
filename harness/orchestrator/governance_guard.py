@@ -70,7 +70,9 @@ class PinnedConstraint:
 
 DEFAULT_CONSTRAINTS: list[dict[str, str]] = [
     {"name": "no_except_pass", "rule": "No usar except:pass en produccion", "severity": "high"},
-    {"name": "docstrings_es", "rule": "Docstrings en ES-UTF8 obligatorios en toda funcion/clase publica", "severity": "high"},
+    {"name": "docstrings_es",
+     "rule": "Docstrings en ES-UTF8 obligatorios en toda funcion/clase publica",
+     "severity": "high"},
     {"name": "error_what_why_where", "rule": "Errores con WHAT+WHY+WHERE en todos los except", "severity": "high"},
     {"name": "no_eval_exec", "rule": "No usar eval/exec en produccion por riesgo de injection", "severity": "critical"},
     {"name": "no_print_debug", "rule": "No usar print para debug en produccion, usar logger", "severity": "medium"},
@@ -256,42 +258,43 @@ class GovernanceGuard:
             List[str]: Violaciones encontradas para este constraint.
         """
         patterns = VIOLATION_PATTERS.get(constraint.name, [])
-        found: list[str] = []
-
-        if constraint.name == "no_except_pass":
-            # Verificacion especifica para except:pass
-            if self._has_except_pass(code):
-                found.append(f"[{constraint.severity}] {constraint.rule}")
-
-        elif constraint.name == "no_eval_exec":
-            # Verificacion de eval/exec
-            for pattern in patterns:
-                if re.search(pattern, code):
-                    found.append(f"[{constraint.severity}] {constraint.rule}")
-                    break
-
-        elif constraint.name == "docstrings_es":
-            # Verificacion superficial de docstrings en funciones/clases
-            violations = self._check_docstrings_es(code)
-            if violations:
-                found.append(f"[{constraint.severity}] {constraint.rule} ({violations})")
-
-        elif constraint.name == "error_what_why_where":
-            # Verificacion de estructura en except
-            if self._has_bare_except(code):
-                found.append(f"[{constraint.severity}] {constraint.rule}")
-
-        elif constraint.name == "no_print_debug":
-            for pattern in patterns:
-                if re.search(pattern, code):
-                    found.append(f"[{constraint.severity}] {constraint.rule}")
-                    break
-
+        found = self._find_violations(code, constraint, patterns)
         # Registrar en audit log si hay violaciones
         if found:
             self._audit_log.append(f"VIOLATION {constraint.name}: {len(found)} hit(s)")
-
         return found
+
+    def _find_violations(
+        self, code: str, constraint: PinnedConstraint, patterns: list[str],
+    ) -> list[str]:
+        """Aplica la verificacion especifica del constraint sobre el codigo.
+
+        Args:
+            code: Codigo fuente a verificar.
+            constraint: Constraint a aplicar.
+            patterns: Patrones regex asociados al constraint.
+
+        Returns:
+            Lista de mensajes de violacion (vacia si no hay hallazgos).
+        """
+        message = f"[{constraint.severity}] {constraint.rule}"
+        if constraint.name == "no_except_pass":
+            return [message] if self._has_except_pass(code) else []
+        if constraint.name == "no_eval_exec":
+            return [message] if self._matches_any(patterns, code) else []
+        if constraint.name == "docstrings_es":
+            violations = self._check_docstrings_es(code)
+            return [f"{message} ({violations})"] if violations else []
+        if constraint.name == "error_what_why_where":
+            return [message] if self._has_bare_except(code) else []
+        if constraint.name == "no_print_debug":
+            return [message] if self._matches_any(patterns, code) else []
+        return []
+
+    @staticmethod
+    def _matches_any(patterns: list[str], code: str) -> bool:
+        """Indica si algun patron regex hace match en el codigo."""
+        return any(re.search(pattern, code) for pattern in patterns)
 
     # ------------------------------------------------------------------
     # Metodos auxiliares de deteccion

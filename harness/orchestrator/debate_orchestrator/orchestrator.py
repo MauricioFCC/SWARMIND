@@ -74,9 +74,7 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         # Registry de fallos para drenar debates sin consenso
         # (failure distillation)
         self._failure_registry = (
-            failure_registry
-            if failure_registry is not None
-            else _default_failure_registry
+            failure_registry if failure_registry is not None else _default_failure_registry
         )
 
     def debate(
@@ -104,32 +102,40 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         Raises:
             ValueError: If the task is empty or fewer than 2 agents provided.
         """
-        # --- Validation ---
-        if not task or not task.strip():
-            raise ValueError("Debate task cannot be empty.")
-        if not agents or len(agents) < 2:
-            raise ValueError("Debate requires at least 2 agents.")
+        return self._run_debate(task, agents, strategy, max_rounds, dispatch_fn)
 
+    def _run_debate(
+        self,
+        task: str,
+        agents: list[str],
+        strategy: DebateStrategy,
+        max_rounds: int,
+        dispatch_fn: DispatchFn | None,
+    ) -> DebateResult:
+        """Ejecuta el debate sincrono con validacion, logging y drenaje.
+
+        Args:
+            task, agents, strategy, max_rounds, dispatch_fn: datos del debate.
+        """
+        _validate_debate_inputs(task, agents)
         effective_agents = list(agents)
         effective_fn = dispatch_fn or self._default_dispatch
-
         session_id = str(uuid.uuid4())[:8]
-
-        # Log debate start via AgentBus
         self._log_debate_start(session_id, task, strategy, effective_agents)
-
-        # --- Strategy dispatch ---
         result = self._dispatch_strategy(
             task, effective_agents, strategy, max_rounds, effective_fn, session_id,
         )
+        return self._record_debate_result(result)
 
-        # Log debate result
+    def _record_debate_result(self, result: DebateResult) -> DebateResult:
+        """Registra resultado del debate y drena fallos sin consenso.
+
+        Returns:
+            El mismo result tras el logging y drenaje.
+        """
         self._log_debate_result(result)
-
-        # Failure distillation: drenar debates sin consenso
         if result.agent_agreement < NO_CONSENSUS_AGREEMENT_THRESHOLD:
             self._drain_debate_failure_to_registry(result)
-
         return result
 
     async def debate_async(
@@ -141,63 +147,67 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         dispatch_fn: DispatchFn | None = None,
         convergence_threshold: float = CONVERGENCE_THRESHOLD,
     ) -> DebateResult:
-        """
-        Ejecuta un debate multi-agente por la ruta asincrona.
-
-        Para ``CONSENSUS`` usa la estrategia paralela
-        (``_execute_consensus_async``, PaCoRe: latencia O(n) -> O(1)). Para
-        ``CRITIQUE``/``DELIBERATION`` delega en la ruta sincrona via
-        ``asyncio.to_thread`` (su logica es inherentemente secuencial).
-        Comparte validacion, logging y failure distillation con ``debate``
-        (ruta sync, que permanece sin cambios).
+        """Ejecuta un debate multi-agente por la ruta asincrona.
 
         Args:
             task: Tarea o pregunta a debatir.
             agents: Nombres de agentes (minimo 2).
             strategy: Estrategia de debate a usar.
             max_rounds: Maximo de rondas de debate.
-            dispatch_fn: Callable ``(agent, task, context) -> str``. Si se
-                omite, se usa ``_default_dispatch``.
-            convergence_threshold: Umbral de convergencia para el consenso
-                async (solo aplica a ``CONSENSUS``).
+            dispatch_fn: Callable de dispatch opcional.
+            convergence_threshold: Umbral de convergencia (CONSENSUS).
 
         Returns:
-            DebateResult con la respuesta final y el historial del debate.
+            DebateResult con la respuesta final y el historial.
 
         Raises:
             ValueError: Si la tarea esta vacia o hay menos de 2 agentes.
         """
-        # --- Validation ---
-        if not task or not task.strip():
-            raise ValueError("Debate task cannot be empty.")
-        if not agents or len(agents) < 2:
-            raise ValueError("Debate requires at least 2 agents.")
+        _validate_debate_inputs(task, agents)
+        return await self._run_debate_async(
+            task, agents, strategy, max_rounds, dispatch_fn, convergence_threshold
+        )
 
+    async def _run_debate_async(
+        self,
+        task: str,
+        agents: list[str],
+        strategy: DebateStrategy,
+        max_rounds: int,
+        dispatch_fn: DispatchFn | None,
+        convergence_threshold: float,
+    ) -> DebateResult:
+        """Ejecuta la ruta async con logging y drenaje del debate."""
         effective_agents = list(agents)
         effective_fn = dispatch_fn or self._default_dispatch
         session_id = str(uuid.uuid4())[:8]
-
         self._log_debate_start(session_id, task, strategy, effective_agents)
+        result = await self._run_async_strategy(
+            task, effective_agents, strategy, max_rounds, effective_fn,
+            session_id, convergence_threshold,
+        )
+        return self._record_debate_result(result)
 
-        # --- Strategy dispatch (async) ---
+    async def _run_async_strategy(
+        self,
+        task: str,
+        agents: list[str],
+        strategy: DebateStrategy,
+        max_rounds: int,
+        dispatch_fn: DispatchFn,
+        session_id: str,
+        convergence_threshold: float,
+    ) -> DebateResult:
+        """Ejecuta la estrategia async (consenso paralelo o thread)."""
         if strategy == DebateStrategy.CONSENSUS:
-            result = await self._execute_consensus_async(
-                task, effective_agents, max_rounds, effective_fn, session_id,
+            return await self._execute_consensus_async(
+                task, agents, max_rounds, dispatch_fn, session_id,
                 convergence_threshold=convergence_threshold,
             )
-        else:
-            result = await asyncio.to_thread(
-                self._dispatch_strategy,
-                task, effective_agents, strategy, max_rounds, effective_fn, session_id,
-            )
-
-        self._log_debate_result(result)
-
-        # Failure distillation: drenar debates sin consenso
-        if result.agent_agreement < NO_CONSENSUS_AGREEMENT_THRESHOLD:
-            self._drain_debate_failure_to_registry(result)
-
-        return result
+        return await asyncio.to_thread(
+            self._dispatch_strategy,
+            task, agents, strategy, max_rounds, dispatch_fn, session_id,
+        )
 
     def _dispatch_strategy(
         self,
@@ -225,19 +235,39 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         Raises:
             ValueError: Si la estrategia no es conocida.
         """
-        if strategy == DebateStrategy.CONSENSUS:
-            return self._execute_consensus(
-                task, agents, max_rounds, dispatch_fn, session_id,
-            )
-        if strategy == DebateStrategy.CRITIQUE:
-            return self._execute_critique(
-                task, agents, max_rounds, dispatch_fn, session_id,
-            )
-        if strategy == DebateStrategy.DELIBERATION:
-            return self._execute_deliberation(
-                task, agents, max_rounds, dispatch_fn, session_id,
-            )
-        raise ValueError(f"Unknown debate strategy: {strategy}")
+        return self._run_strategy(
+            strategy, task, agents, max_rounds, dispatch_fn, session_id
+        )
+
+    def _run_strategy(
+        self,
+        strategy: DebateStrategy,
+        task: str,
+        agents: list[str],
+        max_rounds: int,
+        dispatch_fn: DispatchFn,
+        session_id: str,
+    ) -> DebateResult:
+        """Ejecuta la estrategia seleccionada o falla si es desconocida.
+
+        Args:
+            strategy, task, agents, max_rounds, dispatch_fn, session_id:
+                contexto de la ronda.
+
+        Returns:
+            DebateResult de la estrategia seleccionada.
+
+        Raises:
+            ValueError: Si la estrategia no es conocida.
+        """
+        dispatch = {
+            DebateStrategy.CONSENSUS: self._execute_consensus,
+            DebateStrategy.CRITIQUE: self._execute_critique,
+            DebateStrategy.DELIBERATION: self._execute_deliberation,
+        }.get(strategy)
+        if dispatch is None:
+            raise ValueError(f"Unknown debate strategy: {strategy}")
+        return dispatch(task, agents, max_rounds, dispatch_fn, session_id)
 
     def _drain_debate_failure_to_registry(self, result: DebateResult) -> None:
         """Drena un debate sin consenso al FailureRegistry central.
@@ -258,34 +288,52 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         agents = result.metadata.get("agents", [])
         agents_text = ", ".join(str(a) for a in agents) or "(desconocidos)"
         try:
-            self._failure_registry.record(
-                task=result.task,
-                failure_type=FailureType.RUNTIME,
-                error_msg=(
-                    f"Debate sin consenso: strategy="
-                    f"'{result.strategy.value}' agents=[{agents_text}] "
-                    f"agent_agreement={result.agent_agreement:.2f}"
-                ),
-                root_cause=(
-                    f"Los agentes [{agents_text}] no alcanzaron consenso en la "
-                    f"tarea '{result.task[:80]}' con estrategia "
-                    f"'{result.strategy.value}': agent_agreement="
-                    f"{result.agent_agreement:.2f} < "
-                    f"{NO_CONSENSUS_AGREEMENT_THRESHOLD}"
-                ),
-                resolution="pending",
-                severity=Severity.MEDIUM,
-                function_name="DebateOrchestrator.debate",
-                tags=("debate", result.strategy.value),
-            )
+            self._record_debate_failure(result, agents_text)
         except OSError as exc:
-            logger.warning(
-                "WHAT=no se pudo persistir el fallo de debate en "
-                "FailureRegistry WHY=%s WHERE=DebateOrchestrator."
-                "_drain_debate_failure_to_registry (el resultado del debate "
-                "se devolvio igual; el drain es best-effort)",
-                exc,
-            )
+            self._log_drain_failure(exc)
+
+    def _record_debate_failure(self, result: DebateResult, agents_text: str) -> None:
+        """Registra en FailureRegistry un debate sin consenso.
+
+        Args:
+            result: Resultado del debate sin consenso.
+            agents_text: Agentes participantes en texto legible.
+        """
+        self._failure_registry.record(
+            task=result.task,
+            failure_type=FailureType.RUNTIME,
+            error_msg=(
+                f"Debate sin consenso: strategy="
+                f"'{result.strategy.value}' agents=[{agents_text}] "
+                f"agent_agreement={result.agent_agreement:.2f}"
+            ),
+            root_cause=(
+                f"Los agentes [{agents_text}] no alcanzaron consenso en la "
+                f"tarea '{result.task[:80]}' con estrategia "
+                f"'{result.strategy.value}': agent_agreement="
+                f"{result.agent_agreement:.2f} < "
+                f"{NO_CONSENSUS_AGREEMENT_THRESHOLD}"
+            ),
+            resolution="pending",
+            severity=Severity.MEDIUM,
+            function_name="DebateOrchestrator.debate",
+            tags=("debate", result.strategy.value),
+        )
+
+    @staticmethod
+    def _log_drain_failure(exc: OSError) -> None:
+        """Registra warning si falla la persistencia del fallo de debate.
+
+        Args:
+            exc: Excepcion OSError capturada del registry.
+        """
+        logger.warning(
+            "WHAT=no se pudo persistir el fallo de debate en "
+            "FailureRegistry WHY=%s WHERE=DebateOrchestrator."
+            "_drain_debate_failure_to_registry (el resultado del debate "
+            "se devolvio igual; el drain es best-effort)",
+            exc,
+        )
 
     @staticmethod
     def consolidate(result: DebateResult) -> str:
@@ -309,53 +357,9 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
         method. It produces a templated response based on the agent name.
         """
         phase = context.get("phase", "unknown")
-        templates = {
-            "builder": (
-                f"[Builder] Analisis de implementacion para: {task[:80]}.\n"
-                f"Propongo una solucion modular con alta cohesion y bajo "
-                f"acoplamiento, priorizando rendimiento y mantenibilidad."
-            ),
-            "scientist": (
-                f"[Scientist] Analisis de investigacion para: {task[:80]}.\n"
-                f"Revision de literatura y mejores practicas. "
-                f"Recomiendo evaluar multiples alternativas antes de decidir."
-            ),
-            "guardian": (
-                f"[Guardian] Revision de calidad para: {task[:80]}.\n"
-                f"Verificando cobertura de tests, seguridad OWASP, "
-                f"y documentacion completa."
-            ),
-            "coordinator": (
-                f"[Coordinator] Facilitacion del debate para: {task[:80]}.\n"
-                f"Coordinando perspectivas de todos los agentes para "
-                f"consolidar una decision final."
-            ),
-        }
-
+        templates = _default_templates(task)
         base = templates.get(agent, f"[{agent}] Respondiendo a: {task[:80]}.")
-        if phase == "conference_vote":
-            other = context.get("other_answers", {})
-            other_summary = "; ".join(
-                f"{a}: {o[:60]}..." for a, o in other.items()
-            )
-            base += f"\nVoto tras revisar otros: {other_summary}"
-        elif phase == "critique":
-            context.get("answer_to_review", "")
-            base += (
-                "\nCritica a la respuesta propuesta:\n"
-                "- Puntos fuertes: enfoque estructurado.\n"
-                "- Areas de mejora: considerar mas casos borde, "
-                "agregar metricas de validacion."
-            )
-        elif phase == "refinement":
-            critique_text = context.get("critique", "")
-            base += (
-                f"\nRefinamiento incorporando critica:\n"
-                f"{critique_text[:100]}... "
-                f"Mejoras aplicadas al diseno original."
-            )
-
-        return base
+        return _apply_phase_suffix(base, phase, context)
 
     def _log_debate_start(
         self,
@@ -424,3 +428,73 @@ class DebateOrchestrator(_StrategiesMixin, _AggregationMixin):
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("Debate result log non-fatal: %s", exc)
+
+
+def _validate_debate_inputs(task: str, agents: list[str]) -> None:
+    """Valida tarea no vacia y al menos dos agentes.
+
+    Args:
+        task: Tarea o pregunta; agents: nombres de agentes.
+
+    Raises:
+        ValueError: Si la tarea esta vacia o hay menos de 2 agentes.
+    """
+    if not task or not task.strip():
+        raise ValueError("Debate task cannot be empty.")
+    if not agents or len(agents) < 2:
+        raise ValueError("Debate requires at least 2 agents.")
+
+
+def _default_templates(task: str) -> dict[str, str]:
+    """Plantillas de respuesta por agente para el dispatch por defecto."""
+    return {
+        "builder": (
+            f"[Builder] Analisis de implementacion para: {task[:80]}.\n"
+            f"Propongo una solucion modular con alta cohesion y bajo "
+            f"acoplamiento, priorizando rendimiento y mantenibilidad."
+        ),
+        "scientist": (
+            f"[Scientist] Analisis de investigacion para: {task[:80]}.\n"
+            f"Revision de literatura y mejores practicas. "
+            f"Recomiendo evaluar multiples alternativas antes de decidir."
+        ),
+        "guardian": (
+            f"[Guardian] Revision de calidad para: {task[:80]}.\n"
+            f"Verificando cobertura de tests, seguridad OWASP, "
+            f"y documentacion completa."
+        ),
+        "coordinator": (
+            f"[Coordinator] Facilitacion del debate para: {task[:80]}.\n"
+            f"Coordinando perspectivas de todos los agentes para "
+            f"consolidar una decision final."
+        ),
+    }
+
+
+def _apply_phase_suffix(base: str, phase: str, context: dict[str, Any]) -> str:
+    """Agrega al texto base el sufijo de la fase del debate.
+
+    Args:
+        base: Respuesta base; phase: fase; context: contexto de la fase.
+    """
+    suffix = ""
+    if phase == "conference_vote":
+        other = context.get("other_answers", {})
+        other_summary = "; ".join(f"{a}: {o[:60]}..." for a, o in other.items())
+        suffix = f"\nVoto tras revisar otros: {other_summary}"
+    elif phase == "critique":
+        context.get("answer_to_review", "")
+        suffix = (
+            "\nCritica a la respuesta propuesta:\n"
+            "- Puntos fuertes: enfoque estructurado.\n"
+            "- Areas de mejora: considerar mas casos borde, "
+            "agregar metricas de validacion."
+        )
+    elif phase == "refinement":
+        critique_text = context.get("critique", "")
+        suffix = (
+            f"\nRefinamiento incorporando critica:\n"
+            f"{critique_text[:100]}... "
+            "Mejoras aplicadas al diseno original."
+        )
+    return base + suffix

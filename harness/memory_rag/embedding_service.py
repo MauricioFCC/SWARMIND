@@ -190,79 +190,105 @@ class BatchedEmbeddingService:
         """Background loop: acumula requests, batch-ea, resuelve futures."""
         while self._running:
             batch: list[tuple[str, str]] = []
+            first = await self._get_first_batch_item()
+            if first is None:
+                continue
+            batch.append(first)
+            deadline = time.monotonic() + self._batch_window
+            await self._fill_batch(batch, deadline)
+            if not batch:
+                continue
+            self._process_batch(batch)
 
-            # Esperar primer item
+    async def _get_first_batch_item(self) -> tuple[str, str] | None:
+        """Espera el primer item del batch; None si hubo timeout o error.
+
+        Returns:
+            Tupla (key, texto) o None para reintentar la espera.
+        """
+        try:
+            key, text = await asyncio.wait_for(
+                self._queue.get(), timeout=self._batch_window * 2
+            )
+            return key, text
+        except TimeoutError as exc:
+            logger.debug(
+                "embedding_service: WHAT=timeout esperando request; WHY=%s; "
+                "WHERE=_batch_loop",
+                exc,
+            )
+            return None
+        except Exception as _exc:  # noqa: BLE001
+            logger.warning("embedding_service: %s", _exc)
+            return None
+
+    async def _fill_batch(self, batch: list[tuple[str, str]], deadline: float) -> None:
+        """Acumula items adicionales durante la ventana del batch.
+
+        Args:
+            batch: Lista mutable de items ya acumulados.
+            deadline: Instante monotonic de cierre de la ventana.
+        """
+        while time.monotonic() < deadline and len(batch) < self._max_batch_size:
             try:
-                key, text = await asyncio.wait_for(
-                    self._queue.get(), timeout=self._batch_window * 2
-                )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                key, text = await asyncio.wait_for(self._queue.get(), timeout=remaining)
                 batch.append((key, text))
-            except TimeoutError as exc:
-                # No hay requests pendientes, seguir esperando
+            except (TimeoutError, asyncio.CancelledError) as exc:
                 logger.debug(
-                    "embedding_service: WHAT=timeout esperando request; WHY=%s; "
+                    "embedding_service: WHAT=ventana de batch cerrada; WHY=%s; "
                     "WHERE=_batch_loop",
                     exc,
                 )
-                continue
+                break
             except Exception as _exc:  # noqa: BLE001
                 logger.warning("embedding_service: %s", _exc)
                 continue
 
-            # Acumular mas items durante la ventana de batch
-            deadline = time.monotonic() + self._batch_window
-            while time.monotonic() < deadline and len(batch) < self._max_batch_size:
-                try:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    key, text = await asyncio.wait_for(
-                        self._queue.get(), timeout=remaining
-                    )
-                    batch.append((key, text))
-                except (TimeoutError, asyncio.CancelledError) as exc:
-                    logger.debug(
-                        "embedding_service: WHAT=ventana de batch cerrada; WHY=%s; "
-                        "WHERE=_batch_loop",
-                        exc,
-                    )
-                    break
-                except Exception as _exc:  # noqa: BLE001
-                    logger.warning("embedding_service: %s", _exc)
-                    continue
+    def _process_batch(self, batch: list[tuple[str, str]]) -> None:
+        """Procesa un batch: embeddings, resolucion de futures y stats.
 
-            if not batch:
-                continue
+        Args:
+            batch: Items (key, texto) acumulados en la ventana.
+        """
+        self._stats["batches"] += 1
+        start = time.perf_counter()
+        try:
+            texts = [t for _, t in batch]
+            embeddings = self.embed_batch_sync(texts)
+            for (key, _), emb in zip(batch, embeddings):
+                self._resolve_pending(key, result=emb)
+            elapsed = (time.perf_counter() - start) * 1000
+            self._stats["total_time_ms"] += elapsed
+            logger.debug(
+                "Batch %d: %d texts in %.1fms",
+                self._stats["batches"], len(batch), elapsed,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Batch processing failed: %s", exc)
+            self._stats["errors"] += len(batch)
+            for key, _ in batch:
+                self._resolve_pending(key, error=exc)
 
-            # Procesar batch
-            self._stats["batches"] += 1
-            start = time.perf_counter()
+    def _resolve_pending(
+        self, key: str, result: Any = None, error: BaseException | None = None
+    ) -> None:
+        """Resuelve con resultado o excepcion el future pendiente de un item.
 
-            try:
-                texts = [t for _, t in batch]
-                embeddings = self.embed_batch_sync(texts)
-
-                # Resolver futures
-                for (key, _), emb in zip(batch, embeddings):
-                    future = self._pending.pop(key, None)
-                    if future is not None and not future.done():
-                        future.set_result(emb)
-
-                elapsed = (time.perf_counter() - start) * 1000
-                self._stats["total_time_ms"] += elapsed
-                logger.debug(
-                    "Batch %d: %d texts in %.1fms",
-                    self._stats["batches"], len(batch), elapsed,
-                )
-
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Batch processing failed: %s", exc)
-                self._stats["errors"] += len(batch)
-                # Resolver con error
-                for key, _ in batch:
-                    future = self._pending.pop(key, None)
-                    if future is not None and not future.done():
-                        future.set_exception(exc)
+        Args:
+            key: Clave del request pendiente.
+            result: Resultado a asignar cuando no hay error.
+            error: Excepcion a propagar, si existe.
+        """
+        future = self._pending.pop(key, None)
+        if future is None or future.done():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(result)
 
     # ------------------------------------------------------------------
     # Internal: Model management

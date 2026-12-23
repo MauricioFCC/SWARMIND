@@ -11,6 +11,72 @@ from harness.memory_rag.lance_vector_store import LanceVectorStore
 from harness.orchestrator.task_orchestrator import TaskOrchestrator
 
 
+async def _wait_for_ready_requests(bus, channel: str, ready_agents: set[str]) -> list[dict]:
+    """Espera hasta 2s a que el bus entregue requests a todos los ready."""
+    all_msgs: list[dict] = []
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        all_msgs = bus.get_channel_history(channel)
+        requests = [m for m in all_msgs if m.get("message_type") == "request"]
+        received = {m.get("to_agent") for m in requests}
+        if ready_agents.issubset(received):
+            break
+        await asyncio.sleep(0.05)
+    return all_msgs
+
+
+def _assert_no_generic_request(requests: list[dict]) -> None:
+    """Ningun request debe ser el generico @all."""
+    for msg in requests:
+        assert msg.get("to_agent") != "@all", (
+            f"El mensaje generico @all no debe llegar como request: {msg}"
+        )
+
+
+def _assert_request_subtask(msg: dict, agent: str, plan_subtasks: list) -> None:
+    """Valida que el request tenga SubtaskID parseable y propio del agente."""
+    body = msg.get("message", "")
+    assert body.strip() != "", f"Request vacio a {agent}: {msg}"
+    assert "SubtaskID" in body, f"Request a {agent} sin SubtaskID: {msg}"
+    m = re.search(r"SubtaskID:\s*(\S+)", body)
+    assert m, f"Request a {agent} sin SubtaskID parseable: {msg}"
+    subtask = next(
+        (st for st in plan_subtasks if st.id == m.group(1)),
+        None,
+    )
+    assert subtask is not None, (
+        f"Request a {agent} referencia SubtaskID inexistente "
+        f"{m.group(1)!r}: {msg}"
+    )
+    assert subtask.agent == agent.lstrip("@"), (
+        f"Request a {agent} referencia la subtask del agente "
+        f"{subtask.agent} (deberia ser propia): {msg}"
+    )
+
+
+def _assert_ready_agent_requests(
+    requests: list[dict], ready_agents: set[str], plan_subtasks: list
+) -> None:
+    """Cada agente ready recibe >=1 request propio con SU SubtaskID."""
+    for agent in sorted(ready_agents):
+        agent_requests = [m for m in requests if m.get("to_agent") == agent]
+        assert agent_requests, (
+            f"Agente {agent} (ready) no recibio ningun request: {requests}"
+        )
+        for msg in agent_requests:
+            _assert_request_subtask(msg, agent, plan_subtasks)
+
+
+def _assert_idle_agents_no_request(requests: list[dict], idle_agents: set[str]) -> None:
+    """Agentes sin trabajo en el nivel actual jamas reciben request."""
+    for agent in sorted(idle_agents):
+        idle_requests = [m for m in requests if m.get("to_agent") == agent]
+        assert not idle_requests, (
+            f"Agente {agent} sin trabajo en el nivel actual no deberia "
+            f"recibir request: {idle_requests}"
+        )
+
+
 class TestTaskOrchestrator:
     """Verify the orchestration pipeline."""
 
@@ -191,78 +257,20 @@ class TestTaskOrchestrator:
         channel = f"#session-{session.session_id}"
         agents = sorted({f"@{st.agent}" for st in session.plan.subtasks})
         assert agents, "El plan no define agentes"
-
-        # Agentes con subtask "ready" en el nivel actual: el source
-        # (_broadcast_plan_async) solo envia 'request' a estos; el resto recibe
-        # 'notification' ("Asignado al plan..."). current_level == next_level.
         ready_agents = {f"@{item['agent']}" for item in result.current_level}
         assert ready_agents, (
             f"El nivel actual no despacha a ningun agente: {result.current_level}"
         )
         idle_agents = set(agents) - ready_agents
 
-        # Poll determinista (~50ms x hasta 2s): esperar el broadcast async en el
-        # historial del canal. Si el bus nunca entrega los requests, el test FALLA.
-        all_msgs: list[dict] = []
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            all_msgs = bus.get_channel_history(channel)
-            requests = [m for m in all_msgs if m.get("message_type") == "request"]
-            received = {m.get("to_agent") for m in requests}
-            if ready_agents.issubset(received):
-                break
-            await asyncio.sleep(0.05)
-
+        all_msgs = await _wait_for_ready_requests(bus, channel, ready_agents)
         requests = [m for m in all_msgs if m.get("message_type") == "request"]
-        # Assert incondicional: sin mensajes el test falla (nada de if agent_msgs:)
         assert requests, (
             f"El bus no emitio ningun mensaje 'request' en {channel}: {all_msgs}"
         )
-
-        # 1) El generico @all jamas llega como 'request' (el source lo publica
-        #    como 'notification' con "NUEVO PLAN"; el request lleva "TU TAREA").
-        for msg in requests:
-            assert msg.get("to_agent") != "@all", (
-                f"El mensaje generico @all no debe llegar como request: {msg}"
-            )
-
-        # 2) Cada agente ready recibe >= 1 request propio con SU SubtaskID.
-        #    Contrato ASCII estable del source (_broadcast_plan_async):
-        #    "🎯 TU TAREA: {desc}\nOutput: {out}\nSubtaskID: {id}\nPlan: {sid}".
-        for agent in sorted(ready_agents):
-            agent_requests = [m for m in requests if m.get("to_agent") == agent]
-            assert agent_requests, (
-                f"Agente {agent} (ready) no recibio ningun request: {requests}"
-            )
-            for msg in agent_requests:
-                body = msg.get("message", "")
-                assert body.strip() != "", f"Request vacio a {agent}: {msg}"
-                assert "SubtaskID" in body, f"Request a {agent} sin SubtaskID: {msg}"
-                # El SubtaskID del request debe existir en el plan y pertenecer
-                # al agente destinatario (no a otro agente del plan).
-                m = re.search(r"SubtaskID:\s*(\S+)", body)
-                assert m, f"Request a {agent} sin SubtaskID parseable: {msg}"
-                subtask = next(
-                    (st for st in session.plan.subtasks if st.id == m.group(1)),
-                    None,
-                )
-                assert subtask is not None, (
-                    f"Request a {agent} referencia SubtaskID inexistente "
-                    f"{m.group(1)!r}: {msg}"
-                )
-                assert subtask.agent == agent.lstrip("@"), (
-                    f"Request a {agent} referencia la subtask del agente "
-                    f"{subtask.agent} (deberia ser propia): {msg}"
-                )
-
-        # 3) Agentes del plan sin trabajo en el nivel actual: jamas 'request'
-        #    (reciben 'notification' "Asignado al plan" y esperan turno).
-        for agent in sorted(idle_agents):
-            idle_requests = [m for m in requests if m.get("to_agent") == agent]
-            assert not idle_requests, (
-                f"Agente {agent} sin trabajo en el nivel actual no deberia "
-                f"recibir request: {idle_requests}"
-            )
+        _assert_no_generic_request(requests)
+        _assert_ready_agent_requests(requests, ready_agents, session.plan.subtasks)
+        _assert_idle_agents_no_request(requests, idle_agents)
 
     @pytest.mark.slow
     @pytest.mark.asyncio

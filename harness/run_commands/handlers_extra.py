@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import harness.run_commands as _rc
 
@@ -57,7 +57,7 @@ def _handle_mcp_skill(cmd: str) -> None:
 
 # ── Evolve ──────────────────────────────────────────────────────────
 
-def _handle_evolve_mutate(store, cmd: str) -> None:
+def _handle_evolve_mutate(store: Any, cmd: str) -> None:
     """Handle ``!evolve mutate @<agent> \"<task>\"``."""
     import shlex
 
@@ -83,14 +83,22 @@ def _handle_evolve_mutate(store, cmd: str) -> None:
         _rc.logger.info(f"  - {m}")
     _rc.logger.info(f"\n[Harness] Evaluando mutantes con tarea: {task_arg[:80]}...")
     scores = evolver.evaluate_mutants(agent_path, mutants, task_arg)
+    _report_mutation_scores(evolver, mutants, scores, agent_arg)
+
+
+def _report_mutation_scores(evolver: Any, mutants: list[str], scores: dict[str, Any], agent_arg: str) -> None:
+    """Registra la tabla de scores y promueve el mejor mutante si aplica."""
     _rc.logger.info("\n[Harness] Resultados de evaluacion:")
     for label, result in sorted(scores.items(), key=lambda x: -x[1].get("score", 0)):
         _rc.logger.info(
-            f"  {label}: tokens={result.get('tokens')} "
-            f"success={result.get('success')} "
-            f"time={result.get('time', 0):.3f}s "
-            f"score={result.get('score', 0):.1f}"
+            f"  {label}: tokens={result.get('tokens')} success={result.get('success')} "
+            f"time={result.get('time', 0):.3f}s score={result.get('score', 0):.1f}"
         )
+    _maybe_promote(evolver, mutants, scores, agent_arg)
+
+
+def _maybe_promote(evolver: Any, mutants: list[str], scores: dict[str, Any], agent_arg: str) -> None:
+    """Promueve el mejor mutante si supera el score del original."""
     best_label = "original"
     best_score = -9999
     for label, result in scores.items():
@@ -110,40 +118,16 @@ def _handle_evolve_mutate(store, cmd: str) -> None:
         _rc.logger.info("[Harness] Original conservado (ningun mutante supero el score original).")
 
 
-def _handle_schedule_add(store, cmd: str) -> None:
+def _handle_schedule_add(store: Any, cmd: str) -> None:
     """Handle ``!schedule add <name> --cron \"<cron>\" --task \"<cmd>\"``."""
     import shlex
 
     from harness.orchestrator.scheduler import Scheduler
     parts = shlex.split(cmd)
     if len(parts) < 5:
-        _rc.logger.info('[Harness] Uso: !schedule add <name> --cron "<cron>" --task "<cmd>"')
-        _rc.logger.info('[Harness]   O: !schedule add <name> --interval "30m" --task "<cmd>"')
-        _rc.logger.info('[Harness]   O: !schedule add <name> --once "ISO" --task "<cmd>"')
+        _log_schedule_usage()
         return
-    name = parts[2]
-    trigger = ""
-    trigger_value = ""
-    command = ""
-    j = 3
-    while j < len(parts):
-        if parts[j] == "--cron" and j + 1 < len(parts):
-            trigger = "cron"
-            trigger_value = parts[j + 1]
-            j += 2
-        elif parts[j] == "--interval" and j + 1 < len(parts):
-            trigger = "interval"
-            trigger_value = parts[j + 1]
-            j += 2
-        elif parts[j] == "--once" and j + 1 < len(parts):
-            trigger = "once"
-            trigger_value = parts[j + 1]
-            j += 2
-        elif parts[j] == "--task" and j + 1 < len(parts):
-            command = parts[j + 1]
-            j += 2
-        else:
-            j += 1
+    name, trigger, trigger_value, command = _parse_schedule_flags(parts)
     if not trigger or not command:
         _rc.logger.info("[Harness] Error: se requiere --cron/--interval/--once y --task")
         return
@@ -152,7 +136,34 @@ def _handle_schedule_add(store, cmd: str) -> None:
     _rc.logger.info(f"[Harness] Job programado: {job.name} ({job.trigger}: {job.trigger_value})")
 
 
-def _handle_schedule_list(store) -> None:
+def _log_schedule_usage() -> None:
+    """Muestra la ayuda de uso de ``!schedule add``."""
+    _rc.logger.info('[Harness] Uso: !schedule add <name> --cron "<cron>" --task "<cmd>"')
+    _rc.logger.info('[Harness]   O: !schedule add <name> --interval "30m" --task "<cmd>"')
+    _rc.logger.info('[Harness]   O: !schedule add <name> --once "ISO" --task "<cmd>"')
+
+
+def _parse_schedule_flags(parts: list[str]) -> tuple[str, str, str, str]:
+    """Parsea nombre, trigger, valor y comando de ``!schedule add``."""
+    name = parts[2]
+    trigger = ""
+    trigger_value = ""
+    command = ""
+    j = 3
+    while j < len(parts):
+        if parts[j] in ("--cron", "--interval", "--once") and j + 1 < len(parts):
+            trigger = parts[j][2:]
+            trigger_value = parts[j + 1]
+            j += 2
+        elif parts[j] == "--task" and j + 1 < len(parts):
+            command = parts[j + 1]
+            j += 2
+        else:
+            j += 1
+    return name, trigger, trigger_value, command
+
+
+def _handle_schedule_list(store: Any) -> None:
     """Handle ``!schedule list``."""
     from harness.orchestrator.scheduler import Scheduler
     scheduler = Scheduler(vector_store=store)
@@ -186,7 +197,7 @@ def _local_backend_available() -> bool:
         return False
 
 
-def _cloud_skip_reason(policy, force_cloud: bool, backend_available: bool) -> str:
+def _cloud_skip_reason(policy: Any, force_cloud: bool, backend_available: bool) -> str:
     """Motivo legible de por que se paga cloud (orden de precedencia).
 
     Args:
@@ -206,7 +217,7 @@ def _cloud_skip_reason(policy, force_cloud: bool, backend_available: bool) -> st
     return "sin destino local"
 
 
-def _route_local_tier(task: str, target_agent: str, router) -> str:
+def _route_local_tier(task: str, target_agent: str, router: Any) -> str:
     """Resuelve el tier local; frontier-only paga cloud como oraculo.
 
     Args:
@@ -222,31 +233,38 @@ def _route_local_tier(task: str, target_agent: str, router) -> str:
 
     client = OllamaClient()
     if client.is_available():
-        # Delegacion local 5-tier por capacidad (fast/quality/coding/
-        # embedding/vision). Tareas FRONTIER_ONLY (diseno/arquitectura/
-        # planning/sintesis/razonamiento/audit) NO se delegan: tier None.
-        tiers = OllamaTierRouter(client)
-        tier = tiers.tier_for_task(task)
-        if tier is None:
-            _rc.logger.info(
-                f"[ROUTER] @{target_agent} → oraculo cloud (frontier-only: "
-                "diseno/planning/sintesis/razonamiento/audit no se delegan; "
-                "cloud de minima intervencion, TKN justificado)"
-            )
-            return "cloud"
-        model = tiers.model_for(tier)
+        return _route_with_tiers(client, task, target_agent, OllamaTierRouter)
+    _log_ollama_unavailable(router)
+    return "local"
+
+
+def _route_with_tiers(client: Any, task: str, target_agent: str, tier_cls: Any) -> str:
+    """Resuelve tier local; tareas FRONTIER_ONLY pagan cloud como oraculo."""
+    tiers = tier_cls(client)
+    tier = tiers.tier_for_task(task)
+    if tier is None:
         _rc.logger.info(
-            f"[ROUTER] @{target_agent} → local tier={tier.value} model={model} "
-            f"(keep_alive {tiers.model_for(tier)})"
+            f"[ROUTER] @{target_agent} → oraculo cloud (frontier-only: "
+            "diseno/planning/sintesis/razonamiento/audit no se delegan; "
+            "cloud de minima intervencion, TKN justificado)"
         )
-        return "local"
+        return "cloud"
+    model = tiers.model_for(tier)
+    _rc.logger.info(
+        f"[ROUTER] @{target_agent} → local tier={tier.value} model={model} "
+        f"(keep_alive {tiers.model_for(tier)})"
+    )
+    return "local"
+
+
+def _log_ollama_unavailable(router: Any) -> None:
+    """Registra las advertencias cuando Ollama no esta disponible."""
     _rc.logger.info("[ROUTER] ⚠️  Ollama no detectado. Modelo local no disponible.")
     if router.config.get("local", {}).get("fallback_to_cloud", True):
         _rc.logger.info("[ROUTER] ⚠️  Fallback a cloud automatico activado.")
     else:
         _rc.logger.info("[ROUTER] 💡 Instala Ollama: https://ollama.com")
         _rc.logger.info("[ROUTER] 💡 O usa --force-cloud para modo cloud")
-    return "local"
 
 
 def _apply_model_routing(task: str, target_agent: str, force_cloud: bool = False) -> str:
@@ -271,10 +289,13 @@ def _apply_model_routing(task: str, target_agent: str, force_cloud: bool = False
         reason = _cloud_skip_reason(policy, force_cloud, backend_available)
         _rc.logger.info(f"[ROUTER] @{target_agent} → cloud ({reason})")
         return "cloud"
+    return _route_with_router(ModelRouter(), task, target_agent)
 
-    router = ModelRouter()
+
+def _route_with_router(router: Any, task: str, target_agent: str) -> str:
+    """Ejecuta el routing con ``ModelRouter`` y loggea la decision."""
     decision = router.route(task, target_agent)
-    source = decision.source
+    source = cast(str, decision.source)
     _rc.logger.info(
         f"[ROUTER] @{target_agent} → {source} "
         f"({decision.suggested_provider or 'n/a'}/{decision.model}) "
@@ -287,7 +308,7 @@ def _apply_model_routing(task: str, target_agent: str, force_cloud: bool = False
 
 # ── HITL Guard ─────────────────────────────────────────────────────
 
-def _check_hitl(action: str, agent_role: str, guard) -> bool:
+def _check_hitl(action: str, agent_role: str, guard: Any) -> bool:
     """Check if an action needs human approval and handle it.
 
     Returns True if action is approved/safe, False if blocked.
@@ -304,7 +325,7 @@ def _check_hitl(action: str, agent_role: str, guard) -> bool:
 
 # ── Watch mode helpers ──────────────────────────────────────────────
 
-def _get_files_to_watch(harness_root: Path) -> dict:
+def _get_files_to_watch(harness_root: Path) -> dict[str, float]:
     """Get file modification times for harness/ and .opencode/."""
     snapshots = {}
     watch_dirs = [harness_root, harness_root.parent / ".opencode"]
@@ -336,90 +357,97 @@ def _get_files_to_watch(harness_root: Path) -> dict:
 
 def _handle_watch_mode(harness_root: Path) -> None:
     """Handle --watch flag - monitors harness/ and .opencode/ for changes."""
-    import time as _time
-    from datetime import datetime as _datetime
-
-    from harness.cli_common import get_project_root
-
     _rc.logger.info("[Harness] Watch mode activado - monitoreando:")
     _rc.logger.info("  - %s", harness_root)
     _rc.logger.info("  - %s", harness_root.parent / ".opencode")
     _rc.logger.info("  Excluyendo: harness/db/, __pycache__/, .git/")
     _rc.logger.info("")
-
     eoi_script = harness_root / "scripts" / "end_of_iteration.py"
     if not eoi_script.exists():
         _rc._safe_print(f"    {_rc._err('[ERROR]')} No se encontro: %s", eoi_script)
         return
-
     last_snapshot = _rc._get_files_to_watch(harness_root)
-    idle_since: float | None = None
-    debounce_seconds = 3.0
-
     _rc._safe_print(f"  {_rc._cyan('[WATCH]')} Waiting for changes...")
     _rc._safe_print("  Press Ctrl+C to stop.")
     _rc._safe_print()
-
     try:
-        while True:
-            _time.sleep(2)
-            now = _time.time()
-
-            new_snapshot = _rc._get_files_to_watch(harness_root)
-            changed_files = []
-
-            for fpath, mtime in new_snapshot.items():
-                old_mtime = last_snapshot.get(fpath)
-                if old_mtime is None or mtime > old_mtime:
-                    changed_files.append(fpath)
-
-            for fpath in last_snapshot:
-                if fpath not in new_snapshot:
-                    changed_files.append(fpath)
-
-            if not changed_files:
-                idle_since = None
-                continue
-
-            if idle_since is None:
-                idle_since = now
-                continue
-
-            if now - idle_since < debounce_seconds:
-                continue
-
-            timestamp = _datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
-            for f in changed_files[:5]:
-                rel = str(Path(f).relative_to(get_project_root()))
-                _rc._safe_print(f"  [{timestamp}] change detected: {rel}")
-            if len(changed_files) > 5:
-                _rc._safe_print(f"  [{timestamp}] ... and {len(changed_files) - 5} more")
-
-            _rc._safe_print(f"  [{timestamp}] Running check...")
-            try:
-                import subprocess as _subprocess
-                result = _subprocess.run(
-                    [_rc.sys.executable, str(eoi_script), "--watch"],
-                    capture_output=True, text=True, timeout=30,
-                    cwd=str(harness_root.parent), check=False,
-                )
-                for line in result.stdout.splitlines():
-                    _rc._safe_print(f"  {line}")
-                if result.stderr.strip():
-                    for line in result.stderr.splitlines():
-                        _rc._safe_print(f"  {_rc._warn('[STDERR]')} {line}")
-            except _subprocess.TimeoutExpired:
-                _rc._safe_print(f"  {_rc._warn('[WARN]')} Pipeline timeout (>30s)")
-            except Exception as exc:  # noqa: BLE001
-                _rc._safe_print(f"  {_rc._err('[ERROR]')} Pipeline failed: {exc}")
-
-            last_snapshot = new_snapshot.copy()
-            idle_since = None
-            _rc._safe_print(f"  {_rc._cyan('[WATCH]')} Waiting for changes...")
-            _rc.logger.info("")
-
+        _watch_loop(harness_root, eoi_script, last_snapshot)
     except KeyboardInterrupt:
         _rc._safe_print(f"\n  {_rc._cyan('[WATCH]')} Watch mode detenido.")
+
+
+def _watch_loop(harness_root: Path, eoi_script: Path, last_snapshot: dict[str, float]) -> None:
+    """Bucle de --watch con debounce y ejecucion periodica del pipeline."""
+    import time as _time
+    from datetime import datetime as _datetime
+
+    idle_since: float | None = None
+    debounce_seconds = 3.0
+    while True:
+        _time.sleep(2)
+        now = _time.time()
+        new_snapshot = _rc._get_files_to_watch(harness_root)
+        changed_files = _changed_files(last_snapshot, new_snapshot)
+        if not changed_files:
+            idle_since = None
+            continue
+        if idle_since is None:
+            idle_since = now
+            continue
+        if now - idle_since < debounce_seconds:
+            continue
+        timestamp = _datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        _print_changed_files(changed_files, timestamp)
+        _rc._safe_print(f"  [{timestamp}] Running check...")
+        _run_watch_check(eoi_script, harness_root)
+        last_snapshot = new_snapshot.copy()
+        idle_since = None
+        _rc._safe_print(f"  {_rc._cyan('[WATCH]')} Waiting for changes...")
+        _rc.logger.info("")
+
+
+def _changed_files(last_snapshot: dict[str, float], new_snapshot: dict[str, float]) -> list[str]:
+    """Detecta archivos nuevos, modificados o eliminados entre snapshots."""
+    changed_files: list[str] = []
+    for fpath, mtime in new_snapshot.items():
+        old_mtime = last_snapshot.get(fpath)
+        if old_mtime is None or mtime > old_mtime:
+            changed_files.append(fpath)
+    for fpath in last_snapshot:
+        if fpath not in new_snapshot:
+            changed_files.append(fpath)
+    return changed_files
+
+
+def _print_changed_files(changed_files: list[str], timestamp: str) -> None:
+    """Imprime los primeros archivos cambiados detectados."""
+    from harness.cli_common import get_project_root
+
+    for f in changed_files[:5]:
+        rel = str(Path(f).relative_to(get_project_root()))
+        _rc._safe_print(f"  [{timestamp}] change detected: {rel}")
+    if len(changed_files) > 5:
+        _rc._safe_print(f"  [{timestamp}] ... and {len(changed_files) - 5} more")
+
+
+def _run_watch_check(eoi_script: Path, harness_root: Path) -> None:
+    """Ejecuta ``end_of_iteration.py --watch`` y muestra su salida."""
+    try:
+        import subprocess as _subprocess
+        result = _subprocess.run(
+            [_rc.sys.executable, str(eoi_script), "--watch"],
+            capture_output=True, text=True, timeout=30,
+            cwd=str(harness_root.parent), check=False,
+        )
+        for line in result.stdout.splitlines():
+            _rc._safe_print(f"  {line}")
+        if result.stderr.strip():
+            for line in result.stderr.splitlines():
+                _rc._safe_print(f"  {_rc._warn('[STDERR]')} {line}")
+    except _subprocess.TimeoutExpired:
+        _rc._safe_print(f"  {_rc._warn('[WARN]')} Pipeline timeout (>30s)")
+    except Exception as exc:  # noqa: BLE001
+        _rc._safe_print(f"  {_rc._err('[ERROR]')} Pipeline failed: {exc}")
 
 
 # ── Guardrails helper ──────────────────────────────────────────────
@@ -458,18 +486,6 @@ def _run_guardrails(task: str, target_agent: str, ctx: Any,
 
 
 # ── ANSI helpers ────────────────────────────────────────────────────
-
-__all__ = [
-    "_apply_model_routing",
-    "_check_hitl",
-    "_get_files_to_watch",
-    "_handle_evolve_mutate",
-    "_handle_hooks_status",
-    "_handle_schedule_add",
-    "_handle_schedule_list",
-    "_handle_watch_mode",
-    "_run_guardrails",
-]
 
 __all__ = [
     "_apply_model_routing",

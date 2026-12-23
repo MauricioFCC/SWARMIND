@@ -90,7 +90,17 @@ class _SemanticCacheMixin:
         if not parsed:
             self._cache_misses += 1
             return None
-        row = parsed[0]
+        return self._parse_cache_row(parsed[0])
+
+    def _parse_cache_row(self, row: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """Decodifica valor y metadata de una fila del cache semantico.
+
+        Args:
+            row: Fila cruda con columnas ``metadata`` y ``text``.
+
+        Returns:
+            Tupla ``(valor, metadata)`` normalizada.
+        """
         meta = self._unwrap_scalar(row.get("metadata"))
         if isinstance(meta, str):
             try:
@@ -128,40 +138,86 @@ class _SemanticCacheMixin:
         if not isinstance(key, str) or not key.strip():
             raise ValueError("semantic_cache_set: key vacia o no-str")
         payload = json.dumps(value, ensure_ascii=False, default=str)
+        meta = self._build_cache_meta(ttl_sec, metadata)
+        if not self._write_cache_row(key, payload, meta):
+            return False
+        self._cache_sets += 1
+        self.invalidate_cache("semantic_cache")
+        return True
+
+    @staticmethod
+    def _build_cache_meta(
+        ttl_sec: float | None,
+        metadata: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Construye la metadata de cache con timestamp y TTL.
+
+        Args:
+            ttl_sec: TTL en segundos o None.
+            metadata: Metadatos extra del llamador.
+
+        Returns:
+            Dict de metadata listo para serializar.
+        """
         meta: dict[str, Any] = {
             "cached_at": _dt.datetime.now(_dt.UTC).isoformat(),
             "ttl_sec": ttl_sec,
         }
         if metadata:
             meta.update({str(k): v for k, v in metadata.items()})
+        return meta
+
+    @staticmethod
+    def _cache_row_scalars(
+        key: str, payload: str, meta: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Arma el dict ``scalars`` de la fila del cache semantico.
+
+        Args:
+            key: Clave/id de la fila.
+            payload: Valor serializado en JSON.
+            meta: Metadata de la entrada.
+
+        Returns:
+            Bloque ``{"scalars": {...}}`` para ``_insert_row``.
+        """
+        return {
+            "scalars": {
+                "id": key,
+                "text": payload,
+                "metadata": json.dumps(meta, **_JSON_COMPACT),
+                "created_at": meta["cached_at"],
+                "source": "cache",
+                "trust_tier": "derived",
+                "session_id": "",
+                "derived_from": "",
+                "write_gate_verdict": "allowed",
+            }
+        }
+
+    def _write_cache_row(self, key: str, payload: str, meta: dict[str, Any]) -> bool:
+        """Inserta la fila del cache (upsert) y confirma la transaccion.
+
+        Args:
+            key: Clave de cache.
+            payload: Valor serializado.
+            meta: Metadata de la entrada.
+
+        Returns:
+            True si la escritura se confirmo; False si el motor la rechazo.
+        """
         try:
             execute(
                 self._handle,
                 "DELETE FROM semantic_cache "  # nosec B608
                 f"WHERE id = '{_escape_literal(key)}'",
             )
-            self._insert_row(
-                "semantic_cache",
-                {
-                    "scalars": {
-                        "id": key,
-                        "text": payload,
-                        "metadata": json.dumps(meta, **_JSON_COMPACT),
-                        "created_at": meta["cached_at"],
-                        "source": "cache",
-                        "trust_tier": "derived",
-                        "session_id": "",
-                        "derived_from": "",
-                        "write_gate_verdict": "allowed",
-                    }
-                },
-            )
+            scalars = self._cache_row_scalars(key, payload, meta)
+            self._insert_row("semantic_cache", scalars)
             self._commit()
         except (RuscadbError, ValueError) as exc:
             logger.warning("semantic_cache_set fallo: %s", exc)
             return False
-        self._cache_sets += 1
-        self.invalidate_cache("semantic_cache")
         return True
 
     def semantic_cache_clear(self) -> bool:
@@ -300,6 +356,30 @@ class _SemanticCacheMixin:
         """
         now = _dt.datetime.now(_dt.UTC)
         entries = self.semantic_cache_entries()
+        expired_keys = self._collect_expired_keys(entries, default_ttl, now)
+        if not expired_keys:
+            return 0
+        expired = set(expired_keys)
+        vector_ids = self._expired_vector_ids(entries, expired)
+        ok = self._semantic_cache_delete_rows(expired_keys, vector_ids)
+        return len(expired_keys) if ok else 0
+
+    def _collect_expired_keys(
+        self,
+        entries: list[dict[str, Any]],
+        default_ttl: float | None,
+        now: _dt.datetime,
+    ) -> list[str]:
+        """Recolecta las claves de entradas expiradas del cache.
+
+        Args:
+            entries: Entradas listadas del cache.
+            default_ttl: TTL por defecto si la entrada no declara uno.
+            now: Instante actual UTC para el calculo de edad.
+
+        Returns:
+            Lista de claves expiradas.
+        """
         expired_keys: list[str] = []
         for item in entries:
             meta = item.get("metadata") or {}
@@ -310,15 +390,25 @@ class _SemanticCacheMixin:
             key = str(item.get("id") or "")
             if key and (age is None or age * 86400.0 > float(ttl)):
                 expired_keys.append(key)
-        if not expired_keys:
-            return 0
-        expired = set(expired_keys)
-        vector_ids = [
+        return expired_keys
+
+    @staticmethod
+    def _expired_vector_ids(
+        entries: list[dict[str, Any]], expired: set[str]
+    ) -> list[str]:
+        """Obtiene ids vectoriales asociados a claves expiradas.
+
+        Args:
+            entries: Entradas listadas del cache.
+            expired: Conjunto de claves persistentes expiradas.
+
+        Returns:
+            Ids de filas vectoriales a borrar.
+        """
+        return [
             str(item["id"])
             for item in entries
             if item.get("id")
             and (item.get("metadata") or {}).get("prompt_hash") in expired
             and str(item["id"]) not in expired
         ]
-        ok = self._semantic_cache_delete_rows(expired_keys, vector_ids)
-        return len(expired_keys) if ok else 0

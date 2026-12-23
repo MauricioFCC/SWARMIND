@@ -114,12 +114,8 @@ class HookRegistry:
         return cls._instance
 
     def register(
-        self,
-        name: str,
-        hook_type: HookType,
-        priority: HookPriority,
-        func: HookFunc,
-        description: str = "",
+        self, name: str, hook_type: HookType, priority: HookPriority,
+        func: HookFunc, description: str = "",
     ) -> bool:
         """Registra un nuevo hook en el sistema.
 
@@ -143,24 +139,37 @@ class HookRegistry:
             if name in self._hooks:
                 logger.warning("[HookRegistry] Hook '%s' ya registrado", name)
                 return False
-
-            registration: HookRegistration = HookRegistration(
-                name=name,
-                hook_type=hook_type,
-                priority=priority,
-                func=func,
-                description=description,
-            )
-            self._hooks[name] = registration
-            self._hooks_by_type[hook_type].append(registration)
-            # Mantener ordenado por prioridad
-            self._hooks_by_type[hook_type].sort(key=lambda h: h.priority.value)
-
-            logger.debug(
-                "[HookRegistry] Hook registrado: %s (tipo=%s, prioridad=%s)",
-                name, hook_type.name, priority.name,
-            )
+            self._add_hook(name, hook_type, priority, func, description)
             return True
+
+    def _add_hook(
+        self, name: str, hook_type: HookType, priority: HookPriority,
+        func: HookFunc, description: str,
+    ) -> None:
+        """Crea y guarda el registro del hook, ordenando por prioridad.
+
+        Args:
+            name: Nombre único del hook.
+            hook_type: Tipo de hook.
+            priority: Prioridad de ejecución.
+            func: Función a ejecutar.
+            description: Descripción del hook.
+        """
+        registration: HookRegistration = HookRegistration(
+            name=name,
+            hook_type=hook_type,
+            priority=priority,
+            func=func,
+            description=description,
+        )
+        self._hooks[name] = registration
+        self._hooks_by_type[hook_type].append(registration)
+        # Mantener ordenado por prioridad
+        self._hooks_by_type[hook_type].sort(key=lambda h: h.priority.value)
+        logger.debug(
+            "[HookRegistry] Hook registrado: %s (tipo=%s, prioridad=%s)",
+            name, hook_type.name, priority.name,
+        )
 
     def unregister(self, name: str) -> bool:
         """Elimina un hook del registro.

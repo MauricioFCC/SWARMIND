@@ -41,9 +41,26 @@ def check_tool(
             - PASS si la tool es segura y permitida.
     """
     start: float = time.perf_counter()
-    violations: list[str] = []
+    violations: list[str] = _tool_violations(self, tool_name, args)
+    result: GuardrailResult = _tool_result(tool_name, args, violations)
+    self._update_stats(GuardrailLayer.TOOL, result, start)
+    return result
 
-    # 1. Validar contra ToolGuardian
+
+def _tool_violations(
+    self: Any, tool_name: str, args: dict[str, Any] | None
+) -> list[str]:
+    """Recolecta violaciones de ToolGuardian y de la capa TOOL.
+
+    Args:
+        self: Instancia de GuardrailEngine.
+        tool_name: Nombre de la herramienta a validar.
+        args: Argumentos de la llamada.
+
+    Returns:
+        Lista de violaciones detectadas.
+    """
+    violations: list[str] = []
     is_allowed: bool = self._tool_guardian.validate_tool_call(
         tool_name=tool_name,
         action=args.get("action", "execute") if args else "execute",
@@ -54,34 +71,40 @@ def check_tool(
             f"Tool '{tool_name}' bloqueada por ToolGuardian "
             "(accion no permitida o politica violada)"
         )
-
-    # 2. Ejecutar reglas de capa TOOL (tool_allowlist)
     tool_text: str = f"tool_name={tool_name}, args={args}"
     layer_result: GuardrailResult = self._check_layer(
         GuardrailLayer.TOOL, tool_text,
     )
     violations.extend(layer_result.violations)
+    return violations
 
+
+def _tool_result(
+    tool_name: str, args: dict[str, Any] | None, violations: list[str]
+) -> GuardrailResult:
+    """Construye el GuardrailResult de la capa TOOL.
+
+    Args:
+        tool_name: Nombre de la herramienta validada.
+        args: Argumentos de la llamada.
+        violations: Violaciones detectadas.
+
+    Returns:
+        GuardrailResult BLOCK si hay violaciones; PASS si no.
+    """
+    metadata: dict[str, Any] = {
+        "tool_name": tool_name,
+        "args": args,
+        "checked_layer": GuardrailLayer.TOOL.value,
+    }
     if violations:
-        result: GuardrailResult = GuardrailResult(
+        return GuardrailResult(
             verdict=GuardrailVerdict.BLOCK,
             score=min(1.0, len(violations) * 0.4),
             violations=tuple(violations),
-            metadata={
-                "tool_name": tool_name,
-                "args": args,
-                "checked_layer": GuardrailLayer.TOOL.value,
-            },
+            metadata=metadata,
         )
-    else:
-        result = GuardrailResult.pass_result({
-            "tool_name": tool_name,
-            "args": args,
-            "checked_layer": GuardrailLayer.TOOL.value,
-        })
-
-    self._update_stats(GuardrailLayer.TOOL, result, start)
-    return result
+    return GuardrailResult.pass_result(metadata)
 
 
 def check_policy(
@@ -103,20 +126,47 @@ def check_policy(
             - PASS si cumple todas las politicas.
     """
     start: float = time.perf_counter()
-    violations: list[str] = []
+    violations, governance_violations = _policy_violations(self, code)
+    result: GuardrailResult = _policy_result(violations, governance_violations)
+    self._update_stats(GuardrailLayer.POLICY, result, start)
+    return result
 
-    # 1. GovernanceGuard check
+
+def _policy_violations(
+    self: Any, code: str
+) -> tuple[list[str], list[str]]:
+    """Recolecta violaciones de GovernanceGuard y de la capa POLICY.
+
+    Args:
+        self: Instancia de GuardrailEngine.
+        code: Codigo fuente a evaluar.
+
+    Returns:
+        (violations, governance_violations) detectadas.
+    """
     governance_violations: list[str] = self._governance_guard.check(code)
-    violations.extend(governance_violations)
-
-    # 2. Reglas de capa POLICY
+    violations: list[str] = list(governance_violations)
     layer_result: GuardrailResult = self._check_layer(
         GuardrailLayer.POLICY, code,
     )
     violations.extend(layer_result.violations)
+    return violations, governance_violations
 
+
+def _policy_result(
+    violations: list[str], governance_violations: list[str]
+) -> GuardrailResult:
+    """Construye el GuardrailResult de la capa POLICY.
+
+    Args:
+        violations: Violaciones totales detectadas.
+        governance_violations: Violaciones de GovernanceGuard.
+
+    Returns:
+        GuardrailResult FLAG si hay violaciones; PASS si no.
+    """
     if violations:
-        result = GuardrailResult(
+        return GuardrailResult(
             verdict=GuardrailVerdict.FLAG,
             score=min(1.0, len(violations) * 0.2),
             violations=tuple(violations),
@@ -125,13 +175,9 @@ def check_policy(
                 "checked_layer": GuardrailLayer.POLICY.value,
             },
         )
-    else:
-        result = GuardrailResult.pass_result({
-            "checked_layer": GuardrailLayer.POLICY.value,
-        })
-
-    self._update_stats(GuardrailLayer.POLICY, result, start)
-    return result
+    return GuardrailResult.pass_result({
+        "checked_layer": GuardrailLayer.POLICY.value,
+    })
 
 
 def _check_governance(self: Any, text: str) -> tuple[bool, str]:

@@ -13,18 +13,26 @@ from __future__ import annotations
 from typing import Any, cast
 
 
-def _handle_command(cmd: str) -> None:
-    """Dispatch a !command to its handler."""
+def _handle_command_core(store: Any, cmd: str) -> bool:
+    """Atiende comandos !evolve y !schedule; True si reconocio el comando."""
     from harness import run as _run
 
-    store = _run._create_store()
     if cmd.startswith("!evolve mutate"):
         _run._handle_evolve_mutate(store, cmd)
     elif cmd.startswith("!schedule add"):
         _run._handle_schedule_add(store, cmd)
     elif cmd.startswith("!schedule list"):
         _run._handle_schedule_list(store)
-    elif cmd.startswith("!db migrate"):
+    else:
+        return False
+    return True
+
+
+def _handle_db_command(store: Any, cmd: str) -> bool:
+    """Atiende comandos !db principales; True si reconocio el comando."""
+    from harness import run as _run
+
+    if cmd.startswith("!db migrate"):
         _run._handle_db_migrate(store, cmd)
     elif cmd.startswith("!db capabilities"):
         _run._handle_db_capabilities()
@@ -38,7 +46,16 @@ def _handle_command(cmd: str) -> None:
         _run._handle_db_time_travel(store, cmd)
     elif cmd.startswith("!db gc"):
         _run._handle_db_gc(store)
-    elif cmd.startswith("!db reconcile"):
+    else:
+        return False
+    return True
+
+
+def _handle_db_command_extra(store: Any, cmd: str) -> bool:
+    """Atiende comandos !db restantes; True si reconocio el comando."""
+    from harness import run as _run
+
+    if cmd.startswith("!db reconcile"):
         _run._handle_db_reconcile(store)
     elif cmd.startswith("!db list-imports"):
         _run._handle_db_list_imports()
@@ -46,7 +63,16 @@ def _handle_command(cmd: str) -> None:
         _run._handle_db_stats(store)
     elif cmd.startswith("!db rollback"):
         _run._handle_db_rollback(cmd)
-    elif cmd.startswith("!iteration end"):
+    else:
+        return False
+    return True
+
+
+def _handle_iteration_command(cmd: str) -> bool:
+    """Atiende comandos !iteration; True si reconocio el comando."""
+    from harness import run as _run
+
+    if cmd.startswith("!iteration end"):
         _run._handle_iteration_end(cmd, _run.HARNESS_ROOT)
     elif cmd.startswith("!iteration quick"):
         _run._handle_iteration_quick(cmd, _run.HARNESS_ROOT)
@@ -58,7 +84,16 @@ def _handle_command(cmd: str) -> None:
         _run._handle_iteration_diff(cmd)
     elif cmd.startswith("!iteration report"):
         _run._handle_iteration_report()
-    elif cmd.startswith("!hooks install"):
+    else:
+        return False
+    return True
+
+
+def _handle_hooks_rag_command(store: Any, cmd: str) -> bool:
+    """Atiende comandos !hooks y !rag; True si reconocio el comando."""
+    from harness import run as _run
+
+    if cmd.startswith("!hooks install"):
         _run._handle_hooks_install()
     elif cmd.startswith("!hooks uninstall"):
         _run._handle_hooks_uninstall()
@@ -68,7 +103,16 @@ def _handle_command(cmd: str) -> None:
         _run._handle_rag_ingest(store, cmd)
     elif cmd.startswith("!rag stats"):
         _run._handle_rag_stats(store)
-    elif cmd.startswith("!agent evolve"):
+    else:
+        return False
+    return True
+
+
+def _handle_agent_command(cmd: str) -> bool:
+    """Atiende comandos !agent; True si reconocio el comando."""
+    from harness import run as _run
+
+    if cmd.startswith("!agent evolve"):
         from harness.evolve_loop.agent_builder import run_agent_evolution
         dry_run = "--dry-run" in cmd
         result = run_agent_evolution(dry_run=dry_run)
@@ -86,15 +130,30 @@ def _handle_command(cmd: str) -> None:
         pruned = pruner.prune_underperforming(dry_run=dry_run)
         _run.logger.info("[AgentPrune] Removed: %s", pruned)
     else:
+        return False
+    return True
+
+
+def _handle_command(cmd: str) -> None:
+    """Dispatch a !command to its handler."""
+    from harness import run as _run
+
+    store = _run._create_store()
+    if _handle_command_core(store, cmd):
+        return
+    if _handle_db_command(store, cmd) or _handle_db_command_extra(store, cmd):
+        return
+    if _handle_iteration_command(cmd):
+        return
+    if _handle_hooks_rag_command(store, cmd):
+        return
+    if not _handle_agent_command(cmd):
         _run.logger.info("[Harness] Comando desconocido: %s", cmd)
 
 
-def _display_plan(orch_result: Any, task: str) -> None:
-    """Display the execution plan to the user."""
+def _print_plan_header(orch_result: Any, task: str) -> None:
+    """Imprime cabecera y niveles del plan a ejecutar."""
     from harness import run as _run
-
-    if not orch_result.is_new_plan:
-        return
 
     _run._safe_print()
     _run._safe_print(f"  {_run._cyan('ðŸ“< PLAN DE EJECUCIÓN')}")
@@ -114,23 +173,43 @@ def _display_plan(orch_result: Any, task: str) -> None:
     _run._safe_print(f"  {'─' * 50}")
     _run._safe_print()
 
-    # Current level
-    if orch_result.current_level:
-        if len(orch_result.current_level) == 1:
-            st = orch_result.current_level[0]
-            _run._safe_print(f"  {_run._cyan('▶ Ejecutando:')} [{st['agent']}] {st['description']}")
-        else:
-            _run._safe_print(f"  {_run._cyan(f'▶ Ejecutando {len(orch_result.current_level)} subtareas en PARALELO:')}")
-            for st in orch_result.current_level:
-                _run._safe_print(f"    ▸ [{st['agent']}] {st['description']}")
-        _run._safe_print()
 
-    # Previous results
-    if orch_result.previous_results:
-        _run._safe_print(f"  {_run._cyan('✅ Subtareas completadas:')}")
-        for prev in orch_result.previous_results:
-            _run._safe_print(f"    ✓ [{prev['agent']}] {prev['description']}")
-        _run._safe_print()
+def _print_plan_current_level(current_level: Any) -> None:
+    """Imprime el nivel actual del plan si existe."""
+    from harness import run as _run
+
+    if not current_level:
+        return
+    if len(current_level) == 1:
+        st = current_level[0]
+        _run._safe_print(f"  {_run._cyan('▶ Ejecutando:')} [{st['agent']}] {st['description']}")
+    else:
+        _run._safe_print(f"  {_run._cyan(f'▶ Ejecutando {len(current_level)} subtareas en PARALELO:')}")
+        for st in current_level:
+            _run._safe_print(f"    ▸ [{st['agent']}] {st['description']}")
+    _run._safe_print()
+
+
+def _print_plan_previous_results(previous_results: Any) -> None:
+    """Imprime las subtareas completadas previamente."""
+    from harness import run as _run
+
+    if not previous_results:
+        return
+    _run._safe_print(f"  {_run._cyan('✅ Subtareas completadas:')}")
+    for prev in previous_results:
+        _run._safe_print(f"    ✓ [{prev['agent']}] {prev['description']}")
+    _run._safe_print()
+
+
+def _display_plan(orch_result: Any, task: str) -> None:
+    """Display the execution plan to the user."""
+    if not orch_result.is_new_plan:
+        return
+
+    _print_plan_header(orch_result, task)
+    _print_plan_current_level(orch_result.current_level)
+    _print_plan_previous_results(orch_result.previous_results)
 
 
 def _display_final_output(orch_result: Any, target_agent: str, routing_source: str) -> None:
@@ -209,13 +288,8 @@ def _local_or_cloud(out: Any, policy: Any) -> str | None:
 
 
 def _try_local_execution(
-    task: str,
-    routing_source: str,
-    client: Any = None,
-    tiers: Any = None,
-    vram_check: Any = None,
-    llama_manager: Any = None,
-    policy: Any | None = None,
+    task: str, routing_source: str, client: Any = None, tiers: Any = None,
+    vram_check: Any = None, llama_manager: Any = None, policy: Any | None = None,
 ) -> str | None:
     """Ejecuta tareas locales tras routing local + HITL (ADR-0078/0085).
 
@@ -240,6 +314,14 @@ def _try_local_execution(
     """
     if routing_source != "local":
         return None
+    return _execute_local(task, client, tiers, vram_check, llama_manager, policy)
+
+
+def _execute_local(
+    task: str, client: Any, tiers: Any, vram_check: Any,
+    llama_manager: Any, policy: Any | None,
+) -> str | None:
+    """Ejecuta la tarea en el executor local y resuelve el fallback a cloud."""
     from harness import run as _run
 
     try:

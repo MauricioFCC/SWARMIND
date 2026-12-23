@@ -78,33 +78,24 @@ class TriageSLM:
         self._small_model_callable = small_model_callable
         self._difficulty_router = DifficultyRouter()
 
-    def triage(self, text: str) -> TriageResult:
-        """Clasifica ``text`` con el SLM y cae al fallback ante cualquier fallo.
-
-        Args:
-            text: Tarea del usuario.
-
-        Returns:
-            ``TriageResult`` siempre valido (nunca lanza; ante fallo usa
-            :meth:`fallback`).
-        """
-        if self._small_model_callable is None:
-            return self.fallback(text)
-
+    def _call_small_model(self, text: str) -> tuple[bool, object]:
+        """Invoca el SLM inyectado; retorna (ok, raw) y loguea excepciones."""
+        callable_fn = self._small_model_callable
         try:
-            raw = self._small_model_callable(text)
+            return True, callable_fn(text) if callable_fn is not None else None
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "triage_slm: WHAT: el small model fallo: %s. "
                 "WHY: excepcion/timeout del SLM. WHERE: TriageSLM.triage",
                 exc,
             )
-            return self.fallback(text)
+            return False, None
 
+    def _interpret_response(self, raw: object, text: str) -> TriageResult:
+        """Valida la respuesta del SLM y retorna TriageResult o fallback."""
         parsed = safe_json_loads(raw, default=None)
         intent = parsed.get("intent") if isinstance(parsed, dict) else None
         complexity = parsed.get("complexity") if isinstance(parsed, dict) else None
-
         if (
             not isinstance(intent, str)
             or not intent.strip()
@@ -119,9 +110,25 @@ class TriageSLM:
                 raw if isinstance(raw, str) else type(raw).__name__,
             )
             return self.fallback(text)
-
         raw_text = raw if isinstance(raw, str) else ""
         return TriageResult(intent=intent.strip(), complexity=complexity, raw=raw_text)
+
+    def triage(self, text: str) -> TriageResult:
+        """Clasifica ``text`` con el SLM y cae al fallback ante cualquier fallo.
+
+        Args:
+            text: Tarea del usuario.
+
+        Returns:
+            ``TriageResult`` siempre valido (nunca lanza; ante fallo usa
+            :meth:`fallback`).
+        """
+        if self._small_model_callable is None:
+            return self.fallback(text)
+        ok, raw = self._call_small_model(text)
+        if not ok:
+            return self.fallback(text)
+        return self._interpret_response(raw, text)
 
     def fallback(self, text: str) -> TriageResult:
         """Clasifica con ``DifficultyRouter`` (cascada determinista, no lanza).

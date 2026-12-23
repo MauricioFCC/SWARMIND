@@ -194,42 +194,31 @@ class _AdvancedMixin:
 
     @classmethod
     def open_encrypted_store(
-        cls,
-        db_path: str,
-        passphrase: str,
-        *,
-        blob_path: str | None = None,
+        cls, db_path: str, passphrase: str, *, blob_path: str | None = None,
         pool_capacity: int | None = None,
     ) -> Any:
         """Abre (o crea) un store cifrado con passphrase (Argon2id + AEAD).
-
-        Reutiliza la inicializacion completa del store (governance, tuning,
-        telemetria) sobre ``ruscadb_open_encrypted``; antes se construia con
-        ``__new__`` y un subconjunto de atributos, lo que rompia cualquier
-        operacion (``AttributeError: _index_governance``).
-
         Args:
             db_path: Ruta de la base cifrada.
             passphrase: Secreto del usuario (nunca se persiste).
             blob_path: Directorio de blobs (None = hermano de la base).
-            pool_capacity: Marcos del buffer pool (None = default del entorno).
-
+            pool_capacity: Marcos del buffer pool (None = default).
         Returns:
             Instancia de RuscaDBStore sobre el handle cifrado.
-
         Raises:
-            RuscadbError: Si la passphrase es incorrecta o el archivo no es una
-                base cifrada valida.
+            RuscadbError: Si la passphrase es incorrecta o el archivo no es
+                una base cifrada valida.
         """
         from .ruscadb import open_encrypted as _open_encrypted
-
         store = cls.__new__(cls)
         store._init_paths(str(db_path), False, blob_path, False)
         store._init_governance(None, None, None, 0, None)
         store._init_tuning(None, False)
         store._init_pool(pool_capacity, None)
         store._init_telemetry()
-        store._handle = _open_encrypted(str(db_path), passphrase, pool_capacity=store._pool_capacity)
+        store._handle = _open_encrypted(
+            str(db_path), passphrase, pool_capacity=store._pool_capacity,
+        )
         store._ensure_collections()
         return store
 
@@ -237,9 +226,6 @@ class _AdvancedMixin:
         self, collection: str, query: str, mode: str = "exact", top_k: int = 10
     ) -> list[dict[str, Any]]:
         """FTS con modo (exact/phrase/fuzzy) â€” Spec ruscadb-fts-advanced.
-
-        Fuzzy se resuelve client-side (Levenshtein) porque RQL no expone
-        MATCH ... FUZZY todavia (SPEC-0117 marca integracion futura).
 
         Args:
             collection: Coleccion.
@@ -251,43 +237,80 @@ class _AdvancedMixin:
             Resultados normalizados.
         """
         if mode == "phrase":
-            q = '"' + query + '"'
-            try:
-                rows = execute(
-                    self._handle,
-                    f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')",
-                )  # nosec B608: identificador validado y literal escapado
-            except RuscadbError as exc:
-                logger.warning("fts_search_mode fallo: %s", exc)
-                return []
-            out = self._parse_rows(rows)
-            for rank, item in enumerate(out):
-                item["score"] = 1.0 / (rank + 1)
-            return cast(list[dict[str, Any]], out[:top_k])
-
+            return self._fts_phrase_search(collection, query, top_k)
         if mode == "fuzzy":
-            # client-side: scan all rows, filter by edit distance <= 2
-            try:
-                rows = execute(self._handle, f"SELECT * FROM {_safe_ident(collection)}")  # nosec B608: identificador validado
-            except RuscadbError as exc:
-                logger.warning("fts_search_mode fallo: %s", exc)
-                return []
-            parsed = self._parse_rows(rows)
-            q_tokens = query.lower().split()
-            filtered = []
-            for item in parsed:
-                text = (item.get("text") or "").lower()
-                if any(self._edit_distance(qt, wt) <= 2 for qt in q_tokens for wt in text.split()):
-                    filtered.append(item)
-            for rank, item in enumerate(filtered):
-                item["score"] = 1.0 / (rank + 1)
-            return cast(list[dict[str, Any]], filtered[:top_k])
-
-        # exact
+            return self._fts_fuzzy_search(collection, query, top_k)
         return cast(
             list[dict[str, Any]],
             self.full_text_search(collection, query, top_k=top_k),
         )
+
+    def _fts_phrase_search(
+        self, collection: str, query: str, top_k: int,
+    ) -> list[dict[str, Any]]:
+        """Ejecuta FTS en modo phrase con el texto entre comillas.
+
+        Args:
+            collection: Coleccion.
+            query: Texto de busqueda.
+            top_k: Limite de resultados.
+
+        Returns:
+            Resultados normalizados y puntuados.
+        """
+        q = '"' + query + '"'
+        try:
+            rows = execute(
+                self._handle,
+                f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')",
+            )  # nosec B608: identificador validado y literal escapado
+        except RuscadbError as exc:
+            logger.warning("fts_search_mode fallo: %s", exc)
+            return []
+        out = self._parse_rows(rows)
+        self._assign_rank_scores(out)
+        return cast(list[dict[str, Any]], out[:top_k])
+
+    def _fts_fuzzy_search(
+        self, collection: str, query: str, top_k: int,
+    ) -> list[dict[str, Any]]:
+        """Ejecuta FTS fuzzy client-side por distancia de edicion <= 2.
+
+        Args:
+            collection: Coleccion.
+            query: Texto de busqueda.
+            top_k: Limite de resultados.
+
+        Returns:
+            Resultados filtrados y puntuados.
+        """
+        try:
+            rows = execute(self._handle, f"SELECT * FROM {_safe_ident(collection)}")  # nosec B608: identificador validado
+        except RuscadbError as exc:
+            logger.warning("fts_search_mode fallo: %s", exc)
+            return []
+        parsed = self._parse_rows(rows)
+        q_tokens = query.lower().split()
+        filtered = [
+            item for item in parsed
+            if any(
+                self._edit_distance(qt, wt) <= 2
+                for qt in q_tokens
+                for wt in (item.get("text") or "").lower().split()
+            )
+        ]
+        self._assign_rank_scores(filtered)
+        return cast(list[dict[str, Any]], filtered[:top_k])
+
+    @staticmethod
+    def _assign_rank_scores(items: list[dict[str, Any]]) -> None:
+        """Asigna score descendente por posicion a los resultados.
+
+        Args:
+            items: Resultados a puntuar (mutados in-place).
+        """
+        for rank, item in enumerate(items):
+            item["score"] = 1.0 / (rank + 1)
 
     @staticmethod
     def _edit_distance(a: str, b: str) -> int:

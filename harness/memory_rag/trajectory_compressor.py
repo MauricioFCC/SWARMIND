@@ -52,6 +52,28 @@ VALID_PHASES = frozenset({
 # Contexto maximo estimado por defecto (8K tokens)
 DEFAULT_MAX_CONTEXT_TOKENS = 8000
 
+#: Rubric SelfCompact para que el LLM decida si compactar la trayectoria.
+_COMPACT_RUBRIC = (
+    "## Self-Compact Rubric\n"
+    "Decide si compactar la trayectoria actual siguiendo estas reglas:\n\n"
+    "### Compactar CUANDO:\n"
+    "- La subtarea actual esta resuelta (completed)\n"
+    "- La trayectoria esta convergiendo a una solucion (converging)\n"
+    "- El uso de contexto es > 80%\n"
+    "- El numero de turnos es > 15\n\n"
+    "### NO compactar CUANDO:\n"
+    "- Estas en medio de una derivacion (mid-derivation)\n"
+    "- Estas atascado (stuck) — necesitas contexto para debug\n"
+    "- Estas esperando un tool output\n"
+    "- Estas explorando activamente (exploring)\n\n"
+    "### Fases y decision:\n"
+    "- exploring  → NO compactar (exploracion activa)\n"
+    "- resolving  → compactar solo si >85% contexto y >20 turnos\n"
+    "- converging → compactar recomendado\n"
+    "- stuck      → NO compactar (se perderia contexto valioso)\n"
+    "- completed  → compactar siempre\n"
+)
+
 
 # ---------------------------------------------------------------------------
 # TrajectoryCompressor
@@ -230,26 +252,7 @@ class TrajectoryCompressor:
         Returns:
             String con el rubric formateado para incluir en system prompt.
         """
-        return (
-            "## Self-Compact Rubric\n"
-            "Decide si compactar la trayectoria actual siguiendo estas reglas:\n\n"
-            "### Compactar CUANDO:\n"
-            "- La subtarea actual esta resuelta (completed)\n"
-            "- La trayectoria esta convergiendo a una solucion (converging)\n"
-            "- El uso de contexto es > 80%\n"
-            "- El numero de turnos es > 15\n\n"
-            "### NO compactar CUANDO:\n"
-            "- Estas en medio de una derivacion (mid-derivation)\n"
-            "- Estas atascado (stuck) — necesitas contexto para debug\n"
-            "- Estas esperando un tool output\n"
-            "- Estas explorando activamente (exploring)\n\n"
-            "### Fases y decision:\n"
-            "- exploring  → NO compactar (exploracion activa)\n"
-            "- resolving  → compactar solo si >85% contexto y >20 turnos\n"
-            "- converging → compactar recomendado\n"
-            "- stuck      → NO compactar (se perderia contexto valioso)\n"
-            "- completed  → compactar siempre\n"
-        )
+        return _COMPACT_RUBRIC
 
     def mark_trajectory_phase(self, phase: str) -> None:
         """
@@ -338,39 +341,46 @@ class TrajectoryCompressor:
         pct = (total / DEFAULT_MAX_CONTEXT_TOKENS) * 100
         return min(100.0, pct)
 
-    def _generate_summary(self, turns: list[dict[str, Any]]) -> str:
-        """
-        Genera un summary de los turns a comprimir.
+    @staticmethod
+    def _extract_key_points(turns: list[dict[str, Any]]) -> list[str]:
+        """Extrae puntos clave legibles de cada turno.
 
-        En produccion esto llamaria a un LLM. Por ahora usamos
-        una heuristica: extraer puntos clave de cada turn.
+        Args:
+            turns: Turnos a resumir.
+
+        Returns:
+            Lista de lineas resumen por turno con contenido.
+        """
+        key_points: list[str] = []
+        for turn in turns:
+            role = turn.get("role", "unknown")
+            content = turn.get("content", "")
+            if not isinstance(content, str) or not content:
+                continue
+            lines = [line.strip() for line in content.split("\n") if line.strip()]
+            significant = [line for line in lines if len(line) > 20][:2]
+            if significant:
+                key_points.append(f"[{role}] {' '.join(significant)}")
+            elif lines:
+                key_points.append(f"[{role}] {lines[0][:100]}")
+        return key_points
+
+    def _generate_summary(self, turns: list[dict[str, Any]]) -> str:
+        """Genera un summary heuristico de los turns a comprimir.
+
+        Args:
+            turns: Turnos a comprimir.
+
+        Returns:
+            Texto de resumen limitado a ``summary_tokens``.
         """
         if not turns:
             return ""
-
-        # Extraer contenido relevante de cada turno
-        key_points: list[str] = []
-        for i, turn in enumerate(turns):
-            role = turn.get("role", "unknown")
-            content = turn.get("content", "")
-
-            if isinstance(content, str) and content:
-                # Truncar y extraer primeras lineas significativas
-                lines = [line.strip() for line in content.split("\n") if line.strip()]
-                significant = [line for line in lines if len(line) > 20][:2]
-                if significant:
-                    key_points.append(f"[{role}] {' '.join(significant)}")
-                elif lines:
-                    key_points.append(f"[{role}] {lines[0][:100]}")
-
-        # Construir summary compacto
+        key_points = self._extract_key_points(turns)
         summary_text = "; ".join(key_points) if key_points else "(conversation compressed)"
-
-        # Limitar al target de summary tokens
         max_chars = int(self.summary_tokens * CHAR_PER_TOKEN)
         if len(summary_text) > max_chars:
             summary_text = summary_text[:max_chars] + "..."
-
         return summary_text
 
 

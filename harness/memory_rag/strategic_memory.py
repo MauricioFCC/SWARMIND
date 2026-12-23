@@ -103,18 +103,36 @@ class StrategicMemory:
         """
         # Validar serializabilidad temprano
         self._validate_serializable(value)
+        self._items[key] = self._build_item(key, value, tags, entities)
+        if len(self._items) > self._max_items:
+            self._forget()
+        self._save()
 
-        item = MemoryItem(
+    @staticmethod
+    def _build_item(
+        key: str,
+        value: Any,
+        tags: list[str] | None,
+        entities: list[str] | None,
+    ) -> MemoryItem:
+        """Construye un ``MemoryItem`` con los metadatos iniciales.
+
+        Args:
+            key: Identificador unico del item.
+            value: Valor a almacenar.
+            tags: Etiquetas semanticas opcionales.
+            entities: Entidades compartidas opcionales.
+
+        Returns:
+            Item de memoria inicializado con timestamp actual.
+        """
+        return MemoryItem(
             key=key,
             value=value,
             last_accessed=datetime.now(UTC).timestamp(),
             semantic_tags=tags or [],
             entities=entities or [],
         )
-        self._items[key] = item
-        if len(self._items) > self._max_items:
-            self._forget()
-        self._save()
 
     def recall(self, key: str) -> Any | None:
         """Recupera un valor por su clave.
@@ -230,33 +248,42 @@ class StrategicMemory:
         """
         if len(self._items) <= self._max_items:
             return
-
         max_access = max((i.access_count for i in self._items.values()), default=0)
-
-        def _utility(item: MemoryItem) -> float:
-            norm_access = min(item.access_count / max(max_access, 1), 1.0)
-            entity_div = min(len(item.entities) / 10.0, 1.0)
-            tag_div = min(len(item.semantic_tags) / 10.0, 1.0)
-            return (
-                item.importance_score * 0.40
-                + norm_access * 0.30
-                + entity_div * 0.20
-                + tag_div * 0.10
-            )
-
-        sorted_items = sorted(self._items.values(), key=_utility)
+        sorted_items = sorted(
+            self._items.values(),
+            key=lambda item: self._utility(item, max_access),
+        )
         remove_count = len(self._items) - self._max_items
-
         removed_keys = [item.key for item in sorted_items[:remove_count]]
         for key in removed_keys:
             del self._items[key]
-
         logger.info(
             "StrategicForget: eliminados %d items de baja utilidad | "
             "memoria: %d -> %d items",
             remove_count,
             len(self._items) + remove_count,
             len(self._items),
+        )
+
+    @staticmethod
+    def _utility(item: MemoryItem, max_access: int) -> float:
+        """Calcula la utilidad compuesta de un item para el olvido.
+
+        Args:
+            item: Item evaluado.
+            max_access: Maximo ``access_count`` del conjunto.
+
+        Returns:
+            Utilidad ponderada (mayor = mas valioso).
+        """
+        norm_access = min(item.access_count / max(max_access, 1), 1.0)
+        entity_div = min(len(item.entities) / 10.0, 1.0)
+        tag_div = min(len(item.semantic_tags) / 10.0, 1.0)
+        return (
+            item.importance_score * 0.40
+            + norm_access * 0.30
+            + entity_div * 0.20
+            + tag_div * 0.10
         )
 
     def _validate_serializable(self, value: Any) -> None:

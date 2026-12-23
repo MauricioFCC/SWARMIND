@@ -37,52 +37,87 @@ def structured_compact(
     """
     if not text or len(text) < min_chars:
         return text or ""
-
-    lines = text.split("\n")
     target_len = max(int(len(text) * budget_ratio), min_chars)
+    preserved = _collect_preserved_lines(text.split("\n"))
+    result = "\n".join(preserved)
+    return result if len(result) >= min_chars else text[:target_len]
 
-    # Preservar lineas criticas
+
+def _collect_preserved_lines(lines: list[str]) -> list[str]:
+    """Aplica la compactacion estructurada linea a linea.
+
+    Args:
+        lines: Lineas del texto original.
+
+    Returns:
+        Lineas preservadas o compactadas en orden.
+    """
     preserved: list[str] = []
     tool_buffer: list[str] = []
     code_buffer: list[str] = []
     in_code_block = False
-
     for line in lines:
-        stripped = line.strip()
-
-        # Preservar cabeceras y decisiones
-        if any(stripped.startswith(m) for m in ("# ", "## ", "### ", "**", "---")):
-            _flush_buffer(tool_buffer, preserved)
-            _flush_buffer(code_buffer, preserved)
-            preserved.append(line)
-            continue
-
-        # Track code blocks
-        if stripped.startswith("```"):
-            in_code_block = not in_code_block
-            if not in_code_block and len(code_buffer) > 20:
-                preserved.append(f"``` ... [{len(code_buffer)} lines compressed] ... ```")
-                code_buffer = []
-                continue
-            code_buffer.append(line)
-            continue
-
-        if in_code_block:
-            code_buffer.append(line)
-            continue
-
-        # Tool output compression
-        if len(stripped) > 200 and any(m in stripped for m in ("Output:", "Result:", "STDOUT:", "STDERR:")):
-            tool_buffer.append(stripped)
-            continue
-
-        preserved.append(line)
-
+        in_code_block = _process_line(
+            line, preserved, tool_buffer, code_buffer, in_code_block,
+        )
     _flush_buffer(tool_buffer, preserved)
     _flush_buffer(code_buffer, preserved)
+    return preserved
 
-    result = "\n".join(preserved)
-    return result if len(result) >= min_chars else text[:target_len]
+
+def _process_line(
+    line: str, preserved: list[str], tool_buffer: list[str], code_buffer: list[str], in_code_block: bool) -> bool:
+    """Procesa una linea y retorna el nuevo estado de bloque de codigo.
+
+    Args:
+        line: Linea original.
+        preserved: Lineas preservadas de salida.
+        tool_buffer: Buffer de tool outputs extensos.
+        code_buffer: Buffer de lineas de codigo.
+        in_code_block: Estado actual del bloque de codigo.
+
+    Returns:
+        Nuevo estado de ``in_code_block``.
+    """
+    stripped = line.strip()
+    if any(stripped.startswith(m) for m in ("# ", "## ", "### ", "**", "---")):
+        _flush_buffer(tool_buffer, preserved)
+        _flush_buffer(code_buffer, preserved)
+        preserved.append(line)
+        return in_code_block
+    if stripped.startswith("```"):
+        return _toggle_code_fence(line, preserved, code_buffer, in_code_block)
+    if in_code_block:
+        code_buffer.append(line)
+        return True
+    if len(stripped) > 200 and any(m in stripped for m in ("Output:", "Result:", "STDOUT:", "STDERR:")):
+        tool_buffer.append(stripped)
+        return False
+    preserved.append(line)
+    return False
+
+
+def _toggle_code_fence(
+    line: str, preserved: list[str], code_buffer: list[str], in_code_block: bool,
+) -> bool:
+    """Alterna el estado de bloque de codigo y compacta si es largo.
+
+    Args:
+        line: Linea con la cerca de codigo.
+        preserved: Lineas preservadas de salida.
+        code_buffer: Buffer de lineas de codigo.
+        in_code_block: Estado actual del bloque.
+
+    Returns:
+        Nuevo estado del bloque de codigo.
+    """
+    in_code_block = not in_code_block
+    if not in_code_block and len(code_buffer) > 20:
+        preserved.append(f"``` ... [{len(code_buffer)} lines compressed] ... ```")
+        code_buffer.clear()
+        return in_code_block
+    code_buffer.append(line)
+    return in_code_block
 
 
 def _flush_buffer(buf: list[str], target: list[str]) -> None:

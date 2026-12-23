@@ -150,7 +150,15 @@ class A2AProtocol:
         self._role: AgentRole = role
         self._capabilities: list[AgentCapability] = capabilities or []
         self._address: str = address
+        self._init_registries()
 
+        logger.info(
+            "[A2A] Inicializado: agent=%s, role=%s, caps=%d",
+            agent_id, role.name, len(capabilities or []),
+        )
+
+    def _init_registries(self) -> None:
+        """Inicializa registros internos de agentes, handlers e historial."""
         # Registro de agentes conocidos
         self._agents: dict[str, AgentNode] = {}
         # Manejadores de mensajes por tipo
@@ -158,11 +166,6 @@ class A2AProtocol:
         # Historial de mensajes
         self._history: list[A2AMessage] = []
         self._max_history: int = 1000
-
-        logger.info(
-            "[A2A] Inicializado: agent=%s, role=%s, caps=%d",
-            agent_id, role.name, len(capabilities or []),
-        )
 
     def register(self) -> AgentNode:
         """Registra este agente en la red A2A.
@@ -201,11 +204,8 @@ class A2AProtocol:
         return results
 
     def send_message(
-        self,
-        target: str,
-        msg_type: MessageType,
-        payload: dict[str, Any],
-        correlation_id: str = "",
+        self, target: str, msg_type: MessageType,
+        payload: dict[str, Any], correlation_id: str = "",
     ) -> A2AMessage:
         """Envia un mensaje a otro agente.
 
@@ -221,13 +221,32 @@ class A2AProtocol:
         Raises:
             ValueError: Si el destino no existe.
         """
+        self._validate_target(target)
+        msg: A2AMessage = self._build_message(
+            target, msg_type, payload, correlation_id
+        )
+        self._record_message(msg)
+
+        logger.debug(
+            "[A2A] Message sent: %s -> %s (%s)",
+            self._agent_id, target, msg_type.name,
+        )
+        return msg
+
+    def _validate_target(self, target: str) -> None:
+        """Valida que el agente destino exista o sea broadcast '*'."""
         if target not in self._agents and target != "*":
             raise ValueError(
                 f"[A2A] Destino desconocido: {target}. "
                 f"WHY: el agente no esta registrado. WHERE: send_message."
             )
 
-        msg: A2AMessage = A2AMessage(
+    def _build_message(
+        self, target: str, msg_type: MessageType,
+        payload: dict[str, Any], correlation_id: str,
+    ) -> A2AMessage:
+        """Construye el mensaje A2A con ID y correlacion generados."""
+        return A2AMessage(
             message_id=f"msg_{uuid.uuid4().hex[:12]}",
             msg_type=msg_type,
             source=self._agent_id,
@@ -236,18 +255,13 @@ class A2AProtocol:
             correlation_id=correlation_id or f"corr_{uuid.uuid4().hex[:8]}",
         )
 
+    def _record_message(self, msg: A2AMessage) -> None:
+        """Registra el mensaje en el historial y despacha handlers locales."""
         self._history.append(msg)
         if len(self._history) > self._max_history:
             self._history.pop(0)
-
         # Ejecutar handlers locales
         self._dispatch_handlers(msg)
-
-        logger.debug(
-            "[A2A] Message sent: %s -> %s (%s)",
-            self._agent_id, target, msg_type.name,
-        )
-        return msg
 
     def on_message(
         self,

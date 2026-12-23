@@ -58,13 +58,43 @@ class PromptCompressor(CompressionStrategies):
         self._max_context_tokens: int = max(max_context_tokens, 512)
         self._cache: dict[str, CompressionResult] = {}
         self._cache_max: int = cache_size
-        self._stats: dict[str, int] = {
+        self._stats: dict[str, int] = self._empty_stats()
+        self._init_token_counter()
+        self._method_fallback: str = "extractive"
+        self._current_original: str = ""
+        self._current_ratio: float = default_ratio
+
+    @staticmethod
+    def _empty_stats() -> dict[str, int]:
+        """Construye el diccionario de estadisticas iniciales.
+
+        Returns:
+            Dict de contadores de compresion en cero.
+        """
+        return {
             "total_compressions": 0,
             "extractive_count": 0,
             "abstractive_count": 0,
             "structured_count": 0,
         }
-        # Try to use tiktoken for accurate token counting
+
+    @staticmethod
+    def _empty_compression_result(method: str) -> CompressionResult:
+        """Construye el resultado vacio cuando no hay texto a comprimir.
+
+        Args:
+            method: Estrategia solicitada.
+
+        Returns:
+            CompressionResult con contadores en cero y texto vacio.
+        """
+        return CompressionResult(
+            original_tokens=0, compressed_tokens=0, ratio=1.0,
+            text="", method=method,
+        )
+
+    def _init_token_counter(self) -> None:
+        """Inicializa el contador de tokens (tiktoken si esta disponible)."""
         self._use_tiktoken: bool = False
         try:
             import tiktoken
@@ -72,10 +102,6 @@ class PromptCompressor(CompressionStrategies):
             self._use_tiktoken = True
         except ImportError:
             self._tiktoken_enc = None
-        # Estrategias de compresion (usadas por CompressionStrategies)
-        self._method_fallback: str = "extractive"
-        self._current_original: str = ""
-        self._current_ratio: float = default_ratio
 
     def compress(
         self,
@@ -95,45 +121,71 @@ class PromptCompressor(CompressionStrategies):
         """
         ratio: float = target_ratio if target_ratio is not None else self._default_ratio
         if not text:
-            return CompressionResult(
-                original_tokens=0, compressed_tokens=0, ratio=1.0,
-                text="", method=method,
-            )
-
-        # Cache check
+            return self._empty_compression_result(method)
         cache_key: str = f"{hash(text)}_{ratio}_{method}"
         if cache_key in self._cache:
             return self._cache[cache_key]
-
         original_tokens: int = self._count_tokens(text)
         actual_method: str = method if method != "auto" else self._detect_best_method(text, ratio)
+        compressed: str = self._compress_with_method(text, ratio, actual_method)
+        result: CompressionResult = self._build_compression_result(original_tokens, compressed, actual_method)
+        self._store_compression(cache_key, result)
+        return result
 
-        if actual_method == "extractive":
+    def _compress_with_method(self, text: str, ratio: float, method: str) -> str:
+        """Aplica la estrategia indicada y contabiliza su uso.
+
+        Args:
+            text: Texto a comprimir.
+            ratio: Ratio objetivo.
+            method: Estrategia resuelta ('extractive' u otra).
+
+        Returns:
+            Texto comprimido por la estrategia elegida.
+        """
+        if method == "extractive":
             compressed: str = self.extractive_compress(text, ratio)
             self._stats["extractive_count"] += 1
-        else:
-            compressed = self.abstractive_compress(text, ratio)
-            self._stats["abstractive_count"] += 1
+            return compressed
+        compressed = self.abstractive_compress(text, ratio)
+        self._stats["abstractive_count"] += 1
+        return compressed
 
+    def _build_compression_result(
+        self, original_tokens: int, compressed: str, method: str
+    ) -> CompressionResult:
+        """Construye el resultado con tokens y ratio efectivo.
+
+        Args:
+            original_tokens: Tokens del texto original.
+            compressed: Texto comprimido.
+            method: Estrategia usada.
+
+        Returns:
+            CompressionResult con metricas calculadas.
+        """
         compressed_tokens: int = self._count_tokens(compressed)
         actual_ratio: float = compressed_tokens / original_tokens if original_tokens > 0 else 1.0
-
-        result: CompressionResult = CompressionResult(
+        return CompressionResult(
             original_tokens=original_tokens,
             compressed_tokens=compressed_tokens,
             ratio=actual_ratio,
             text=compressed,
-            method=actual_method,
+            method=method,
         )
 
-        # Cache management
+    def _store_compression(self, cache_key: str, result: CompressionResult) -> None:
+        """Actualiza estadisticas y cache LRU de compresiones.
+
+        Args:
+            cache_key: Clave de cache de la compresion.
+            result: Resultado a almacenar.
+        """
         self._stats["total_compressions"] += 1
         if self._cache_max > 0:
             self._cache[cache_key] = result
             if len(self._cache) > self._cache_max:
                 self._cache.pop(next(iter(self._cache)))
-
-        return result
 
     def extractive_compress(self, text: str, ratio: float = 0.5) -> str:
         """Compresion extractiva: elimina redundancia preservando informacion.
@@ -210,12 +262,24 @@ class PromptCompressor(CompressionStrategies):
         remaining: int = max_tokens - current_tokens
 
         if remaining > 0:
-            extra: str = "\n".join(compressed)
-            extra_compressed: str = self._aggressive_extractive(extra)
-            extra_truncated: str = extra_compressed[:remaining * 4]
-            base = base + "\n" + extra_truncated if extra_truncated else base
-
+            base = self._append_prompt_extra(base, compressed, remaining)
         return base[:max_tokens * 4]
+
+    def _append_prompt_extra(self, base: str, compressed: list[str], remaining: int) -> str:
+        """Agrega al prompt base el texto extra comprimido y truncado.
+
+        Args:
+            base: Texto base con lineas preservadas.
+            compressed: Lineas no preservadas.
+            remaining: Tokens disponibles.
+
+        Returns:
+            Prompt base con el extra agregado si cabe.
+        """
+        extra: str = "\n".join(compressed)
+        extra_compressed: str = self._aggressive_extractive(extra)
+        extra_truncated: str = extra_compressed[:remaining * 4]
+        return base + "\n" + extra_truncated if extra_truncated else base
 
     def compress_conversation(
         self,
@@ -235,8 +299,27 @@ class PromptCompressor(CompressionStrategies):
         """
         if not messages:
             return messages
+        system_msgs, other_msgs = self._partition_conversation(messages, preserve_system)
+        system_tokens: int = sum(self._count_tokens(m.get("content", "")) for m in system_msgs)
+        remaining: int = max(64, max_tokens - system_tokens)
+        if len(other_msgs) > 4:
+            other_msgs = self._compress_middle_messages(other_msgs)
+        self._apply_proportional_budget(other_msgs, remaining)
+        return system_msgs + other_msgs
 
-        # Preservar system messages
+    @staticmethod
+    def _partition_conversation(
+        messages: list[dict[str, str]], preserve_system: bool
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """Separa mensajes system preservados del resto de la conversacion.
+
+        Args:
+            messages: Lista de mensajes {role, content}.
+            preserve_system: Si se preservan mensajes system.
+
+        Returns:
+            Tupla (system_msgs, other_msgs).
+        """
         system_msgs: list[dict[str, str]] = []
         other_msgs: list[dict[str, str]] = []
         for msg in messages:
@@ -244,24 +327,37 @@ class PromptCompressor(CompressionStrategies):
                 system_msgs.append(msg)
             else:
                 other_msgs.append(msg)
+        return system_msgs, other_msgs
 
-        system_tokens: int = sum(self._count_tokens(m.get("content", "")) for m in system_msgs)
-        remaining: int = max(64, max_tokens - system_tokens)
+    def _compress_middle_messages(
+        self, other_msgs: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
+        """Comprime los mensajes centrales conservando primero y ultimos.
 
-        # Comprimir mensajes del centro (preservar primero y ultimo)
-        if len(other_msgs) > 4:
-            head: list[dict[str, str]] = other_msgs[:2]
-            tail: list[dict[str, str]] = other_msgs[-2:]
-            middle: list[dict[str, str]] = other_msgs[2:-2]
+        Args:
+            other_msgs: Mensajes no-system (mas de 4).
 
-            for msg in middle:
-                content: str = msg.get("content", "")
-                compressed: str = self._aggressive_extractive(content)
-                msg["content"] = compressed[:100]
+        Returns:
+            Lista reconstruida head + middle + tail.
+        """
+        head: list[dict[str, str]] = other_msgs[:2]
+        tail: list[dict[str, str]] = other_msgs[-2:]
+        middle: list[dict[str, str]] = other_msgs[2:-2]
+        for msg in middle:
+            content: str = msg.get("content", "")
+            compressed: str = self._aggressive_extractive(content)
+            msg["content"] = compressed[:100]
+        return head + middle + tail
 
-            other_msgs = head + middle + tail
+    def _apply_proportional_budget(
+        self, other_msgs: list[dict[str, str]], remaining: int
+    ) -> None:
+        """Recorta contenido de mensajes proporcionalmente al budget restante.
 
-        # Presupuesto proporcional
+        Args:
+            other_msgs: Mensajes no-system a recortar in-place.
+            remaining: Tokens disponibles para esos mensajes.
+        """
         total_other: int = sum(self._count_tokens(m.get("content", "")) for m in other_msgs)
         if total_other > remaining:
             ratio: float = remaining / total_other if total_other > 0 else 1.0
@@ -270,8 +366,6 @@ class PromptCompressor(CompressionStrategies):
                 target: int = max(10, int(self._count_tokens(content) * ratio))
                 if self._count_tokens(content) > target:
                     msg["content"] = self._aggressive_extractive(content)[:target * 4]
-
-        return system_msgs + other_msgs
 
     def allocate_budget(
         self,
@@ -291,14 +385,7 @@ class PromptCompressor(CompressionStrategies):
         if total == 0:
             return TokenBudget(total=total_tokens, used=0, remaining=total_tokens)
 
-        budgets: dict[str, int] = {}
-        used: int = 0
-        for name, content in sections.items():
-            proportion: float = self._count_tokens(content) / total
-            allocated: int = max(10, int(total_tokens * proportion))
-            budgets[name] = allocated
-            used += allocated
-
+        budgets, used = self._distribute_budget(sections, total, total_tokens)
         remaining: int = max(0, total_tokens - used)
         return TokenBudget(
             total=total_tokens,
@@ -306,6 +393,28 @@ class PromptCompressor(CompressionStrategies):
             remaining=remaining,
             sections=budgets,
         )
+
+    def _distribute_budget(
+        self, sections: dict[str, str], total: int, total_tokens: int
+    ) -> tuple[dict[str, int], int]:
+        """Reparte el presupuesto proporcionalmente al tamano de cada seccion.
+
+        Args:
+            sections: Mapa de nombre -> contenido.
+            total: Tokens totales de todas las secciones.
+            total_tokens: Presupuesto total a repartir.
+
+        Returns:
+            Tupla (budgets por seccion, tokens usados).
+        """
+        budgets: dict[str, int] = {}
+        used: int = 0
+        for name, content in sections.items():
+            proportion: float = self._count_tokens(content) / total
+            allocated: int = max(10, int(total_tokens * proportion))
+            budgets[name] = allocated
+            used += allocated
+        return budgets, used
 
     def get_stats(self) -> dict[str, int]:
         """Retorna estadisticas de compresion.

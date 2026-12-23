@@ -5,6 +5,7 @@ Cubre: registro, auto-descubrimiento, ejecución de tools instaladas,
 manejo de errores, cache de instancias y estadísticas.
 """
 
+
 from __future__ import annotations
 
 import tempfile
@@ -17,10 +18,6 @@ import pytest
 from harness.plugins.registry import PluginBase, ToolRegistry
 from harness.plugins.registry import registry as global_registry
 from harness.plugins.tools.example_tool import EchoTool, GreeterTool
-
-# ===========================================================================
-# Helpers para manipular estado global
-# ===========================================================================
 
 
 def _save_global_state(reg: ToolRegistry) -> dict:
@@ -39,11 +36,6 @@ def _restore_global_state(reg: ToolRegistry, state: dict) -> None:
     reg._instances.clear()
     reg._instances.update(state["_instances"])
     reg._discovered = state["_discovered"]
-
-
-# ===========================================================================
-# Dummy plugins para tests
-# ===========================================================================
 
 
 class DummyPlugin(PluginBase):
@@ -70,11 +62,6 @@ class NoNamePlugin(PluginBase):
 
     def execute(self, **kwargs: Any) -> str:
         return "noname"
-
-
-# ===========================================================================
-# Fixtures
-# ===========================================================================
 
 
 @pytest.fixture
@@ -113,11 +100,6 @@ def tools_dir() -> Path:
     shutil.rmtree(str(tmp), ignore_errors=True)
 
 
-# ===========================================================================
-# Tests: PluginBase
-# ===========================================================================
-
-
 class TestPluginBase:
     """Tests para PluginBase abstracto."""
 
@@ -133,11 +115,6 @@ class TestPluginBase:
         assert p.name == ""
         assert p.description == ""
         assert p.version == "0.1.0"
-
-
-# ===========================================================================
-# Tests: Registro de Plugins
-# ===========================================================================
 
 
 class TestRegistration:
@@ -183,11 +160,6 @@ class TestRegistration:
             def execute(self, **kwargs: Any) -> str: return "second"
 
         assert registry._tools["dup"] is Second
-
-
-# ===========================================================================
-# Tests: Obtención de Instancias
-# ===========================================================================
 
 
 class TestGetInstance:
@@ -240,11 +212,6 @@ class TestGetInstance:
         with mock.patch.object(registry, "discover_all") as mock_discover:
             registry.get("something")
             mock_discover.assert_called_once()
-
-
-# ===========================================================================
-# Tests: Auto-Discovery
-# ===========================================================================
 
 
 class TestAutoDiscovery:
@@ -325,11 +292,6 @@ class TestAutoDiscovery:
         assert count >= 0  # puede ser 0 si no hay tools adicionales
 
 
-# ===========================================================================
-# Tests: list_tools
-# ===========================================================================
-
-
 class TestListTools:
     """Tests para list_tools."""
 
@@ -364,11 +326,6 @@ class TestListTools:
             mock_discover.assert_called_once()
 
 
-# ===========================================================================
-# Tests: Estadísticas
-# ===========================================================================
-
-
 class TestStats:
     """Tests para get_stats."""
 
@@ -387,11 +344,6 @@ class TestStats:
         assert stats["total"] == 1
         assert stats["discovered"] is True
         assert len(stats["tools"]) == 1
-
-
-# ===========================================================================
-# Tests: Edge Cases y Manejo de Errores
-# ===========================================================================
 
 
 class TestEdgeCases:
@@ -421,11 +373,6 @@ class TestEdgeCases:
         inst1 = registry.get("dummy")
         inst2 = registry.get("dummy")
         assert inst1 is inst2
-
-
-# ===========================================================================
-# Tests: Global Registry (singleton)
-# ===========================================================================
 
 
 class TestGlobalRegistry:
@@ -467,11 +414,6 @@ class TestGlobalRegistry:
             _restore_global_state(global_registry, state)
 
 
-# ===========================================================================
-# Tests: Ejecución de Tools Reales
-# ===========================================================================
-
-
 class TestToolExecution:
     """Tests para ejecución de herramientas reales."""
 
@@ -509,11 +451,6 @@ class TestToolExecution:
         assert inst.execute(name="Registry World") == "Hola Registry World!"
 
 
-# ===========================================================================
-# Tests: Decorator Registration Pattern
-# ===========================================================================
-
-
 class TestDecoratorPattern:
     """Tests para el patrón de registro via decorador."""
 
@@ -543,38 +480,3 @@ class TestDecoratorPattern:
         assert ReturnedPlugin.name == "rtn"
         instance = ReturnedPlugin()
         assert instance.execute() == "rtn"
-
-
-# ===========================================================================
-# Tests: Documentación
-# ===========================================================================
-
-
-class TestToolDocumentation:
-    """Tests que los plugins tienen documentación básica."""
-
-    def test_greeter_has_description(self) -> None:
-        """GreeterTool tiene descripción."""
-        assert GreeterTool.description == "Saluda al usuario"
-
-    def test_echo_has_description(self) -> None:
-        """EchoTool tiene descripción."""
-        assert EchoTool.description == "Repite el texto"
-
-    def test_greeter_has_name(self) -> None:
-        """GreeterTool tiene name."""
-        assert GreeterTool.name == "greeter"
-
-    def test_echo_has_name(self) -> None:
-        """EchoTool tiene name."""
-        assert EchoTool.name == "echo"
-
-    def test_plugin_base_doc_inherited(self) -> None:
-        """Plugins heredan docstring de PluginBase si no lo sobreescriben."""
-        class DocPlugin(PluginBase):
-            name = "doc"
-            description = "Doc test"
-            def execute(self, **kwargs: Any) -> str:
-                return "doc"
-
-        assert DocPlugin.execute.__doc__ is None  # No hereda docstring de método base

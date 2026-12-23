@@ -101,14 +101,7 @@ class IDEAdapter:
             OSError: Si hay errores de permisos al escribir en el destino.
         """
         # Mapear nombre comercial a nombre interno de runtime
-        name_to_runtime: dict[str, str] = {
-            "Claude Code": "claude",
-            "Codex CLI": "codex",
-            "Cursor": "cursor",
-            "OpenCode": "opencode",
-            "Gemini CLI": "gemini",
-        }
-        runtime_name: str | None = name_to_runtime.get(target_ide)
+        runtime_name = self._runtime_name_for(target_ide)
 
         if not runtime_name:
             logger.warning("IDE destino no soportado: %s", target_ide)
@@ -121,6 +114,18 @@ class IDEAdapter:
         except Exception as exc:  # noqa: BLE001
             logger.error("Error exportando a %s: %s", target_ide, exc)
             return False
+
+    @staticmethod
+    def _runtime_name_for(target_ide: str) -> str | None:
+        """Mapea el nombre comercial del IDE a su runtime interno."""
+        name_to_runtime: dict[str, str] = {
+            "Claude Code": "claude",
+            "Codex CLI": "codex",
+            "Cursor": "cursor",
+            "OpenCode": "opencode",
+            "Gemini CLI": "gemini",
+        }
+        return name_to_runtime.get(target_ide)
 
     def export_all(self, dry_run: bool = False) -> dict[str, bool]:
         """Exporta la configuracion a todos los runtimes soportados.

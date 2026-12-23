@@ -50,24 +50,27 @@ class ProgressLedger:
         Raises:
             ValueError: Si el ID o la evidencia estan vacios.
         """
-        if not problem_id:
-            raise ValueError(
-                "WHAT: problem_id vacio. WHY: el ID es la clave del ledger. "
-                "WHERE: ProgressLedger.mark_solved."
-            )
-        if not evidence:
-            raise ValueError(
-                "WHAT: evidencia vacia. WHY: cada resolucion debe ser "
-                "auditable. WHERE: ProgressLedger.mark_solved."
-            )
+        _validate_solved_inputs(problem_id, evidence)
         if problem_id in self._solved:
             return False
         self._solved[problem_id] = evidence
         if self._path is not None:
-            record = {"evidence": evidence, "problem_id": problem_id}
-            with self._path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self._append_record(problem_id, evidence)
         return True
+
+    def _append_record(self, problem_id: str, evidence: str) -> None:
+        """Agrega una linea JSONL al journal append-only.
+
+        Args:
+            problem_id: Identificador estable del problema.
+            evidence: Evidencia formal de la resolucion.
+        """
+        path = self._path
+        if path is None:
+            return
+        record = {"evidence": evidence, "problem_id": problem_id}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def is_solved(self, problem_id: str) -> bool:
         """True si el problema ya fue resuelto (monotonía)."""
@@ -120,3 +123,25 @@ class ProgressLedger:
                 "WHY: el ledger es auditable. WHERE: ProgressLedger."
             )
         return problem_id, evidence
+
+
+def _validate_solved_inputs(problem_id: str, evidence: str) -> None:
+    """Valida ID y evidencia no vacios para marcar un problema resuelto.
+
+    Args:
+        problem_id: Identificador estable del problema.
+        evidence: Evidencia formal de la resolucion.
+
+    Raises:
+        ValueError: Si el ID o la evidencia estan vacios.
+    """
+    if not problem_id:
+        raise ValueError(
+            "WHAT: problem_id vacio. WHY: el ID es la clave del ledger. "
+            "WHERE: ProgressLedger.mark_solved."
+        )
+    if not evidence:
+        raise ValueError(
+            "WHAT: evidencia vacia. WHY: cada resolucion debe ser "
+            "auditable. WHERE: ProgressLedger.mark_solved."
+        )

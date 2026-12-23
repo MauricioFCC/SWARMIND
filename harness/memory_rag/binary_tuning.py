@@ -120,22 +120,8 @@ class OversampleTuner:
         """
         recall = max(0.0, min(1.0, float(recall)))
         current = self.value_for(collection)
-        previous = self._recall.get(collection)
-        smoothed = recall if previous is None else (
-            self.alpha * recall + (1.0 - self.alpha) * previous
-        )
-        self._recall[collection] = smoothed
-        self._samples[collection] = self._samples.get(collection, 0) + 1
-        if smoothed < self.target_recall:
-            updated = self._clamp(
-                max(current + 1, math.ceil(current * self.up_factor))
-            )
-        elif smoothed > self.target_recall + self.upper_margin:
-            updated = self._clamp(
-                min(current - 1, math.floor(current * self.down_factor))
-            )
-        else:
-            updated = current
+        smoothed = self._smooth_recall(collection, recall)
+        updated = self._next_oversample(current, smoothed)
         if updated != current:
             logger.info(
                 "oversample '%s': %d -> %d (recall~%.3f, muestras=%d)",
@@ -144,6 +130,44 @@ class OversampleTuner:
         self._values[collection] = updated
         self._persist(collection, updated)
         return updated
+
+    def _smooth_recall(self, collection: str, recall: float) -> float:
+        """Actualiza y retorna el recall suavizado por EWMA.
+
+        Args:
+            collection: Coleccion consultada.
+            recall: Recall medido en la query.
+
+        Returns:
+            Recall suavizado con contador de muestras actualizado.
+        """
+        previous = self._recall.get(collection)
+        smoothed = recall if previous is None else (
+            self.alpha * recall + (1.0 - self.alpha) * previous
+        )
+        self._recall[collection] = smoothed
+        self._samples[collection] = self._samples.get(collection, 0) + 1
+        return smoothed
+
+    def _next_oversample(self, current: int, smoothed: float) -> int:
+        """Calcula el siguiente oversample segun el recall suavizado.
+
+        Args:
+            current: Oversample actual.
+            smoothed: Recall suavizado.
+
+        Returns:
+            Oversample acotado al rango permitido.
+        """
+        if smoothed < self.target_recall:
+            return self._clamp(
+                max(current + 1, math.ceil(current * self.up_factor))
+            )
+        if smoothed > self.target_recall + self.upper_margin:
+            return self._clamp(
+                min(current - 1, math.floor(current * self.down_factor))
+            )
+        return current
 
     def stats(self) -> dict[str, Any]:
         """Resumen del control para telemetria.

@@ -57,23 +57,12 @@ class _CoreMixin:
     db_path: Any
 
     def __init__(
-        self,
-        db_path: str | None = None,
-        allow_fallback: bool = False,
-        config: Any = None,
-        blob_path: str | None = None,
-        readonly: bool = False,
-        memory_guard: Any = None,
-        strict_guard: bool | None = None,
-        heat_policy: Any = None,
-        reconcile_every: int | None = None,
-        index_governance: bool | None = None,
-        oversample_tuner: Any = None,
-        calibrate_bq: bool | None = None,
-        pool_capacity: int | None = None,
-    ) -> None:
+        self, db_path: str | None = None, allow_fallback: bool = False, config: Any = None,
+        blob_path: str | None = None, readonly: bool = False, memory_guard: Any = None,
+        strict_guard: bool | None = None, heat_policy: Any = None, reconcile_every: int | None = None,
+        index_governance: bool | None = None, oversample_tuner: Any = None, calibrate_bq: bool | None = None,
+        pool_capacity: int | None = None) -> None:
         """Abre la base y garantiza las colecciones base.
-
         Args:
             db_path: Ruta de la base; por defecto ``config.ruscadb_path``.
             allow_fallback: Compatibilidad con la firma de LanceVectorStore.

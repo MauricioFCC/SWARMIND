@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -66,51 +67,53 @@ def check_ollama() -> bool:
     return False
 
 
-def check_dependencies() -> None:
-    """Check dependencies."""
+def _missing_optional_deps() -> list[str]:
+    """Detecta dependencias opcionales faltantes."""
     missing: list[str] = []
     try:
         import numpy  # noqa: F401
     except ImportError:
         missing.append("numpy")
-
     try:
         import yaml  # noqa: F401
     except ImportError:
         missing.append("pyyaml")
-
     try:
         import schedule  # noqa: F401
     except ImportError:
         missing.append("schedule")
-
     try:
         import requests  # noqa: F401
     except ImportError:
         missing.append("requests")
+    return missing
 
-    # LanceDB es obligatorio, no opcional
+
+def _install_missing(missing: list[str]) -> None:
+    """Instala dependencias faltantes o informa el error."""
+    if not missing:
+        banner("Dependencias basicas satisfechas.")
+        return
+    banner(f"Dependencias adicionales no encontradas: {', '.join(missing)}")
+    banner("Instalando automaticamente...")
+    try:
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install"] + missing,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        banner(f"Dependencias instaladas: {', '.join(missing)}")
+    except Exception as exc:  # noqa: BLE001
+        banner(f"ERROR: No se pudieron instalar dependencias: {exc}")
+        banner("Instala manualmente: pip install " + " ".join(missing))
+
+
+def check_dependencies() -> None:
+    """Check dependencies."""
     if not check_lancedb():
         banner("LanceDB es OBLIGATORIO. El sistema no puede funcionar sin el.")
         sys.exit(1)
-
-    if missing:
-        banner(f"Dependencias adicionales no encontradas: {', '.join(missing)}")
-        banner("Instalando automaticamente...")
-        try:
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install"] + missing,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            banner(f"Dependencias instaladas: {', '.join(missing)}")
-        except Exception as exc:  # noqa: BLE001
-            banner(f"ERROR: No se pudieron instalar dependencias: {exc}")
-            banner("Instala manualmente: pip install " + " ".join(missing))
-    else:
-        banner("Dependencias basicas satisfechas.")
-
-    # Ollama check (no blocking)
+    _install_missing(_missing_optional_deps())
     ollama_ok = check_ollama()
     if ollama_ok:
         banner("ModelRouter podra usar modo LOCAL con Ollama.")
@@ -178,54 +181,55 @@ def init_lancedb(base: Path) -> None:
         sys.exit(1)
 
 
-def setup_mcp_servers(base: Path) -> None:
-    """Interactive MCP server setup."""
+def _print_mcp_menu() -> None:
+    """Imprime la cabecera y el menu de servidores MCP disponibles."""
     logger.info("")
     banner("ðŸ”Œ MCP Client activo. El sistema soporta servidores MCP comunitarios.")
     banner("   Ver: https://github.com/modelcontextprotocol/servers")
     logger.info("")
+    logger.info("  Servidores disponibles:")
+    logger.info("    1. filesystem — Acceso a archivos (read/write/list)")
+    logger.info("    2. github     — API de GitHub (issues, PRs, repos)")
+    logger.info("    3. postgres   — Consultas PostgreSQL")
+    logger.info("    4. memory     — Memoria persistente / grafo de conocimiento")
+    logger.info("    5. brave_search — Busqueda web")
+    logger.info("    6. none       — No habilitar ninguno ahora")
+    logger.info("")
 
+
+def _configure_mcp_choice() -> None:
+    """Pide al usuario un servidor MCP y muestra su comando de instalacion."""
+    try:
+        choice = input("  Selecciona un numero (1-6): ").strip()
+        server_map = {
+            "1": ("filesystem", "npx -y @modelcontextprotocol/server-filesystem /path/to/allowed/dir"),
+            "2": ("github", "docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server"),
+            "3": ("postgres", "npx -y @modelcontextprotocol/server-postgres postgresql://user:pass@host:5432/db"),
+            "4": ("memory", "npx -y @modelcontextprotocol/server-memory"),
+            "5": ("brave_search", "BRAVE_API_KEY=xxx npx -y @brave/brave-search-mcp-server"),
+        }
+        if choice in server_map:
+            name, install_cmd = server_map[choice]
+            banner(f"Servidor '{name}' seleccionado.")
+            banner(f"Instalalo con: {install_cmd}")
+            banner("Luego habilitalo en harness/tools_sandbox/mcp_servers.yaml")
+        elif choice == "6":
+            banner("OK, podes habilitarlos luego en mcp_servers.yaml.")
+        else:
+            banner("Opcion invalida. Podes configurarlo luego.")
+    except (EOFError, KeyboardInterrupt) as exc:
+        logger.debug("init: configuracion MCP interrumpida (%s)", exc)
+
+
+def setup_mcp_servers(base: Path) -> None:
+    """Interactive MCP server setup."""
+    _print_mcp_menu()
     if _ask_yes_no("¿Querés habilitar algún servidor MCP ahora?"):
-        logger.info("")
-        logger.info("  Servidores disponibles:")
-        logger.info("    1. filesystem — Acceso a archivos (read/write/list)")
-        logger.info("    2. github     — API de GitHub (issues, PRs, repos)")
-        logger.info("    3. postgres   — Consultas PostgreSQL")
-        logger.info("    4. memory     — Memoria persistente / grafo de conocimiento")
-        logger.info("    5. brave_search — Busqueda web")
-        logger.info("    6. none       — No habilitar ninguno ahora")
-        logger.info("")
-
-        try:
-            choice = input("  Selecciona un numero (1-6): ").strip()
-            server_map = {
-                "1": ("filesystem", "npx -y @modelcontextprotocol/server-filesystem /path/to/allowed/dir"),
-                "2": ("github", "docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server"),
-                "3": ("postgres", "npx -y @modelcontextprotocol/server-postgres postgresql://user:pass@host:5432/db"),
-                "4": ("memory", "npx -y @modelcontextprotocol/server-memory"),
-                "5": ("brave_search", "BRAVE_API_KEY=xxx npx -y @brave/brave-search-mcp-server"),
-            }
-            if choice in server_map:
-                name, install_cmd = server_map[choice]
-                banner(f"Servidor '{name}' seleccionado.")
-                banner(f"Instalalo con: {install_cmd}")
-                banner("Luego habilitalo en harness/tools_sandbox/mcp_servers.yaml")
-            elif choice == "6":
-                banner("OK, podes habilitarlos luego en mcp_servers.yaml.")
-            else:
-                banner("Opcion invalida. Podes configurarlo luego.")
-        except (EOFError, KeyboardInterrupt) as exc:
-            logger.debug("init: configuracion MCP interrumpida (%s)", exc)
+        _configure_mcp_choice()
 
 
-def init_project(project_path: str = "") -> str:
-    """Init project."""
-    if project_path:
-        base = Path(project_path).resolve()
-    else:
-        base = Path.cwd()
-
-    # Check for legacy lancedb_store and migrate
+def _migrate_legacy_db(base: Path) -> None:
+    """Migra lancedb_store legacy a lancedb si hace falta."""
     legacy_db = base / "harness" / "db" / "lancedb_store"
     new_db = base / "harness" / "db" / "lancedb"
     if legacy_db.exists() and not new_db.exists():
@@ -233,21 +237,9 @@ def init_project(project_path: str = "") -> str:
         legacy_db.rename(new_db)
         banner("Migracion completada.")
 
-    if not (base / "harness").exists():
-        banner("No se detecto un proyecto Harness. Inicializando...")
-        create_structure(base)
-    else:
-        banner("Proyecto Harness detectado. Verificando estructura...")
-        create_structure(base)
 
-    check_dependencies()
-    init_lancedb(base)
-
-    # ── Migración automática de BD legacy ──
-    _auto_migrate(base)
-
-    setup_mcp_servers(base)
-
+def _print_init_footer(base: Path) -> None:
+    """Imprime el mensaje final con comandos utiles."""
     banner("Inicializacion completa.")
     banner(f"Directorio: {base}")
     banner("Comandos utiles:")
@@ -255,7 +247,36 @@ def init_project(project_path: str = "") -> str:
     banner("  python harness/run.py --force-cloud \"@swe: crear API\"")
     banner("  python harness/scripts/generate_llms_txt.py")
 
+
+def init_project(project_path: str = "") -> str:
+    """Init project."""
+    base = Path(project_path).resolve() if project_path else Path.cwd()
+    _migrate_legacy_db(base)
+    if not (base / "harness").exists():
+        banner("No se detecto un proyecto Harness. Inicializando...")
+    else:
+        banner("Proyecto Harness detectado. Verificando estructura...")
+    create_structure(base)
+    check_dependencies()
+    init_lancedb(base)
+    _auto_migrate(base)
+    setup_mcp_servers(base)
+    _print_init_footer(base)
     return str(base)
+
+
+def _print_migration_result(imp: dict[str, Any], result: dict[str, Any]) -> None:
+    """Imprime el resultado de migrar una base legacy."""
+    banner("Migrando '{}'...".format(imp["name"]))
+    if result["migrated_collections"]:
+        banner("[OK] Migradas: {}".format(", ".join(result["migrated_collections"])))
+    if result["created"]:
+        banner("[NEW] Creadas: {}".format(", ".join(result["created"])))
+    if result["errors"]:
+        for e in result["errors"]:
+            banner(f"[ERROR] {e}")
+    if result.get("backup_path"):
+        banner("[BACKUP] {}".format(result["backup_path"]))
 
 
 def _auto_migrate(base: Path) -> None:
@@ -263,63 +284,51 @@ def _auto_migrate(base: Path) -> None:
     import_dir = base / "harness" / "db" / "import"
     if not import_dir.exists():
         return
-
-    # Solo import si hay algo que migrar
     from harness.db.migrate_db import DBMigrator
-
     migrator = DBMigrator()
     imports = migrator.scan_imports()
     if not imports:
         return
-
     banner(f"Se detectaron {len(imports)} base(s) de datos para importar:")
     for imp in imports:
         banner("  * {}: {} colecciones, {}".format(
             imp["name"], len(imp["collections"]), imp["estimated_size_human"]
         ))
-
     try:
         choice = input("  Migrar ahora? [Y/n]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         choice = "y"
-
     if choice == "n":
         banner("Migracion omitida. Pods migrar luego con: python harness/run.py '!db migrate'")
         return
-
     for imp in imports:
-        banner("Migrando '{}'...".format(imp["name"]))
         result = migrator.migrate(imp["path"])
-        if result["migrated_collections"]:
-            banner("[OK] Migradas: {}".format(", ".join(result["migrated_collections"])))
-        if result["created"]:
-            banner("[NEW] Creadas: {}".format(", ".join(result["created"])))
-        if result["errors"]:
-            for e in result["errors"]:
-                banner(f"[ERROR] {e}")
-        if result.get("backup_path"):
-            banner("[BACKUP] {}".format(result["backup_path"]))
+        _print_migration_result(imp, result)
 
 
-def _auto_ingest_project() -> None:
-    """Escanea el proyecto e ingiere codigo fuente como RAG.
+def _project_root() -> Path:
+    """Devuelve la raiz del proyecto a partir de este script."""
+    return Path(__file__).resolve().parent.parent.parent
 
-    Detecta automaticamente directorios con archivos fuente fuera de
-    ``harness/`` y ``.opencode/``, y ofrece ingerirlos como chunks RAG.
-    """
-    import time as _time
 
-    from harness.memory_rag.doc_ingester import (
-        RAG_EXCLUDE,
-        RAG_EXTENSIONS,
-        ingest_project_directory,
-    )
+def _count_source_files(directory: Path, extensions: set[str], exclude: set[str]) -> int:
+    """Cuenta archivos fuente elegibles dentro de un directorio."""
+    count = 0
+    for f in directory.rglob("*"):
+        if not f.is_file() or f.suffix.lower() not in extensions:
+            continue
+        if any(part in exclude for part in f.parts):
+            continue
+        if any(part.startswith(".") for part in f.parts):
+            continue
+        count += 1
+    return count
 
-    project_root = Path(__file__).resolve().parent.parent.parent  # raiz del proyecto
-    project_root / "harness"
-    project_root / ".opencode"
 
-    # Detectar archivos relevantes fuera de harness/ y .opencode/
+def _detect_source_dirs(
+    project_root: Path, extensions: set[str], exclude: set[str]
+) -> list[tuple[str, int]]:
+    """Detecta directorios del proyecto con archivos fuente ingeribles."""
     source_dirs: list[tuple[str, int]] = []
     for item in sorted(project_root.iterdir()):
         if item.name.startswith("."):
@@ -328,43 +337,17 @@ def _auto_ingest_project() -> None:
             continue
         if not item.is_dir():
             continue
-        # Contar archivos fuente
-        count = 0
-        for f in item.rglob("*"):
-            if not f.is_file():
-                continue
-            if f.suffix.lower() not in RAG_EXTENSIONS:
-                continue
-            if any(part in RAG_EXCLUDE for part in f.parts):
-                continue
-            if any(part.startswith(".") for part in f.parts):
-                continue
-            count += 1
+        count = _count_source_files(item, extensions, exclude)
         if count > 0:
             source_dirs.append((item.name, count))
+    return source_dirs
 
-    if not source_dirs:
-        logger.info("  No se encontraron archivos fuente fuera del harness.")
-        return
 
-    logger.info("\n  Se detectaron %d directorios con codigo fuente:", len(source_dirs))
-    for name, count in sorted(source_dirs, key=lambda x: -x[1])[:10]:
-        logger.info("     - %s/ (%d archivos)", name, count)
+def _run_rag_ingest(project_root: Path) -> None:
+    """Ejecuta la ingestion RAG y registra el resumen."""
+    import time as _time
 
-    total = sum(c for _, c in source_dirs)
-    logger.info("  Total aproximado: %d archivos", total)
-
-    try:
-        choice = input("\n  \u00bfIngerir codigo fuente como RAG? [Y/n]: ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        choice = "y"
-
-    if choice == "n":
-        logger.info("  Omitido. Puedes ejecutar RAG ingest manualmente despues:")
-        logger.info("    python harness/scripts/rag_ingest.py")
-        logger.info("    python harness/run.py \"!rag ingest\"")
-        return
-
+    from harness.memory_rag.doc_ingester import ingest_project_directory
     logger.info("  Ingestando codigo fuente... (esto puede tomar unos segundos)")
     start = _time.time()
     try:
@@ -382,30 +365,33 @@ def _auto_ingest_project() -> None:
         logger.error("  \u274c Error en RAG ingest: %s", e)
 
 
-def _load_domain_skills() -> None:
-    """Carga skills específicos del dominio según TECH_STACK en project_config.yaml.
-
-    Escanea ``.opencode/config/project_config.yaml``, determina el skill de
-    dominio que corresponde al ``TECH_STACK`` y lo copia a
-    ``.opencode/skills/domain/`` como skill complementario.
-    """
-    import yaml
-
-    config_path = (
-        Path(__file__).resolve().parent.parent.parent
-        / ".opencode" / "config" / "project_config.yaml"
-    )
-    if not config_path.exists():
-        logger.info("  No se encontro project_config.yaml — saltando skills de dominio.")
+def _auto_ingest_project() -> None:
+    """Escanea el proyecto e ingiere codigo fuente como RAG."""
+    from harness.memory_rag.doc_ingester import RAG_EXCLUDE, RAG_EXTENSIONS
+    project_root = _project_root()
+    source_dirs = _detect_source_dirs(project_root, RAG_EXTENSIONS, RAG_EXCLUDE)
+    if not source_dirs:
+        logger.info("  No se encontraron archivos fuente fuera del harness.")
         return
+    logger.info("\n  Se detectaron %d directorios con codigo fuente:", len(source_dirs))
+    for name, count in sorted(source_dirs, key=lambda x: -x[1])[:10]:
+        logger.info("     - %s/ (%d archivos)", name, count)
+    total = sum(c for _, c in source_dirs)
+    logger.info("  Total aproximado: %d archivos", total)
+    try:
+        choice = input("\n  \u00bfIngerir codigo fuente como RAG? [Y/n]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        choice = "y"
+    if choice == "n":
+        logger.info("  Omitido. Puedes ejecutar RAG ingest manualmente despues:")
+        logger.info("    python harness/scripts/rag_ingest.py")
+        logger.info("    python harness/run.py \"!rag ingest\"")
+        return
+    _run_rag_ingest(project_root)
 
-    with open(config_path, encoding="utf-8") as f:
-        config = yaml.safe_load(f)
 
-    tech_stack = config.get("TECH_STACK", "") or ""
-    domain = config.get("DOMAIN", "") or ""
-
-    # Mapeo tech-stack → nombre de skill (ordenado por especificidad)
+def _select_domain_skill(tech_stack: str, domain: str) -> str | None:
+    """Selecciona el skill de dominio segun stack y dominio."""
     skill_map: list[tuple[str, str]] = [
         ("Rust", "rust-leptos"),
         ("Go", "go-web"),
@@ -413,33 +399,41 @@ def _load_domain_skills() -> None:
         ("TypeScript", "typescript-web"),
         ("Node", "typescript-web"),
     ]
-
-    # Si el stack es Rust + trading -> rust-trading
     if "Rust" in tech_stack and "trading" in domain.lower():
-        skill_name = "rust-trading"
-    else:
-        skill_name = None
-        for key, val in skill_map:
-            if key in tech_stack:
-                skill_name = val
-                break
+        return "rust-trading"
+    for key, val in skill_map:
+        if key in tech_stack:
+            return val
+    return None
 
+
+def _domain_skill_paths(skill_name: str) -> tuple[Path, Path]:
+    """Devuelve rutas origen y destino del skill de dominio."""
+    root = _project_root()
+    skill_src = root / "harness" / "skills" / "domain" / f"{skill_name}.md"
+    target_dir = root / ".opencode" / "skills" / "domain"
+    return skill_src, target_dir
+
+
+def _load_domain_skills() -> None:
+    """Carga skills específicos del dominio según TECH_STACK en project_config.yaml."""
+    import yaml
+    config_path = _project_root() / ".opencode" / "config" / "project_config.yaml"
+    if not config_path.exists():
+        logger.info("  No se encontro project_config.yaml — saltando skills de dominio.")
+        return
+    with open(config_path, encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    tech_stack = config.get("TECH_STACK", "") or ""
+    domain = config.get("DOMAIN", "") or ""
+    skill_name = _select_domain_skill(tech_stack, domain)
     if not skill_name:
         logger.info(f"  No hay skill de dominio para: TECH_STACK={tech_stack!r}")
         return
-
-    skill_src = (
-        Path(__file__).resolve().parent.parent
-        / "skills" / "domain" / f"{skill_name}.md"
-    )
+    skill_src, target_dir = _domain_skill_paths(skill_name)
     if not skill_src.exists():
         logger.info(f"  Skill de dominio {skill_name!r} no encontrado en skills/domain/")
         return
-
-    target_dir = (
-        Path(__file__).resolve().parent.parent.parent
-        / ".opencode" / "skills" / "domain"
-    )
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / f"{skill_name}.md"
     shutil.copy2(str(skill_src), str(target))

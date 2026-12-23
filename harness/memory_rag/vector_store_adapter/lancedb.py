@@ -95,7 +95,28 @@ class LanceDBAdapter(VectorStoreAdapter):
         Returns:
             IDs asignados a los registros insertados.
         """
+        data = self._build_add_rows(vectors, payloads, ids)
+        tbl = self._db.open_table(collection)
+        tbl.add(data)
+        logger.debug("LanceDBAdapter: %d registros agregados a '%s'", len(data), collection)
+        return [d["id"] for d in data]
 
+    @staticmethod
+    def _build_add_rows(
+        vectors: list[list[float]],
+        payloads: list[dict[str, Any]],
+        ids: list[str] | None,
+    ) -> list[dict[str, Any]]:
+        """Construye las filas a insertar con id, vector y metadatos.
+
+        Args:
+            vectors: Vectores a insertar.
+            payloads: Metadatos asociados.
+            ids: IDs opcionales alineados con los registros.
+
+        Returns:
+            Lista de filas listas para ``tbl.add``.
+        """
         data: list[dict[str, Any]] = []
         now = datetime.now(UTC).isoformat()
         for i, (vec, payload) in enumerate(zip(vectors, payloads)):
@@ -107,11 +128,7 @@ class LanceDBAdapter(VectorStoreAdapter):
             row: dict[str, Any] = {"id": record_id, "vector": vec, "created_at": now}
             row.update(payload)
             data.append(row)
-
-        tbl = self._db.open_table(collection)
-        tbl.add(data)
-        logger.debug("LanceDBAdapter: %d registros agregados a '%s'", len(data), collection)
-        return [d["id"] for d in data]
+        return data
 
     def search(
         self,
@@ -134,31 +151,50 @@ class LanceDBAdapter(VectorStoreAdapter):
         tbl = self._db.open_table(collection)
         # LanceDB devuelve los mas cercanos primero (menor distancia)
         results = tbl.search(vector).limit(top_k).to_list()
-
-        # Post-filtro por metadatos
         if filters:
-            filtered: list[dict[str, Any]] = []
-            for r in results:
-                match = all(
-                    r.get(k) == v or r.get("payload", {}).get(k) == v
-                    for k, v in filters.items()
-                )
-                if match:
-                    filtered.append(r)
-            results = filtered
+            results = self._filter_results(results, filters)
+        return [self._row_to_search_result(r) for r in results]
 
-        out: list[SearchResult] = []
-        for r in results:
-            payload = {k: v for k, v in r.items() if k not in ("id", "vector", "_distance")}
-            out.append(
-                SearchResult(
-                    id=r.get("id", ""),
-                    score=float(r.get("_distance", 0.0)),
-                    payload=payload,
-                    vector=r.get("vector"),
-                )
+    @staticmethod
+    def _filter_results(
+        results: list[dict[str, Any]], filters: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Aplica post-filtro por metadatos directos o en ``payload``.
+
+        Args:
+            results: Filas devueltas por LanceDB.
+            filters: Mapa campo -> valor esperado.
+
+        Returns:
+            Filas que cumplen todos los filtros.
+        """
+        filtered: list[dict[str, Any]] = []
+        for row in results:
+            match = all(
+                row.get(k) == v or row.get("payload", {}).get(k) == v
+                for k, v in filters.items()
             )
-        return out
+            if match:
+                filtered.append(row)
+        return filtered
+
+    @staticmethod
+    def _row_to_search_result(row: dict[str, Any]) -> SearchResult:
+        """Convierte una fila LanceDB en ``SearchResult``.
+
+        Args:
+            row: Fila con id, vector, _distance y metadatos.
+
+        Returns:
+            SearchResult con payload sin campos internos.
+        """
+        payload = {k: v for k, v in row.items() if k not in ("id", "vector", "_distance")}
+        return SearchResult(
+            id=row.get("id", ""),
+            score=float(row.get("_distance", 0.0)),
+            payload=payload,
+            vector=row.get("vector"),
+        )
 
     def delete(self, collection: str, ids: list[str]) -> None:
         """Elimina registros por ID en una tabla LanceDB.

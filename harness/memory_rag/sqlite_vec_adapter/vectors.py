@@ -9,7 +9,7 @@ import json
 import logging
 import sqlite3
 import time
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -29,9 +29,7 @@ class _VectorOpsMixin:
     """Metodos de insercion, busqueda y CRUD de vectores."""
 
     def add_vector(
-        self,
-        collection: str,
-        vector_id: str,
+        self, collection: str, vector_id: str,
         vector: list[float] | np.ndarray,
         metadata: dict[str, Any] | None = None,
     ) -> VectorRecord:
@@ -42,10 +40,8 @@ class _VectorOpsMixin:
             vector_id: Identificador unico del vector.
             vector: Lista o arreglo numpy de coordenadas.
             metadata: Diccionario opcional de metadatos.
-
         Returns:
             VectorRecord insertado.
-
         Raises:
             CollectionNotFoundError: Si la coleccion no existe.
             DimensionMismatchError: Si la dimension no coincide.
@@ -59,32 +55,59 @@ class _VectorOpsMixin:
                 raise DimensionMismatchError(
                     f"Dimension del vector {len(vec)} != dimension coleccion {dim}"
                 )
-            try:
-                assert self._conn is not None
-                tbl = self._vec_table_name(collection)
-                now = time.time()
-                blob = vec.tobytes()
-                meta_json = json.dumps(meta, ensure_ascii=False, default=str)
-                self._conn.execute(
-                    f"INSERT OR REPLACE INTO {tbl} (id, vector, metadata, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (vector_id, blob, meta_json, now),
-                )
-                self._conn.commit()
-                record = VectorRecord(
-                    id=vector_id,
-                    vector=vec,
-                    metadata=meta,
-                    collection=collection,
-                    created_at=now,
-                )
-                logger.debug("[SQLiteVec] Vector '%s' agregado a '%s'", vector_id, collection)
-                return record
-            except sqlite3.Error as exc:
-                self._conn.rollback()
-                raise SQLiteVecError(
-                    f"[SQLiteVec::add_vector] Error insertando '{vector_id}' en '{collection}': {exc}"
-                ) from exc
+            return self._insert_vector_locked(collection, vector_id, vec, meta)
+
+    def _insert_vector_locked(
+        self, collection: str, vector_id: str,
+        vec: np.ndarray, meta: dict[str, Any],
+    ) -> VectorRecord:
+        """Inserta un vector ya validado con el lock tomado.
+
+        Args:
+            collection: Coleccion destino; vector_id: ID del vector.
+            vec: Vector float32; meta: metadatos del vector.
+
+        Returns:
+            VectorRecord insertado.
+        """
+        try:
+            return self._write_vector_row(collection, vector_id, vec, meta)
+        except sqlite3.Error as exc:
+            self._conn.rollback()
+            raise SQLiteVecError(
+                f"[SQLiteVec::add_vector] Error insertando '{vector_id}' en '{collection}': {exc}"
+            ) from exc
+
+    def _write_vector_row(
+        self, collection: str, vector_id: str,
+        vec: np.ndarray, meta: dict[str, Any],
+    ) -> VectorRecord:
+        """Escribe la fila del vector y confirma la transaccion.
+
+        Args:
+            collection: Coleccion destino; vector_id: ID del vector.
+            vec: Vector float32; meta: metadatos del vector.
+
+        Returns:
+            VectorRecord insertado.
+        """
+        assert self._conn is not None
+        tbl = self._vec_table_name(collection)
+        now = time.time()
+        self._conn.execute(
+            f"INSERT OR REPLACE INTO {tbl} (id, vector, metadata, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                vector_id, vec.tobytes(),
+                json.dumps(meta, ensure_ascii=False, default=str), now,
+            ),
+        )
+        self._conn.commit()
+        logger.debug("[SQLiteVec] Vector '%s' agregado a '%s'", vector_id, collection)
+        return VectorRecord(
+            id=vector_id, vector=vec, metadata=meta,
+            collection=collection, created_at=now,
+        )
 
     def batch_add(
         self,
@@ -112,38 +135,93 @@ class _VectorOpsMixin:
         with self._lock:
             self._assert_collection_exists(collection)
             dim = self._get_collection_dimension(collection)
-            records: list[VectorRecord] = []
-            try:
-                assert self._conn is not None
-                tbl = self._vec_table_name(collection)
-                data_rows: list[tuple[str, bytes, str, float]] = []
-                now = time.time()
-                for (vid, vec_raw), meta in zip(vectors, metas):
-                    vec = np.asarray(vec_raw, dtype=np.float32)
-                    if len(vec) != dim:
-                        raise DimensionMismatchError(
-                            f"Vector '{vid}' dim {len(vec)} != {dim}"
-                        )
-                    blob = vec.tobytes()
-                    meta_json = json.dumps(meta, ensure_ascii=False, default=str)
-                    data_rows.append((vid, blob, meta_json, now))
-                    records.append(VectorRecord(
-                        id=vid, vector=vec, metadata=meta,
-                        collection=collection, created_at=now,
-                    ))
-                self._conn.executemany(
-                    f"INSERT OR REPLACE INTO {tbl} (id, vector, metadata, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    data_rows,
+            return self._batch_insert_locked(collection, vectors, metas, dim)
+
+    def _batch_insert_locked(
+        self, collection: str,
+        vectors: list[tuple[str, list[float] | np.ndarray]],
+        metas: list[dict[str, Any]], dim: int,
+    ) -> list[VectorRecord]:
+        """Inserta un batch validado dentro del lock con rollback atomico.
+
+        Args:
+            collection: Coleccion destino.
+            vectors: Lista de tuplas (id, vector).
+            metas: Metadatos alineados con ``vectors``.
+            dim: Dimension esperada.
+        Returns:
+            Lista de VectorRecord insertados.
+        """
+        try:
+            return self._execute_batch_insert(collection, vectors, metas, dim)
+        except (sqlite3.Error, DimensionMismatchError) as exc:
+            self._conn.rollback()
+            raise SQLiteVecError(
+                f"[SQLiteVec::batch_add] Error en batch para '{collection}': {exc}"
+            ) from exc
+
+    def _execute_batch_insert(
+        self, collection: str,
+        vectors: list[tuple[str, list[float] | np.ndarray]],
+        metas: list[dict[str, Any]], dim: int,
+    ) -> list[VectorRecord]:
+        """Construye filas, ejecuta el insert masivo y confirma el batch.
+
+        Args:
+            collection: Coleccion destino.
+            vectors: Lista de tuplas (id, vector).
+            metas: Metadatos alineados con ``vectors``.
+            dim: Dimension esperada.
+        Returns:
+            Lista de VectorRecord insertados.
+        """
+        assert self._conn is not None
+        tbl = self._vec_table_name(collection)
+        data_rows, records = self._build_batch_data(
+            collection, vectors, metas, dim, time.time(),
+        )
+        self._conn.executemany(
+            f"INSERT OR REPLACE INTO {tbl} (id, vector, metadata, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            data_rows,
+        )
+        self._conn.commit()
+        logger.info(
+            "[SQLiteVec] Batch %d vectores insertados en '%s'", len(records), collection,
+        )
+        return records
+
+    @staticmethod
+    def _build_batch_data(
+        collection: str, vectors: list[tuple[str, list[float] | np.ndarray]],
+        metas: list[dict[str, Any]], dim: int, now: float,
+    ) -> tuple[list[tuple[str, bytes, str, float]], list[VectorRecord]]:
+        """Construye filas SQLite y registros validando dimensiones del batch.
+
+        Args:
+            collection: Coleccion destino.
+            vectors: Lista de tuplas (id, vector).
+            metas: Metadatos alineados con ``vectors``.
+            dim: Dimension esperada.
+            now: Timestamp comun del batch.
+        Returns:
+            Tupla (filas, registros).
+        """
+        data_rows: list[tuple[str, bytes, str, float]] = []
+        records: list[VectorRecord] = []
+        for (vid, vec_raw), meta in zip(vectors, metas):
+            vec = np.asarray(vec_raw, dtype=np.float32)
+            if len(vec) != dim:
+                raise DimensionMismatchError(
+                    f"Vector '{vid}' dim {len(vec)} != {dim}"
                 )
-                self._conn.commit()
-                logger.info("[SQLiteVec] Batch %d vectores insertados en '%s'", len(records), collection)
-                return records
-            except (sqlite3.Error, DimensionMismatchError) as exc:
-                self._conn.rollback()
-                raise SQLiteVecError(
-                    f"[SQLiteVec::batch_add] Error en batch para '{collection}': {exc}"
-                ) from exc
+            meta_json = json.dumps(meta, ensure_ascii=False, default=str)
+            data_rows.append((vid, vec.tobytes(), meta_json, now))
+            records.append(VectorRecord(
+                id=vid, vector=vec, metadata=meta,
+                collection=collection, created_at=now,
+            ))
+        return data_rows, records
 
     def add_vectors(
         self,
@@ -176,10 +254,7 @@ class _VectorOpsMixin:
         return [r.id for r in records]
 
     def search(
-        self,
-        collection: str,
-        query: list[float] | np.ndarray,
-        k: int = 10,
+        self, collection: str, query: list[float] | np.ndarray, k: int = 10,
     ) -> list[tuple[str, float, dict[str, Any]]]:
         """Busqueda kNN por cosine similarity.
 
@@ -187,11 +262,8 @@ class _VectorOpsMixin:
             collection: Nombre de la coleccion.
             query: Vector de consulta.
             k: Numero de vecinos a retornar (default 10).
-
         Returns:
-            Lista de tuplas (id, score, metadata) ordenadas por similitud
-            descendente. Score es cosine similarity en [-1, 1].
-
+            Tuplas (id, score, metadata) ordenadas por similitud descendente.
         Raises:
             CollectionNotFoundError: Si la coleccion no existe.
         """
@@ -200,35 +272,63 @@ class _VectorOpsMixin:
             self._assert_collection_exists(collection)
             dim = self._get_collection_dimension(collection)
             if len(q) != dim:
-                raise DimensionMismatchError(
-                    f"Dimension query {len(q)} != {dim}"
-                )
+                raise DimensionMismatchError(f"Dimension query {len(q)} != {dim}")
             try:
-                assert self._conn is not None
-                tbl = self._vec_table_name(collection)
-                cursor = self._conn.execute(
-                    # tbl validado por allowlist y citado con comillas dobles
-                    f"SELECT id, vector, metadata FROM {tbl}"  # nosec B608
-                )
-                results: list[tuple[str, float, dict[str, Any]]] = []
-                for row in cursor.fetchall():
-                    vid, blob, meta_json = row
-                    vec = np.frombuffer(blob, dtype=np.float32)
-                    score = _cosine_similarity(q, vec)
-                    meta: dict[str, Any] = {}
-                    if meta_json:
-                        try:
-                            meta = json.loads(meta_json) if isinstance(meta_json, str) else json.loads(bytes(meta_json).decode("utf-8"))
-                        except (json.JSONDecodeError, UnicodeDecodeError):
-                            meta = {"_raw": str(meta_json)}
-                    results.append((vid, score, meta))
-                # Ordenar descendente por score
+                results = self._load_search_results(collection, q)
                 results.sort(key=lambda x: x[1], reverse=True)
                 return results[:k]
             except sqlite3.Error as exc:
                 raise SQLiteVecError(
                     f"[SQLiteVec::search] Error buscando en '{collection}': {exc}"
                 ) from exc
+
+    def _load_search_results(
+        self, collection: str, q: np.ndarray,
+    ) -> list[tuple[str, float, dict[str, Any]]]:
+        """Lee y puntua todos los vectores de una coleccion.
+
+        Args:
+            collection: Coleccion consultada.
+            q: Vector de consulta float32.
+
+        Returns:
+            Lista de tuplas (id, score, metadata) sin ordenar.
+        """
+        assert self._conn is not None
+        tbl = self._vec_table_name(collection)
+        cursor = self._conn.execute(
+            # tbl validado por allowlist y citado con comillas dobles
+            f"SELECT id, vector, metadata FROM {tbl}"  # nosec B608
+        )
+        results: list[tuple[str, float, dict[str, Any]]] = []
+        for row in cursor.fetchall():
+            vid, blob, meta_json = row
+            vec = np.frombuffer(blob, dtype=np.float32)
+            results.append((
+                vid,
+                _cosine_similarity(q, vec),
+                self._decode_metadata(meta_json),
+            ))
+        return results
+
+    @staticmethod
+    def _decode_metadata(meta_json: Any) -> dict[str, Any]:
+        """Decodifica metadata JSON de una fila o devuelve ``_raw``.
+
+        Args:
+            meta_json: Valor almacenado en la columna metadata.
+
+        Returns:
+            Diccionario de metadatos.
+        """
+        if not meta_json:
+            return {}
+        try:
+            if isinstance(meta_json, str):
+                return cast(dict[str, Any], json.loads(meta_json))
+            return cast(dict[str, Any], json.loads(bytes(meta_json).decode("utf-8")))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {"_raw": str(meta_json)}
 
     def get_vector(self, collection: str, vector_id: str) -> VectorRecord | None:
         """Obtiene un vector por su ID.
@@ -254,22 +354,30 @@ class _VectorOpsMixin:
                 row = cursor.fetchone()
                 if row is None:
                     return None
-                vid, blob, meta_json, created = row
-                vec = np.frombuffer(blob, dtype=np.float32)
-                meta: dict[str, Any] = {}
-                if meta_json:
-                    try:
-                        meta = json.loads(meta_json) if isinstance(meta_json, str) else json.loads(bytes(meta_json).decode("utf-8"))
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        meta = {"_raw": str(meta_json)}
-                return VectorRecord(
-                    id=vid, vector=vec, metadata=meta,
-                    collection=collection, created_at=created,
-                )
+                return self._row_to_vector_record(row, collection)
             except sqlite3.Error as exc:
                 raise SQLiteVecError(
                     f"[SQLiteVec::get_vector] Error leyendo '{vector_id}' en '{collection}': {exc}"
                 ) from exc
+
+    def _row_to_vector_record(
+        self, row: tuple[Any, ...], collection: str,
+    ) -> VectorRecord:
+        """Convierte una fila SQLite en un ``VectorRecord``.
+
+        Args:
+            row: Fila (id, vector, metadata, created_at).
+            collection: Coleccion de origen.
+
+        Returns:
+            VectorRecord construido desde la fila.
+        """
+        vid, blob, meta_json, created = row
+        vec = np.frombuffer(blob, dtype=np.float32)
+        return VectorRecord(
+            id=vid, vector=vec, metadata=self._decode_metadata(meta_json),
+            collection=collection, created_at=created,
+        )
 
     def delete_vector(self, collection: str, vector_id: str) -> bool:
         """Elimina un vector por su ID.

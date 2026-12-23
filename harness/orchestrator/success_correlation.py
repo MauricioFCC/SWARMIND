@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -107,32 +108,32 @@ class SuccessCorrelationEngine:
         Returns:
             La Lesson creada, o la existente si el par ya era conocido.
         """
-        template = _TEMPLATES.get(category)
-        if template is None:
-            logger.warning(
-                "WHAT: categoria '%s' desconocida. WHY: solo hay plantillas "
-                "para %s. WHERE: learn(failed_item=%r, succeeded_item=%r)",
-                category,
-                sorted(_TEMPLATES),
-                failed_item,
-                succeeded_item,
-            )
-            template = _DEFAULT_TEMPLATE
-
+        template = _resolve_template(category, failed_item, succeeded_item)
         key = (category, failed_item, succeeded_item)
-        existing = self._lessons.get(key)
-        if existing is not None:
-            return existing
+        if key in self._lessons:
+            return self._lessons[key]
+        lesson = self._make_lesson(
+            template, category, failed_item, succeeded_item, source_session,
+        )
+        self._lessons[key] = lesson
+        return lesson
 
-        lesson = Lesson(
+    def _make_lesson(
+        self,
+        template: str,
+        category: str,
+        failed_item: str,
+        succeeded_item: str,
+        source_session: str,
+    ) -> Lesson:
+        """Construye una Lesson formateando la plantilla de la categoria."""
+        return Lesson(
             category=category,
             lesson=template.format(failed=failed_item, succeeded=succeeded_item),
             failed_item=failed_item,
             succeeded_item=succeeded_item,
             source_session=source_session,
         )
-        self._lessons[key] = lesson
-        return lesson
 
     def get_lessons(self, category: str | None = None) -> list[Lesson]:
         """Devuelve las lecciones almacenadas, opcionalmente filtradas.
@@ -203,30 +204,42 @@ class SuccessCorrelationEngine:
         Returns:
             Lecciones derivadas del trace (tambien quedan almacenadas).
         """
-        validas: list[dict] = []
+        validas = self._normalize_trace(trace)
+        fallidas = [e for e in validas if e["status"] == "failed"]
+        exitosas = [e for e in validas if e["status"] == "succeeded"]
+        lecciones: list[Lesson] = []
+        for fallida in fallidas:
+            leccion = self._lesson_from_failure(fallida, exitosas)
+            if leccion is not None:
+                lecciones.append(leccion)
+        return lecciones
+
+    def _normalize_trace(
+        self, trace: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Normaliza las entradas validas del trace, omitiendo malformadas."""
+        validas: list[dict[str, Any]] = []
         for entry in trace:
             normal = _normalize_entry(entry)
             if normal is None:
                 continue  # motivo ya logueado en _normalize_entry
             validas.append(normal)
+        return validas
 
-        fallidas = [e for e in validas if e["status"] == "failed"]
-        exitosas = [e for e in validas if e["status"] == "succeeded"]
-        lecciones: list[Lesson] = []
-        for fallida in fallidas:
-            mejor = _best_match(fallida["item"], [e["item"] for e in exitosas])
-            if mejor is None:
-                continue  # sin correlato exitoso parecido: no hay leccion
-            failed_part, succeeded_part = _first_diff_component(fallida["item"], mejor)
-            lecciones.append(
-                self.learn(
-                    failed_part,
-                    succeeded_part,
-                    category="path_correction",
-                    source_session=fallida.get("session", ""),
-                )
-            )
-        return lecciones
+    def _lesson_from_failure(
+        self, fallida: dict[str, Any], exitosas: list[dict[str, Any]],
+    ) -> Lesson | None:
+        """Deriva una leccion path_correction para una accion fallida."""
+        mejor = _best_match(fallida["item"], [e["item"] for e in exitosas])
+        if mejor is None:
+            return None  # sin correlato exitoso parecido: no hay leccion
+        failed_part, succeeded_part = _first_diff_component(fallida["item"], mejor)
+        return self.learn(
+            failed_part,
+            succeeded_part,
+            category="path_correction",
+            source_session=fallida.get("session", ""),
+        )
 
     # ------------------------------------------------------------------
     # Stats
@@ -247,6 +260,22 @@ class SuccessCorrelationEngine:
 # ===========================================================================
 # Helpers de correlacion
 # ===========================================================================
+
+
+def _resolve_template(category: str, failed_item: str, succeeded_item: str) -> str:
+    """Resuelve la plantilla de la categoria o usa la por defecto con log."""
+    template = _TEMPLATES.get(category)
+    if template is not None:
+        return template
+    logger.warning(
+        "WHAT: categoria '%s' desconocida. WHY: solo hay plantillas "
+        "para %s. WHERE: learn(failed_item=%r, succeeded_item=%r)",
+        category,
+        sorted(_TEMPLATES),
+        failed_item,
+        succeeded_item,
+    )
+    return _DEFAULT_TEMPLATE
 
 
 def _normalize_entry(entry: dict) -> dict | None:

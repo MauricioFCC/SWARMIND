@@ -146,37 +146,29 @@ class TestReinforcementLoop:
             )
         return tuple(suggestions)
 
+    def _compute_final_score(
+        self,
+        initial_score: float,
+        mutants: tuple[SurvivingMutant, ...],
+        effective_rounds: int,
+    ) -> float:
+        """Calcula el score final segun rondas efectivas y mutantes atacados."""
+        if not mutants or effective_rounds == 0:
+            return initial_score
+        improvement = effective_rounds * self.KILLS_PER_ROUND_RATE * 10.0
+        return min(initial_score + improvement, 100.0)
+
     def reinforce(
         self,
         initial_score: float,
         mutants: tuple[SurvivingMutant, ...],
         rounds: int = MAX_ROUNDS,
     ) -> ReinforcementReport:
-        """Simula el loop de refuerzo con un oraculo mecanico de kill rate.
-
-        Por cada ronda se sugieren tests dirigidos y el score mejora segun el
-        kill rate incremental (KILLS_PER_ROUND_RATE * 10 por ronda, p.ej. 5.0
-        con rate 0.5). Las rondas se claman a [0, MAX_ROUNDS] y el score final
-        a 100. Sin mutantes o con rounds=0 el score no cambia.
-
-        Args:
-            initial_score: Mutation score inicial (0..100).
-            mutants: Mutantes supervivientes a atacar.
-            rounds: Rondas de refuerzo (se clampa a MAX_ROUNDS).
-
-        Returns:
-            ReinforcementReport con el resultado del refuerzo.
-        """
+        """Simula el loop de refuerzo con un oraculo mecanico de kill rate."""
         effective_rounds = min(max(rounds, 0), self.MAX_ROUNDS)
         tests_added = self.suggest_tests_for_mutants(mutants)
-        if not mutants or effective_rounds == 0:
-            final_score = initial_score
-        else:
-            improvement = effective_rounds * self.KILLS_PER_ROUND_RATE * 10.0
-            final_score = min(initial_score + improvement, 100.0)
-        improved = (
-            final_score >= self.MUTATION_TARGET and final_score > initial_score
-        )
+        final_score = self._compute_final_score(initial_score, mutants, effective_rounds)
+        improved = final_score >= self.MUTATION_TARGET and final_score > initial_score
         return ReinforcementReport(
             initial_score=initial_score,
             final_score=final_score,
@@ -210,23 +202,9 @@ class TestReinforcementLoop:
         lines.append(f"   • {report.message}")
         return "\n".join(lines)
 
-    def verdict_based_guidance(
-        self, mutation_score: float, surviving_mutants: int
-    ) -> str:
-        """Guia segun el veredicto de robustez de tdd_strict (sin modificarlo).
-
-        Reusa TestConfidenceReport.mutation_verdict: "Robusto" si
-        mutation_score >= 85, si no "Requiere refuerzo". Si requiere refuerzo,
-        la guia indica ejecutar reinforce() y atacar a los mutantes vivos.
-
-        Args:
-            mutation_score: Mutation score actual en porcentaje (0..100).
-            surviving_mutants: Cantidad de mutantes supervivientes.
-
-        Returns:
-            Veredicto de tdd_strict con guia accionable si hace falta refuerzo.
-        """
-        verdict = TestConfidenceReport(
+    def _tdd_verdict(self, mutation_score: float, surviving_mutants: int) -> str:
+        """Obtiene el veredicto de robustez reutilizando tdd_strict."""
+        return TestConfidenceReport(
             tests_passed=1,
             tests_total=1,
             pbt_generations=0,
@@ -236,6 +214,12 @@ class TestReinforcementLoop:
             branch_coverage=0.0,
             sandbox_iterations=0,
         ).mutation_verdict
+
+    def verdict_based_guidance(
+        self, mutation_score: float, surviving_mutants: int
+    ) -> str:
+        """Guia segun el veredicto de robustez de tdd_strict (sin modificarlo)."""
+        verdict = self._tdd_verdict(mutation_score, surviving_mutants)
         where = (
             "WHERE: TestReinforcementLoop.verdict_based_guidance() en "
             "harness/orchestrator/workflows/test_reinforcement.py"
@@ -257,36 +241,30 @@ class TestReinforcementLoop:
             f"añadirlos en {self.TEST_DIR_NAME}/. {where}."
         )
 
-    def _build_message(
-        self,
-        initial_score: float,
-        final_score: float,
-        mutants_targeted: int,
-        improved: bool,
+    def _improved_message(
+        self, initial_score: float, final_score: float, mutants_targeted: int
     ) -> str:
-        """Construye el mensaje WHAT+WHY+WHERE del reporte de refuerzo.
-
-        Args:
-            initial_score: Score antes del refuerzo.
-            final_score: Score tras el refuerzo.
-            mutants_targeted: Mutantes supervivientes atacados.
-            improved: True si se alcanzo el umbral mejorando el score.
-
-        Returns:
-            Mensaje accionable con WHAT, WHY y WHERE.
-        """
+        """Construye el mensaje WHAT+WHY+WHERE cuando el score alcanza el umbral."""
         where = (
             "WHERE: TestReinforcementLoop.reinforce() en "
             "harness/orchestrator/workflows/test_reinforcement.py"
         )
-        if improved:
-            return (
-                f"WHAT: El mutation score alcanzo el umbral de robustez "
-                f"({final_score:g}% >= {self.MUTATION_TARGET:g}%). "
-                f"WHY: Los tests dirigidos a {mutants_targeted} mutantes "
-                f"supervivientes elevaron el score de {initial_score:g}% a "
-                f"{final_score:g}%. {where}."
-            )
+        return (
+            f"WHAT: El mutation score alcanzo el umbral de robustez "
+            f"({final_score:g}% >= {self.MUTATION_TARGET:g}%). "
+            f"WHY: Los tests dirigidos a {mutants_targeted} mutantes "
+            f"supervivientes elevaron el score de {initial_score:g}% a "
+            f"{final_score:g}%. {where}."
+        )
+
+    def _unimproved_message(
+        self, initial_score: float, final_score: float, mutants_targeted: int
+    ) -> str:
+        """Construye el mensaje WHAT+WHY+WHERE cuando el score sigue bajo."""
+        where = (
+            "WHERE: TestReinforcementLoop.reinforce() en "
+            "harness/orchestrator/workflows/test_reinforcement.py"
+        )
         return (
             f"WHAT: El mutation score sigue bajo el umbral de robustez "
             f"({final_score:g}% < {self.MUTATION_TARGET:g}%). "
@@ -294,3 +272,15 @@ class TestReinforcementLoop:
             f"el score no supero el umbral ({initial_score:g}% -> "
             f"{final_score:g}%). {where}."
         )
+
+    def _build_message(
+        self,
+        initial_score: float,
+        final_score: float,
+        mutants_targeted: int,
+        improved: bool,
+    ) -> str:
+        """Construye el mensaje WHAT+WHY+WHERE del reporte de refuerzo."""
+        if improved:
+            return self._improved_message(initial_score, final_score, mutants_targeted)
+        return self._unimproved_message(initial_score, final_score, mutants_targeted)

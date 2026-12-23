@@ -6,7 +6,7 @@ import datetime as _dt
 import json
 import math
 import time
-from typing import Any
+from typing import Any, cast
 
 from .ruscadb import RuscadbError, execute
 from .ruscadb_store_shared import (
@@ -16,6 +16,22 @@ from .ruscadb_store_shared import (
     _safe_ident,
     logger,
 )
+
+_GOVERNANCE_COLUMNS = ("source", "trust_tier", "session_id", "derived_from", "write_gate_verdict")
+
+
+def _decay_rate(half_life_days: float | None) -> float:
+    """Calcula ln(2)/vida_media; 0.0 si no hay decaimiento.
+
+    Args:
+        half_life_days: Vida media en dias (None o <= 0 = sin decaimiento).
+
+    Returns:
+        Tasa de decaimiento por dia.
+    """
+    if half_life_days and float(half_life_days) > 0:
+        return math.log(2.0) / float(half_life_days)
+    return 0.0
 
 
 class _RetrievalMixin:
@@ -56,34 +72,48 @@ class _RetrievalMixin:
             Lista de registros normalizados.
         """
         parsed = json.loads(rows) if isinstance(rows, str) else rows
-        out: list[dict[str, Any]] = []
-        for row in parsed or []:
-            if not isinstance(row, dict):
-                continue
-            meta = self._unwrap_scalar(row.get("metadata"))
-            if isinstance(meta, str):
-                try:
-                    meta = json.loads(meta)
-                except json.JSONDecodeError:
-                    meta = {"raw": meta}
-            elif not isinstance(meta, dict):
-                meta = {"value": meta}
-            # Columnas de gobernanza indexables: si la metadata no las trae,
-            # se exponen desde la fila (tablas nuevas).
-            for column in ("source", "trust_tier", "session_id", "derived_from", "write_gate_verdict"):
-                value = self._unwrap_scalar(row.get(column))
-                if isinstance(value, str) and value and column not in meta:
-                    meta[column] = value
-            out.append(
-                {
-                    "id": self._unwrap_scalar(row.get("id")),
-                    "text": self._unwrap_scalar(row.get("text")) or "",
-                    "metadata": meta,
-                    "created_at": self._unwrap_scalar(row.get("created_at")),
-                    "raw": row,
-                }
-            )
-        return out
+        return [self._normalize_row(row) for row in (parsed or []) if isinstance(row, dict)]
+
+    def _normalize_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Normaliza una fila RQL individual al formato de retrieval.
+
+        Args:
+            row: Fila cruda del motor.
+
+        Returns:
+            Registro con ``id``, ``text``, ``metadata``, ``created_at`` y ``raw``.
+        """
+        meta = self._coerce_metadata(row)
+        for column in _GOVERNANCE_COLUMNS:
+            value = self._unwrap_scalar(row.get(column))
+            if isinstance(value, str) and value and column not in meta:
+                meta[column] = value
+        return {
+            "id": self._unwrap_scalar(row.get("id")),
+            "text": self._unwrap_scalar(row.get("text")) or "",
+            "metadata": meta,
+            "created_at": self._unwrap_scalar(row.get("created_at")),
+            "raw": row,
+        }
+
+    def _coerce_metadata(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Convierte la metadata cruda de una fila en diccionario.
+
+        Args:
+            row: Fila cruda del motor.
+
+        Returns:
+            Metadata como dict (``{"raw": ...}`` o ``{"value": ...}`` si aplica).
+        """
+        meta = self._unwrap_scalar(row.get("metadata"))
+        if isinstance(meta, str):
+            try:
+                return cast(dict[str, Any], json.loads(meta))
+            except json.JSONDecodeError:
+                return {"raw": meta}
+        if isinstance(meta, dict):
+            return meta
+        return {"value": meta}
 
     # ------------------------------------------------------------------
     # Gobernanza de retrieval: confianza + recencia
@@ -174,90 +204,101 @@ class _RetrievalMixin:
         return max(delta.total_seconds() / 86400.0, 0.0)
 
     def _apply_trust_and_recency(
-        self,
-        items: list[dict[str, Any]],
-        top_k: int,
-        *,
-        allow_quarantined: bool = False,
-        min_trust: float = 0.0,
-        half_life_days: float | None = None,
-        include_evicted: bool = False,
+        self, items: list[dict[str, Any]], top_k: int, *,
+        allow_quarantined: bool = False, min_trust: float = 0.0,
+        half_life_days: float | None = None, include_evicted: bool = False,
         now: _dt.datetime | None = None,
     ) -> list[dict[str, Any]]:
-        """Filtra por confianza y pondera por recencia (retrieval gobernado).
-
-        Modelo (frontier 2026): el score final es
-        ``score * trust_weight * 0.5 ** (edad_dias / half_life)``. Las entradas
-        en cuarentena se excluyen salvo ``allow_quarantined=True``
-        (deny-by-default, MAPLE-Guard). Sin ``half_life_days`` no hay
-        decaimiento (ranking identico al del motor).
+        """Filtra por confianza y pondera por recencia el retrieval gobernado.
 
         Args:
-            items: Resultados ya puntuados por el motor.
-            top_k: Numero maximo de resultados devueltos.
-            allow_quarantined: Servir tambien entradas en cuarentena.
-            min_trust: Peso minimo de confianza aceptado.
-            half_life_days: Vida media del decaimiento en dias (None = off).
-            include_evicted: Incluir entradas evacuadas por la politica de calor.
-            now: Instante de referencia para la edad (default UTC actual).
-
+            items: Resultados puntuados; top_k: maximo de resultados.
+            allow_quarantined, min_trust, half_life_days, include_evicted: gobernanza.
+            now: Instante de referencia (default UTC actual).
         Returns:
             Lista filtrada, re-puntuada y ordenada por score descendente.
         """
         reference = now or _dt.datetime.now(_dt.UTC)
-        decay_rate = 0.0
-        if half_life_days and float(half_life_days) > 0:
-            # ln(2)/vida_media: un solo logaritmo por consulta en vez de una
-            # division + pow por cada resultado.
-            decay_rate = math.log(2.0) / float(half_life_days)
+        decay_rate = _decay_rate(half_life_days)
         kept: list[dict[str, Any]] = []
         for item in items:
-            raw_meta = item.get("metadata")
-            meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
-            if meta.get("evicted") and not include_evicted:
-                logger.debug("retrieval: entrada evacuada excluida id=%s", item.get("id"))
-                continue
-            tier = str(meta.get("trust_tier") or "user_stated")
-            weight = TRUST_TIER_WEIGHTS.get(tier)
-            if weight is None:
-                weight = TRUST_TIER_WEIGHTS["external"]
-            if tier == "quarantined" and not allow_quarantined:
-                logger.debug("retrieval: entrada en cuarentena excluida id=%s", item.get("id"))
-                continue
-            if weight < min_trust:
-                continue
-            recency = 1.0
-            if decay_rate > 0.0:
-                # Refuerzo por uso: last_accessed (si existe) manda sobre
-                # created_at; recordar una memoria la rejuvenece (MemoryBank).
-                stamp = (
-                    meta.get("last_accessed")
-                    or item.get("last_accessed")
-                    or item.get("created_at")
-                    or meta.get("created_at")
-                )
-                age = self._age_days(stamp, reference)
-                if age is not None:
-                    recency = math.exp(-decay_rate * age)
-            base = float(item.get("score", 0.0))
-            item["trust_tier"] = tier
-            item["trust_weight"] = weight
-            item["recency_weight"] = recency
-            item["score"] = base * weight * recency
-            kept.append(item)
+            governed = self._govern_item(
+                item, reference=reference, decay_rate=decay_rate,
+                allow_quarantined=allow_quarantined, min_trust=min_trust,
+                include_evicted=include_evicted,
+            )
+            if governed is not None:
+                kept.append(governed)
         kept.sort(key=lambda entry: entry.get("score", 0.0), reverse=True)
         return kept[:top_k]
+
+    def _govern_item(
+        self, item: dict[str, Any], *, reference: _dt.datetime, decay_rate: float,
+        allow_quarantined: bool, min_trust: float, include_evicted: bool,
+    ) -> dict[str, Any] | None:
+        """Aplica confianza y recencia a un resultado; None si se excluye.
+
+        Args:
+            item: Resultado puntuado; reference: instante UTC; decay_rate: tasa.
+            allow_quarantined, min_trust, include_evicted: opciones de gobernanza.
+        Returns:
+            El item mutado con pesos, o None si queda excluido.
+        """
+        raw_meta = item.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        if meta.get("evicted") and not include_evicted:
+            logger.debug("retrieval: entrada evacuada excluida id=%s", item.get("id"))
+            return None
+        tier = str(meta.get("trust_tier") or "user_stated")
+        weight = TRUST_TIER_WEIGHTS.get(tier, TRUST_TIER_WEIGHTS["external"])
+        if tier == "quarantined" and not allow_quarantined:
+            logger.debug("retrieval: entrada en cuarentena excluida id=%s", item.get("id"))
+            return None
+        if weight < min_trust:
+            return None
+        recency = self._recency_weight(item, meta, reference, decay_rate)
+        base = float(item.get("score", 0.0))
+        item.update(trust_tier=tier, trust_weight=weight,
+                    recency_weight=recency, score=base * weight * recency)
+        return item
+
+    def _recency_weight(
+        self,
+        item: dict[str, Any],
+        meta: dict[str, Any],
+        reference: _dt.datetime,
+        decay_rate: float,
+    ) -> float:
+        """Calcula el peso de recencia por ultimo acceso o creacion.
+
+        Args:
+            item: Resultado normalizado.
+            meta: Metadata del resultado.
+            reference: Instante de referencia UTC.
+            decay_rate: Tasa de decaimiento (0 = sin decaimiento).
+
+        Returns:
+            Factor de recencia en (0, 1].
+        """
+        if decay_rate <= 0.0:
+            return 1.0
+        stamp = (
+            meta.get("last_accessed")
+            or item.get("last_accessed")
+            or item.get("created_at")
+            or meta.get("created_at")
+        )
+        age = self._age_days(stamp, reference)
+        if age is None:
+            return 1.0
+        return math.exp(-decay_rate * age)
 
     def full_text_search(self, collection: str, query: str, top_k: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
         """Busqueda FTS BM25 (``MATCH``) con gobernanza de confianza.
 
         Args:
-            collection: Coleccion destino.
-            query: Texto de consulta.
-            top_k: Numero maximo de resultados.
-            **kwargs: ``filters``, ``allow_quarantined``, ``min_trust``,
-                ``half_life_days``.
-
+            collection: Coleccion destino; query: consulta; top_k: maximo.
+            **kwargs: ``filters``, ``allow_quarantined``, ``min_trust``, ``half_life_days``.
         Returns:
             Lista de ``{id, metadata, score, trust_tier}`` ordenada por BM25.
         """
@@ -293,18 +334,12 @@ class _RetrievalMixin:
     ) -> list[dict[str, Any]]:
         """Fusiona KNN + BM25 con Reciprocal Rank Fusion (RRF) gobernado.
 
-        Implementa RRF (Cormack et al., 2009) con ``k=60``: robusta a escalas
-        distintas de score y estandar en retrieval hibrido (RAG-Fusion). El
-        resultado se pondera por confianza de procedencia y, opcionalmente,
-        por recencia.
-
         Args:
             collection: Coleccion destino.
             query_vector: Vector de consulta.
             query_text: Texto de consulta (opcional).
             top_k: Numero de resultados fusionados.
-            **kwargs: ``filters``, ``allow_quarantined``, ``min_trust``,
-                ``half_life_days``.
+            **kwargs: ``filters``, ``allow_quarantined``, ``min_trust``, ``half_life_days``.
 
         Returns:
             Lista fusionada, deduplicada y gobernada por id.
@@ -317,20 +352,31 @@ class _RetrievalMixin:
             if query_text
             else []
         )
+        ranked = self._rrf_fuse(dense, sparse)
+        return self._apply_trust_and_recency(ranked, top_k, **options)
+
+    @staticmethod
+    def _rrf_fuse(dense: list[dict[str, Any]], sparse: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Fusiona rankings denso y disperso con Reciprocal Rank Fusion.
+
+        Args:
+            dense: Resultados densos ya puntuados.
+            sparse: Resultados dispersos ya puntuados.
+
+        Returns:
+            Lista deduplicada por id con score RRF y rangos por fuente.
+        """
         fused: dict[str, dict[str, Any]] = {}
         for source, items in (("dense", dense), ("sparse", sparse)):
             for rank, item in enumerate(items):
                 key = str(item["id"])
                 if key not in fused:
                     fused[key] = dict(item)
-                    # RRF puro: el score del motor ya trae el peso de confianza
-                    # aplicado; se descarta para no ponderarlo dos veces.
                     fused[key]["score"] = 0.0
                 entry = fused[key]
                 entry[f"{source}_rank"] = rank
                 entry["score"] += 1.0 / (_RRF_K + rank + 1)
-        ranked = sorted(fused.values(), key=lambda item: item["score"], reverse=True)
-        return self._apply_trust_and_recency(ranked, top_k, **options)
+        return sorted(fused.values(), key=lambda item: item["score"], reverse=True)
 
     def graph_traverse(
         self,
@@ -341,15 +387,9 @@ class _RetrievalMixin:
     ) -> list[dict[str, Any]]:
         """Recorre el grafo tipado de la coleccion (CSR o BFS por RecordId).
 
-        Con ``start`` se hace BFS sobre las aristas del registro (RQL no admite
-        ``TRAVERSE`` con ``WHERE``); sin ``start`` se usa el recorrido nativo
-        ``TRAVERSE edges DEPTH n`` del motor. Los nodos en cuarentena se
-        excluyen por defecto, igual que en el retrieval (OWASP ASI06).
-
         Args:
-            collection: Coleccion destino.
-            depth: Profundidad de recorrido (>= 1).
-            start: ULID de inicio (opcional).
+            collection: Coleccion destino; depth: profundidad (>= 1).
+            start: ULID de inicio (opcional; sin el usa TRAVERSE nativo).
             **kwargs: ``allow_quarantined``, ``min_trust``, ``half_life_days``.
 
         Returns:
@@ -360,25 +400,36 @@ class _RetrievalMixin:
         if start:
             nodes = self._traverse_from(collection, start, depth)
         else:
-            sql = f"SELECT * FROM {_safe_ident(collection)} TRAVERSE edges DEPTH {depth}"  # nosec B608
-            try:
-                rows = execute(self._handle, sql)
-            except RuscadbError as exc:
-                logger.warning("graph_traverse en '%s' fallo: %s", collection, exc)
+            rows = self._native_traverse(collection, depth)
+            if rows is None:
                 return []
             nodes = self._parse_rows(rows)
         for rank, item in enumerate(nodes):
             item.setdefault("score", 1.0 / (rank + 1))
         return self._apply_trust_and_recency(nodes, top_k=len(nodes), **options)
 
+    def _native_traverse(self, collection: str, depth: int) -> Any:
+        """Ejecuta el TRAVERSE nativo del motor; None si falla.
+
+        Args:
+            collection: Coleccion destino.
+            depth: Profundidad de recorrido.
+
+        Returns:
+            Filas crudas del motor o None si la consulta falla.
+        """
+        sql = f"SELECT * FROM {_safe_ident(collection)} TRAVERSE edges DEPTH {depth}"  # nosec B608
+        try:
+            return execute(self._handle, sql)
+        except RuscadbError as exc:
+            logger.warning("graph_traverse en '%s' fallo: %s", collection, exc)
+            return None
+
     def _traverse_from(self, collection: str, start: str, depth: int) -> list[dict[str, Any]]:
         """BFS sobre las aristas de un nodo usando ``get_record``.
 
         Args:
-            collection: Coleccion destino.
-            start: ULID del nodo de inicio.
-            depth: Profundidad maxima.
-
+            collection: Coleccion destino; start: ULID inicio; depth: profundidad.
         Returns:
             Nodos alcanzables (incluye el inicio).
         """

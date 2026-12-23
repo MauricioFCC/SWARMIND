@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger("harness.orchestrator.bounded_executor")
 
+_TaskQueue = queue.Queue[tuple[int, Callable[[], str]]]
+
 
 class ShedPolicy(enum.Enum):
     """Politica de descarte con cola llena (enum inmutable)."""
@@ -78,6 +80,18 @@ class BoundedParallelExecutor:
         Raises:
             ValueError: Si alguna cota no es positiva (WHAT+WHY+WHERE).
         """
+        self._validate_bounds(max_workers, queue_size)
+        self._max_workers = max_workers
+        self._queue_size = queue_size
+        self._shed_policy = shed_policy
+        self._executed = 0
+        self._shed_total = 0
+        self._timeouts = 0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _validate_bounds(max_workers: int, queue_size: int) -> None:
+        """Valida cotas positivas del pool con errores WHAT+WHY+WHERE."""
         if max_workers <= 0:
             raise ValueError(
                 f"WHAT: max_workers invalido: {max_workers}. "
@@ -90,13 +104,6 @@ class BoundedParallelExecutor:
                 "WHY: la cola acotada es el corazon del backpressure. "
                 "WHERE: BoundedParallelExecutor.__init__"
             )
-        self._max_workers = max_workers
-        self._queue_size = queue_size
-        self._shed_policy = shed_policy
-        self._executed = 0
-        self._shed_total = 0
-        self._timeouts = 0
-        self._lock = threading.Lock()
 
     @property
     def shed_total(self) -> int:
@@ -129,7 +136,23 @@ class BoundedParallelExecutor:
         Returns:
             BatchOutcome con resultados, shed y timeouts.
         """
-        pending: queue.Queue = queue.Queue(maxsize=self._queue_size)
+        pending, accepted, shed = self._enqueue_tasks(tasks)
+        with self._lock:
+            self._shed_total += shed
+        # (indice, resultado): se ordena al final para orden de entrada
+        # determinista (semantica Executor.map), no orden de finalizacion.
+        outcomes, timeouts = self._run_tasks(pending, accepted, timeout_s)
+        results = [result for _, result in sorted(outcomes)]
+        with self._lock:
+            self._executed += len(results)
+            self._timeouts += timeouts
+        return BatchOutcome(results=results, shed=shed, timeouts=timeouts)
+
+    def _enqueue_tasks(
+        self, tasks: list[Callable[[], str]]
+    ) -> tuple[_TaskQueue, list[tuple[int, Callable[[], str]]], int]:
+        """Encola tareas aplicando shed policy cuando la cola esta llena."""
+        pending: _TaskQueue = queue.Queue(maxsize=self._queue_size)
         accepted: list[tuple[int, Callable[[], str]]] = []
         shed = 0
         for index, task in enumerate(tasks):
@@ -137,47 +160,50 @@ class BoundedParallelExecutor:
                 pending.put_nowait((index, task))
                 accepted.append((index, task))
             except queue.Full:
-                if self._shed_policy is ShedPolicy.DROP_OLDEST and accepted:
-                    dropped = accepted.pop(0)
-                    try:
-                        pending.get_nowait()
-                    except queue.Empty as exc:
-                        # Carrera benigna: un worker ya dreno la cola; nada que descartar.
-                        logger.debug(
-                            "bounded_executor: WHAT=cola ya drenada por worker; "
-                            "WHY=%s; WHERE=BoundedParallelExecutor.map",
-                            exc,
-                        )
-                    pending.put_nowait((index, task))
-                    accepted.append((index, task))
-                    logger.warning("bounded_executor: shed oldest (backpressure)")
-                    shed += 1
-                    _ = dropped
-                else:
-                    logger.warning("bounded_executor: shed newest (backpressure)")
-                    shed += 1
-        with self._lock:
-            self._shed_total += shed
-        # (indice, resultado): se ordena al final para orden de entrada
-        # determinista (semantica Executor.map), no orden de finalizacion.
+                shed += self._handle_full_queue(pending, accepted, index, task)
+        return pending, accepted, shed
+
+    def _handle_full_queue(
+        self, pending: _TaskQueue,
+        accepted: list[tuple[int, Callable[[], str]]],
+        index: int, task: Callable[[], str],
+    ) -> int:
+        """Aplica DROP_OLDEST o DROP_NEWEST ante cola llena; retorna descartes."""
+        if self._shed_policy is ShedPolicy.DROP_OLDEST and accepted:
+            dropped = accepted.pop(0)
+            try:
+                pending.get_nowait()
+            except queue.Empty as exc:
+                # Carrera benigna: un worker ya dreno la cola; nada que descartar.
+                logger.debug(
+                    "bounded_executor: WHAT=cola ya drenada por worker; "
+                    "WHY=%s; WHERE=BoundedParallelExecutor.map",
+                    exc,
+                )
+            pending.put_nowait((index, task))
+            accepted.append((index, task))
+            logger.warning("bounded_executor: shed oldest (backpressure)")
+            _ = dropped
+        else:
+            logger.warning("bounded_executor: shed newest (backpressure)")
+        return 1
+
+    def _run_tasks(
+        self, pending: _TaskQueue, accepted: list[tuple[int, Callable[[], str]]],
+        timeout_s: float,
+    ) -> tuple[list[tuple[int, str]], int]:
+        """Lanza workers daemon y recolecta resultados y timeouts."""
         outcomes: list[tuple[int, str]] = []
         timeouts = 0
         lock = threading.Lock()
         threads: list[threading.Thread] = []
-
         def _worker() -> None:
             """Consume tareas con deadline por item (watchdog)."""
             nonlocal timeouts
             while True:
-                try:
-                    index, fn = pending.get_nowait()
-                except queue.Empty as exc:
-                    logger.debug(
-                        "bounded_executor: WHAT=worker sin tareas pendientes; "
-                        "WHY=%s; WHERE=BoundedParallelExecutor.map._worker",
-                        exc,
-                    )
+                if (item := self._dequeue_task(pending)) is None:
                     return
+                index, fn = item
                 outcome = self._run_with_deadline(fn, timeout_s)
                 with lock:
                     if outcome is None:
@@ -191,11 +217,22 @@ class BoundedParallelExecutor:
             threads.append(thread)
         for thread in threads:
             thread.join(timeout=timeout_s * len(accepted) + 5.0)
-        results = [result for _, result in sorted(outcomes)]
-        with self._lock:
-            self._executed += len(results)
-            self._timeouts += timeouts
-        return BatchOutcome(results=results, shed=shed, timeouts=timeouts)
+        return outcomes, timeouts
+
+    @staticmethod
+    def _dequeue_task(
+        pending: _TaskQueue,
+    ) -> tuple[int, Callable[[], str]] | None:
+        """Extrae la siguiente tarea; None si la cola esta vacia (loguea debug)."""
+        try:
+            return pending.get_nowait()
+        except queue.Empty as exc:
+            logger.debug(
+                "bounded_executor: WHAT=worker sin tareas pendientes; "
+                "WHY=%s; WHERE=BoundedParallelExecutor.map._worker",
+                exc,
+            )
+            return None
 
     @staticmethod
     def _run_with_deadline(

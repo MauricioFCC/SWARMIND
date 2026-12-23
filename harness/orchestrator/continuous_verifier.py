@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -101,18 +102,7 @@ class ContinuousVerifier:
             ValueError: si degradation_threshold_pct <= 0 o
                 window_minutes <= 0.
         """
-        if degradation_threshold_pct <= 0:
-            raise ValueError(
-                f"WHAT: degradation_threshold_pct={degradation_threshold_pct} <= 0. "
-                "WHY: un umbral no positivo degradaria cualquier despliegue o ninguno. "
-                "WHERE: ContinuousVerifier.__init__"
-            )
-        if window_minutes <= 0:
-            raise ValueError(
-                f"WHAT: window_minutes={window_minutes} <= 0. "
-                "WHY: la ventana de monitoreo debe tener duracion positiva. "
-                "WHERE: ContinuousVerifier.__init__"
-            )
+        self._validate_init_params(degradation_threshold_pct, window_minutes)
         self._threshold_pct: float = degradation_threshold_pct
         self._window_seconds: float = window_minutes * 60.0
         self._clock: Callable[[], float] = clock or time.time
@@ -195,79 +185,212 @@ class ContinuousVerifier:
             ValueError: si no hay baseline registrado para el despliegue.
         """
         with self._lock:
-            baseline = self._baselines.get(deployment_id)
-            if baseline is None:
-                raise ValueError(
-                    f"WHAT: sin baseline para deployment_id={deployment_id!r}. "
-                    "WHY: no se puede verificar un despliegue sin baseline pre-deploy. "
-                    "WHERE: ContinuousVerifier.verify"
-                )
+            return self._verify_locked(deployment_id, current)
 
-            degraded_metrics: list[str] = []
-            metrics_detail: dict = {}
-            for metric, base_value in baseline.items():
-                if base_value == 0:
-                    logger.warning(
-                        "WHAT: baseline=0 para metrica %s (deploy %s). "
-                        "WHY: el porcentaje de cambio no esta definido (division por cero). "
-                        "WHERE: ContinuousVerifier.verify; metrica omitida",
-                        metric,
-                        deployment_id,
-                    )
-                    continue
-                actual = self._resolve_current(deployment_id, metric, current)
-                if actual is None:
-                    continue
-                delta_pct = (actual - base_value) / base_value * 100.0
-                degraded = delta_pct > self._threshold_pct
-                metrics_detail[metric] = {
-                    "baseline": base_value,
-                    "current": actual,
-                    "delta_pct": round(delta_pct, 4),
-                    "degraded": degraded,
-                }
-                if degraded:
-                    degraded_metrics.append(metric)
+    @staticmethod
+    def _validate_init_params(
+        degradation_threshold_pct: float, window_minutes: int
+    ) -> None:
+        """Valida umbral positivo y ventana positiva.
 
-            self._verified_deployments.add(deployment_id)
-            self._degraded_metric_count += len(degraded_metrics)
-            details = {
-                "compared_via": "current_dict" if current is not None else "samples",
-                "threshold_pct": self._threshold_pct,
-                "metrics": metrics_detail,
-            }
-
-            if degraded_metrics:
-                logger.warning(
-                    "WHAT: degradacion detectada en %s (deploy %s): %s. "
-                    "WHY: el incremento supera el umbral de %.2f%% sobre el baseline. "
-                    "WHERE: ContinuousVerifier.verify; rollback automatico",
-                    ", ".join(degraded_metrics),
-                    deployment_id,
-                    {
-                        m: metrics_detail[m]["delta_pct"] for m in degraded_metrics
-                    },
-                    self._threshold_pct,
-                )
-                self.rollback(
-                    deployment_id,
-                    f"degradacion en metricas {', '.join(degraded_metrics)}",
-                )
-                return VerificationResult(
-                    deployment_id=deployment_id,
-                    passed=False,
-                    degraded_metrics=degraded_metrics,
-                    rollback_triggered=True,
-                    details=details,
-                )
-
-            return VerificationResult(
-                deployment_id=deployment_id,
-                passed=True,
-                degraded_metrics=[],
-                rollback_triggered=False,
-                details=details,
+        Raises:
+            ValueError: Si degradation_threshold_pct o window_minutes <= 0.
+        """
+        if degradation_threshold_pct <= 0:
+            raise ValueError(
+                f"WHAT: degradation_threshold_pct={degradation_threshold_pct} <= 0. "
+                "WHY: un umbral no positivo degradaria cualquier despliegue o ninguno. "
+                "WHERE: ContinuousVerifier.__init__"
             )
+        if window_minutes <= 0:
+            raise ValueError(
+                f"WHAT: window_minutes={window_minutes} <= 0. "
+                "WHY: la ventana de monitoreo debe tener duracion positiva. "
+                "WHERE: ContinuousVerifier.__init__"
+            )
+
+    def _verify_locked(
+        self, deployment_id: str, current: dict[str, float] | None
+    ) -> VerificationResult:
+        """Ejecuta la verificacion completa asumiendo el lock tomado.
+
+        Args:
+            deployment_id: Identificador; current: dict actual opcional.
+        """
+        baseline = self._require_baseline(deployment_id)
+        degraded_metrics, metrics_detail = self._evaluate_metrics(
+            deployment_id, baseline, current
+        )
+        self._verified_deployments.add(deployment_id)
+        self._degraded_metric_count += len(degraded_metrics)
+        details = self._build_details(current, metrics_detail)
+        return self._finalize_verification(
+            deployment_id, degraded_metrics, details
+        )
+
+    def _require_baseline(self, deployment_id: str) -> dict[str, float]:
+        """Obtiene el baseline del despliegue o lanza ValueError.
+
+        Raises:
+            ValueError: Si no hay baseline registrado (WHAT+WHY+WHERE).
+        """
+        baseline = self._baselines.get(deployment_id)
+        if baseline is None:
+            raise ValueError(
+                f"WHAT: sin baseline para deployment_id={deployment_id!r}. "
+                "WHY: no se puede verificar un despliegue sin baseline pre-deploy. "
+                "WHERE: ContinuousVerifier.verify"
+            )
+        return baseline
+
+    def _evaluate_metrics(
+        self,
+        deployment_id: str,
+        baseline: dict[str, float],
+        current: dict[str, float] | None,
+    ) -> tuple[list[str], dict[str, dict[str, float | bool]]]:
+        """Evalua cada metrica y separa las degradadas de su detalle.
+
+        Returns:
+            Tupla (metricas_degradadas, detalle_por_metrica).
+        """
+        degraded_metrics: list[str] = []
+        metrics_detail: dict[str, dict[str, float | bool]] = {}
+        for metric, base_value in baseline.items():
+            entry = self._evaluate_metric(
+                deployment_id, metric, base_value, current
+            )
+            if entry is None:
+                continue
+            metrics_detail[metric] = entry
+            if entry["degraded"]:
+                degraded_metrics.append(metric)
+        return degraded_metrics, metrics_detail
+
+    def _evaluate_metric(
+        self,
+        deployment_id: str,
+        metric: str,
+        base_value: float,
+        current: dict[str, float] | None,
+    ) -> dict[str, float | bool] | None:
+        """Evalua una metrica frente a su baseline.
+
+        Returns:
+            Detalle de la metrica o None si se omite.
+        """
+        if base_value == 0:
+            self._warn_zero_baseline(deployment_id, metric)
+            return None
+        actual = self._resolve_current(deployment_id, metric, current)
+        if actual is None:
+            return None
+        return self._metric_detail(base_value, actual)
+
+    @staticmethod
+    def _warn_zero_baseline(deployment_id: str, metric: str) -> None:
+        """Registra warning cuando el baseline es 0 (division no definida)."""
+        logger.warning(
+            "WHAT: baseline=0 para metrica %s (deploy %s). "
+            "WHY: el porcentaje de cambio no esta definido (division por cero). "
+            "WHERE: ContinuousVerifier.verify; metrica omitida",
+            metric,
+            deployment_id,
+        )
+
+    def _metric_detail(self, base_value: float, actual: float) -> dict[str, float | bool]:
+        """Calcula el detalle de una metrica y si resulta degradada.
+
+        Args:
+            base_value: valor baseline.
+            actual: valor actual.
+
+        Returns:
+            Dict con baseline, current, delta_pct y degraded.
+        """
+        delta_pct = (actual - base_value) / base_value * 100.0
+        return {
+            "baseline": base_value,
+            "current": actual,
+            "delta_pct": round(delta_pct, 4),
+            "degraded": delta_pct > self._threshold_pct,
+        }
+
+    def _build_details(
+        self, current: dict[str, float] | None,
+        metrics_detail: dict[str, dict[str, float | bool]],
+    ) -> dict[str, Any]:
+        """Construye el bloque de detalles del resultado de verificacion."""
+        return {
+            "compared_via": "current_dict" if current is not None else "samples",
+            "threshold_pct": self._threshold_pct,
+            "metrics": metrics_detail,
+        }
+
+    def _finalize_verification(
+        self,
+        deployment_id: str,
+        degraded_metrics: list[str],
+        details: dict[str, Any],
+    ) -> VerificationResult:
+        """Decide el resultado final y ejecuta rollback si hay degradacion.
+
+        Returns:
+            VerificationResult con passed y rollback_triggered coherentes.
+        """
+        if not degraded_metrics:
+            return self._verification_result(
+                deployment_id, details, [], passed=True, rollback_triggered=False
+            )
+        self._log_and_rollback(deployment_id, degraded_metrics, details)
+        return self._verification_result(
+            deployment_id, details, degraded_metrics,
+            passed=False, rollback_triggered=True,
+        )
+
+    @staticmethod
+    def _verification_result(
+        deployment_id: str,
+        details: dict[str, Any],
+        degraded_metrics: list[str],
+        *,
+        passed: bool,
+        rollback_triggered: bool,
+    ) -> VerificationResult:
+        """Construye un VerificationResult con los campos dados."""
+        return VerificationResult(
+            deployment_id=deployment_id,
+            passed=passed,
+            degraded_metrics=degraded_metrics,
+            rollback_triggered=rollback_triggered,
+            details=details,
+        )
+
+    def _log_and_rollback(
+        self, deployment_id: str, degraded_metrics: list[str], details: dict[str, Any]
+    ) -> None:
+        """Registra la degradacion y ejecuta el rollback automatico.
+
+        Args:
+            deployment_id: identificador del despliegue.
+            degraded_metrics: metricas degradadas detectadas.
+            details: bloque de detalles con delta_pct por metrica.
+        """
+        logger.warning(
+            "WHAT: degradacion detectada en %s (deploy %s): %s. "
+            "WHY: el incremento supera el umbral de %.2f%% sobre el baseline. "
+            "WHERE: ContinuousVerifier.verify; rollback automatico",
+            ", ".join(degraded_metrics),
+            deployment_id,
+            {
+                m: details["metrics"][m]["delta_pct"] for m in degraded_metrics
+            },
+            self._threshold_pct,
+        )
+        self.rollback(
+            deployment_id,
+            f"degradacion en metricas {', '.join(degraded_metrics)}",
+        )
 
     def check_window(self, deployment_id: str) -> tuple[bool, dict]:
         """Verifica si la ventana de monitoreo sigue activa.

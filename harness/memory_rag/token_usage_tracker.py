@@ -97,13 +97,8 @@ class TokenUsageTracker:
     def record_from_provider(self, agent: str, model: str, provider_usage: dict[str, int]) -> None:
         """Registra uso directamente desde un dict de usage del provider.
 
-        WHAT: Mapea claves comunes de provider
-        (``prompt_tokens``/``completion_tokens``/``cached_tokens``/
-        ``cache_read_input_tokens``/``cache_creation_input_tokens``) a los
-        campos de ``UsageRecord``. Claves desconocidas se ignoran.
-        WHY: API comoda para integrar respuestas de LLM sin construir
-        ``UsageRecord`` manualmente.
-        WHERE: Adaptadores de proveedor (OpenAI/Anthropic) — post-llamada.
+        Mapea claves comunes del proveedor a ``UsageRecord``; las claves
+        desconocidas se ignoran.
 
         Args:
             agent: Identificador del agente.
@@ -192,13 +187,6 @@ class TokenUsageTracker:
     ) -> tuple[CacheHealth, ...]:
         """Diagnostica la salud de cache de prompt por agente.
 
-        WHAT: Calcula hit_ratio por agente y marca bug estructural cuando
-        hay volumen suficiente y el ratio esta bajo el minimo.
-        WHY: Frontera 2026 — hit <60% con volumen = cache-buster casi
-        seguro (timestamps, few-shots reordenados, tools dinamicas);
-        arreglarlo recorta hasta -70% del spend.
-        WHERE: Monitoreo periodico junto a ``alerts``.
-
         Args:
             min_input_tokens: Volumen minimo para diagnosticar.
 
@@ -206,35 +194,74 @@ class TokenUsageTracker:
             Tuple de CacheHealth (uno por agente con registros).
         """
         with self._lock:
-            grouped: dict[str, list[UsageRecord]] = {}
-            for rec in self._records:
-                grouped.setdefault(rec.agent, []).append(rec)
-            health: list[CacheHealth] = []
-            for agent, records in grouped.items():
-                cache_read = sum(r.cache_read_tokens for r in records)
-                input_tokens = sum(r.input_tokens for r in records)
-                total = input_tokens + cache_read
-                ratio = min(1.0, max(0.0, cache_read / total)) if total > 0 else 0.0
-                needs = total >= min_input_tokens and ratio < CACHE_HEALTH_MIN_RATIO
-                if needs:
-                    reason = (
-                        f"hit_ratio={ratio:.2f} < {CACHE_HEALTH_MIN_RATIO:.2f} con "
-                        f"volumen={total}: probable cache-buster (timestamps en "
-                        f"system, few-shots reordenados o tool list dinamica)."
-                    )
-                elif total < min_input_tokens:
-                    reason = f"volumen insuficiente ({total} < {min_input_tokens})."
-                else:
-                    reason = f"hit_ratio={ratio:.2f} saludable."
-                health.append(CacheHealth(
-                    agent=agent,
-                    hit_ratio=ratio,
-                    total_input=total,
-                    cache_read=cache_read,
-                    needs_attention=needs,
-                    reason=reason,
-                ))
-            return tuple(health)
+            grouped = self._group_records_by_agent()
+            return tuple(
+                self._health_for_agent(agent, records, min_input_tokens)
+                for agent, records in grouped.items()
+            )
+
+    def _group_records_by_agent(self) -> dict[str, list[UsageRecord]]:
+        """Agrupa los registros del buffer por agente.
+
+        Returns:
+            Dict {agente: lista de registros}.
+        """
+        grouped: dict[str, list[UsageRecord]] = {}
+        for rec in self._records:
+            grouped.setdefault(rec.agent, []).append(rec)
+        return grouped
+
+    @staticmethod
+    def _health_for_agent(
+        agent: str, records: list[UsageRecord], min_input_tokens: int,
+    ) -> CacheHealth:
+        """Construye el diagnostico de salud de cache de un agente.
+
+        Args:
+            agent: Nombre del agente.
+            records: Registros del agente.
+            min_input_tokens: Volumen minimo para diagnosticar.
+
+        Returns:
+            CacheHealth del agente.
+        """
+        cache_read = sum(r.cache_read_tokens for r in records)
+        input_tokens = sum(r.input_tokens for r in records)
+        total = input_tokens + cache_read
+        ratio = min(1.0, max(0.0, cache_read / total)) if total > 0 else 0.0
+        needs = total >= min_input_tokens and ratio < CACHE_HEALTH_MIN_RATIO
+        reason = TokenUsageTracker._cache_health_reason(
+            ratio, total, needs, min_input_tokens,
+        )
+        return CacheHealth(
+            agent=agent, hit_ratio=ratio, total_input=total,
+            cache_read=cache_read, needs_attention=needs, reason=reason,
+        )
+
+    @staticmethod
+    def _cache_health_reason(
+        ratio: float, total: int, needs: bool, min_input_tokens: int,
+    ) -> str:
+        """Genera el texto de diagnostico de salud de cache.
+
+        Args:
+            ratio: Ratio de cache observado.
+            total: Volumen total de input medido.
+            needs: Si requiere atencion por cache-buster.
+            min_input_tokens: Volumen minimo para diagnosticar.
+
+        Returns:
+            Mensaje de diagnostico legible.
+        """
+        if needs:
+            return (
+                f"hit_ratio={ratio:.2f} < {CACHE_HEALTH_MIN_RATIO:.2f} con "
+                f"volumen={total}: probable cache-buster (timestamps en "
+                f"system, few-shots reordenados o tool list dinamica)."
+            )
+        if total < min_input_tokens:
+            return f"volumen insuficiente ({total} < {min_input_tokens})."
+        return f"hit_ratio={ratio:.2f} saludable."
 
     def pressure(self, budget_tokens: int) -> float:
         """Presion de contexto: tokens usados / presupuesto (determinista).
@@ -293,36 +320,42 @@ class TokenUsageTracker:
     def alerts(self, budgets: dict[str, int]) -> tuple[str, ...]:
         """Genera alertas para agentes que superan el umbral de su budget.
 
-        WHAT: Para cada agente con presupuesto, emite una alerta legible si
-        su uso total > ``budgets[agent] * ALERT_THRESHOLD``.
-        WHY: Deteccion temprana de fugas de tokens por agente (hallazgo
-        Anthropic 2026: medir y controlar tokens por agente primero).
-        WHERE: Orquestacion — periodicamente, con budgets del SSOT
-        ``token_budgets.yaml``.
-
         Args:
             budgets: Dict {agente: presupuesto en tokens}.
 
         Returns:
-            Tuple de mensajes de alerta (WHAT+WHY+WHERE); vacio si no hay
-            agentes sobre el umbral.
+            Tuple de mensajes de alerta; vacio si no hay agentes sobre el umbral.
         """
         summaries = self.usage_by_agent()
-        messages: list[str] = []
-        for agent, budget in budgets.items():
-            summary = summaries.get(agent)
-            if summary is None:
-                continue
-            threshold = int(budget * ALERT_THRESHOLD)
-            if summary.total_tokens > threshold:
-                pct = (summary.total_tokens / budget * 100) if budget else 100.0
-                messages.append(
-                    f"WHAT: agente '{agent}' excedio {ALERT_THRESHOLD:.0%} de su "
-                    f"presupuesto (uso={summary.total_tokens}/{budget} = {pct:.1f}%). "
-                    f"WHY: deteccion temprana de fugas de tokens por agente. "
-                    f"WHERE: TokenUsageTracker.alerts"
-                )
+        messages = [
+            self._alert_message(agent, summary, budget)
+            for agent, budget in budgets.items()
+            if (summary := summaries.get(agent)) is not None
+            and summary.total_tokens > int(budget * ALERT_THRESHOLD)
+        ]
         return tuple(messages)
+
+    @staticmethod
+    def _alert_message(
+        agent: str, summary: AgentUsageSummary, budget: int,
+    ) -> str:
+        """Construye el mensaje WHAT+WHY+WHERE de una alerta de consumo.
+
+        Args:
+            agent: Agente que excedio el umbral.
+            summary: Resumen agregado del agente.
+            budget: Presupuesto asignado en tokens.
+
+        Returns:
+            Mensaje legible de alerta.
+        """
+        pct = (summary.total_tokens / budget * 100) if budget else 100.0
+        return (
+            f"WHAT: agente '{agent}' excedio {ALERT_THRESHOLD:.0%} de su "
+            f"presupuesto (uso={summary.total_tokens}/{budget} = {pct:.1f}%). "
+            "WHY: deteccion temprana de fugas de tokens por agente. "
+            "WHERE: TokenUsageTracker.alerts"
+        )
 
     def export(self) -> dict[str, Any]:
         """Snapshot serializable para telemetria/dashboard.

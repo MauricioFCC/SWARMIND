@@ -388,6 +388,27 @@ class TestThresholdsFromEnv:
 # ===========================================================================
 
 
+def _write_telemetry_ruin(telemetry_path: Path) -> None:
+    """Escribe telemetria con 0 tokens cacheados (gate token falla)."""
+    telemetry_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "records": [
+                    {
+                        "role": "coder",
+                        "cached_tokens": 0,
+                        "input_tokens": 100,
+                        "output_tokens": 0,
+                        "timestamp": "2026-10-13T00:00:00+00:00",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 class TestCliExitCode:
     """El CLI devuelve 0 (healthy/degraded) y 1 (unhealthy) para CI."""
 
@@ -396,23 +417,7 @@ class TestCliExitCode:
     ) -> None:
         """(g) telemetria ruin + consistencia flaky -> unhealthy -> exit 1."""
         telemetry_path = tmp_path / "telemetry.json"
-        telemetry_path.write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "records": [
-                        {
-                            "role": "coder",
-                            "cached_tokens": 0,
-                            "input_tokens": 100,
-                            "output_tokens": 0,
-                            "timestamp": "2026-10-13T00:00:00+00:00",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
+        _write_telemetry_ruin(telemetry_path)
         code = cli.main(
             [
                 "--telemetry",

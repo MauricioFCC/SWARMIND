@@ -15,67 +15,75 @@ from .models import KnowledgeRecord, KnowledgeType
 
 logger = logging.getLogger("harness.orchestrator.federated_memory")
 
+_QueryFilters = tuple[str, KnowledgeType | None, list[str] | None, float, bool]
+
 
 class _StoreMixin:
     """Mixin con la API publica de store y query."""
+
+    _project_name: str
+    _local_store: dict[str, KnowledgeRecord]
 
     # ------------------------------------------------------------------
     # Public API - Store
     # ------------------------------------------------------------------
 
     def store_knowledge(
-        self,
-        key: str,
-        value: Any,
+        self, key: str, value: Any,
         ktype: KnowledgeType = KnowledgeType.PATTERN,
-        source_agent: str = "system",
-        tags: list[str] | None = None,
-        confidence: float = 1.0,
-        ttl_seconds: int = 0,
+        source_agent: str = "system", tags: list[str] | None = None,
+        confidence: float = 1.0, ttl_seconds: int = 0,
     ) -> KnowledgeRecord:
         """
         Almacena un registro de conocimiento.
 
         Args:
-            key: Clave semantica (ej. "task_planner:optimal_subtask_count").
+            key: Clave semantica.
             value: Valor serializable.
             ktype: Tipo de conocimiento.
             source_agent: Agente que genero el conocimiento.
             tags: Tags para busqueda.
             confidence: Confianza 0.0-1.0.
             ttl_seconds: TTL en segundos (0 = forever).
-
         Returns:
             KnowledgeRecord creado/actualizado.
         """
         record_id = f"{ktype.value}:{self._project_name}:{key}"
 
         with self._lock:
-            existing = self._local_store.get(record_id)
-
-            if existing:
-                # Update existing
-                existing.value = value
-                existing.version += 1
-                existing.updated_at = datetime.now(UTC).isoformat()
-                existing.confidence = confidence
-                existing.tags = list(set(existing.tags + (tags or [])))
-                record = existing
-            else:
-                record = KnowledgeRecord(
-                    id=record_id,
-                    type=ktype,
-                    source_project=self._project_name,
-                    source_agent=source_agent,
-                    key=key,
-                    value=value,
-                    tags=tags or [],
-                    confidence=confidence,
-                    ttl_seconds=ttl_seconds,
-                )
-                self._local_store[record_id] = record
+            record = self._upsert_record(
+                record_id, key, value, ktype, source_agent, tags,
+                confidence, ttl_seconds,
+            )
 
         self._save_local()
+        return record
+
+    def _upsert_record(
+        self, record_id: str, key: str, value: Any, ktype: KnowledgeType,
+        source_agent: str, tags: list[str] | None, confidence: float,
+        ttl_seconds: int,
+    ) -> KnowledgeRecord:
+        """Actualiza un registro existente o crea uno nuevo en el store local.
+
+        Returns:
+            KnowledgeRecord resultante (sin persistir a disco).
+        """
+        existing = self._local_store.get(record_id)
+        if existing:
+            # Update existing
+            existing.value = value
+            existing.version += 1
+            existing.updated_at = datetime.now(UTC).isoformat()
+            existing.confidence = confidence
+            existing.tags = list(set(existing.tags + (tags or [])))
+            return existing
+        record = KnowledgeRecord(
+            id=record_id, type=ktype, source_project=self._project_name,
+            source_agent=source_agent, key=key, value=value,
+            tags=tags or [], confidence=confidence, ttl_seconds=ttl_seconds,
+        )
+        self._local_store[record_id] = record
         return record
 
     def delete_knowledge(self, key: str, ktype: KnowledgeType) -> bool:
@@ -93,13 +101,9 @@ class _StoreMixin:
     # ------------------------------------------------------------------
 
     def query_knowledge(
-        self,
-        key_prefix: str = "",
-        ktype: KnowledgeType | None = None,
-        tags: list[str] | None = None,
-        min_confidence: float = 0.0,
-        include_expired: bool = False,
-        limit: int = 50,
+        self, key_prefix: str = "", ktype: KnowledgeType | None = None,
+        tags: list[str] | None = None, min_confidence: float = 0.0,
+        include_expired: bool = False, limit: int = 50,
     ) -> list[KnowledgeRecord]:
         """
         Consulta conocimiento federado.
@@ -118,33 +122,43 @@ class _StoreMixin:
         # Force sync from disk
         self._load_local()
 
-        results = []
+        filters: _QueryFilters = (key_prefix, ktype, tags, min_confidence, include_expired)
         with self._lock:
-            for record in self._local_store.values():
-                # Filter: type
-                if ktype and record.type != ktype:
-                    continue
-
-                # Filter: key prefix
-                if key_prefix and not record.key.startswith(key_prefix):
-                    continue
-
-                # Filter: tags
-                if tags and not all(t in record.tags for t in tags):
-                    continue
-
-                # Filter: confidence
-                if record.confidence < min_confidence:
-                    continue
-
-                # Filter: expired
-                if not include_expired and record.is_expired():
-                    continue
-
-                results.append(record)
-
+            results = [
+                record for record in self._local_store.values()
+                if self._record_matches(record, filters)
+            ]
         results.sort(key=lambda r: r.confidence, reverse=True)
         return results[:limit]
+
+    @staticmethod
+    def _record_matches(
+        record: KnowledgeRecord, filters: _QueryFilters,
+    ) -> bool:
+        """Indica si un registro cumple todos los filtros de consulta.
+
+        Args:
+            record: Registro candidato.
+            filters: (key_prefix, ktype, tags, min_confidence, include_expired).
+
+        Returns:
+            True si el registro pasa todos los filtros.
+        """
+        key_prefix, ktype, tags, min_confidence, include_expired = filters
+        # Filter: type
+        if ktype and record.type != ktype:
+            return False
+        # Filter: key prefix
+        if key_prefix and not record.key.startswith(key_prefix):
+            return False
+        # Filter: tags
+        if tags and not all(t in record.tags for t in tags):
+            return False
+        # Filter: confidence
+        if record.confidence < min_confidence:
+            return False
+        # Filter: expired
+        return include_expired or not record.is_expired()
 
     def get_knowledge(
         self, key: str, ktype: KnowledgeType,

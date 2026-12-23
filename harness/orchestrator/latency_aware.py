@@ -13,6 +13,14 @@ dependencias.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from typing import Protocol
+
+
+class _SubtaskLike(Protocol):
+    """Interfaz minima de una subtask para la ruta critica."""
+
+    id: str
+    dependencies: list[str]
 
 
 class CriticalPath:
@@ -52,13 +60,19 @@ class CriticalPath:
             s.id: [d for d in s.dependencies if d in by_id]
             for s in subtasks
         }
-        # Orden topológico (Kahn).
+        topo = self._topo_order(subtasks, deps)
+        return self._longest_path_dp(subtasks, by_id, deps, topo)
+
+    @staticmethod
+    def _topo_order(
+        subtasks: list[_SubtaskLike], deps: dict[str, list[str]],
+    ) -> list[str]:
+        """Orden topologico (Kahn) con fallback para nodos en ciclos."""
         indegree = {s.id: len(deps[s.id]) for s in subtasks}
         adj: dict[str, list[str]] = defaultdict(list)
         for s in subtasks:
             for dep in deps[s.id]:
                 adj[dep].append(s.id)
-
         queue = deque([s.id for s in subtasks if indegree[s.id] == 0])
         topo: list[str] = []
         while queue:
@@ -68,13 +82,18 @@ class CriticalPath:
                 indegree[nxt] -= 1
                 if indegree[nxt] == 0:
                     queue.append(nxt)
-
         # Si hay ciclo, procesar los restantes igualmente.
         if len(topo) < len(subtasks):
             for s in subtasks:
                 if s.id not in topo:
                     topo.append(s.id)
+        return topo
 
+    def _longest_path_dp(
+        self, subtasks: list[_SubtaskLike], by_id: dict[str, _SubtaskLike],
+        deps: dict[str, list[str]], topo: list[str],
+    ) -> tuple[list[str], float]:
+        """DP sobre el orden topologico para hallar ruta critica y longitud."""
         # DP: dist[i] = peso(i) + max(dist[dep]).
         dist: dict[str, float] = {}
         parent: dict[str, str | None] = {s.id: None for s in subtasks}
@@ -123,9 +142,8 @@ class CriticalPath:
         """Reordena los subtasks priorizando la ruta crítica.
 
         Implementa ordenamiento topológico (Kahn) con prioridad por ruta
-        crítica: en cada paso, entre los nodos disponibles (indegree 0), se
-        eligen primero los que pertenecen a la ruta crítica. Esto acelera el
-        critical path SIN violar nunca el orden topológico.
+        crítica: entre los nodos disponibles (indegree 0), elige primero los
+        de la ruta crítica SIN violar nunca el orden topológico.
 
         Args:
             subtasks: lista de subtasks.
@@ -138,19 +156,46 @@ class CriticalPath:
         critical, _ = self.longest_path(subtasks)
         critical_set = set(critical)
         by_id = {s.id: s for s in subtasks}
+        indegree, adj = self._dependency_graph(subtasks)
+        # Orden estable: nodos listos = [ruta crítica primero, luego original].
+        order = {s.id: index for index, s in enumerate(subtasks)}
+        ready = self._priority_sort(
+            [s.id for s in subtasks if indegree[s.id] == 0], critical_set, order,
+        )
+        ordered = self._drain_ready(ready, by_id, adj, indegree, critical_set, order)
+        # Ciclos residuales: añadir los que quedaron al final (orden original).
+        appended = {s.id for s in ordered}
+        ordered.extend(s for s in subtasks if s.id not in appended)
+        return ordered
 
+    @staticmethod
+    def _dependency_graph(
+        subtasks: list[_SubtaskLike],
+    ) -> tuple[dict[str, int], dict[str, list[str]]]:
+        """Construye indegrees y adyacencia a partir de las dependencias."""
         indegree = {s.id: len(s.dependencies) for s in subtasks}
         adj: dict[str, list[str]] = defaultdict(list)
         for s in subtasks:
             for dep in s.dependencies:
                 adj[dep].append(s.id)
+        return indegree, adj
 
-        # Orden estable: nodos listos = [ruta crítica primero, luego original].
-        order = {s.id: index for index, s in enumerate(subtasks)}
-        ready = [s.id for s in subtasks if indegree[s.id] == 0]
+    @staticmethod
+    def _priority_sort(
+        ready: list[str], critical_set: set[str], order: dict[str, int],
+    ) -> list[str]:
+        """Ordena nodos listos priorizando ruta critica y orden original."""
         ready.sort(key=lambda n: (0 if n in critical_set else 1, order[n]))
+        return ready
 
-        ordered: list = []
+    @staticmethod
+    def _drain_ready(
+        ready: list[str], by_id: dict[str, _SubtaskLike],
+        adj: dict[str, list[str]], indegree: dict[str, int],
+        critical_set: set[str], order: dict[str, int],
+    ) -> list[_SubtaskLike]:
+        """Extrae nodos listos en orden topologico con prioridad critica."""
+        ordered: list[_SubtaskLike] = []
         while ready:
             node = ready.pop(0)
             ordered.append(by_id[node])
@@ -159,10 +204,6 @@ class CriticalPath:
                 if indegree[nxt] == 0:
                     ready.append(nxt)
             ready.sort(key=lambda n: (0 if n in critical_set else 1, order[n]))
-
-        # Ciclos residuales: añadir los que quedaron al final (orden original).
-        appended = {s.id for s in ordered}
-        ordered.extend(s for s in subtasks if s.id not in appended)
         return ordered
 
     # ------------------------------------------------------------------

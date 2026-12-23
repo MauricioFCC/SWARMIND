@@ -25,14 +25,39 @@ from harness.orchestrator.mars_scheduler_types import (
 )
 
 
-def _compute_match_score(
-    profile: AgentProfile,
-    task: TaskSpec,
-) -> float:
+def _skill_match_score(agent_level: float, required_level: float) -> float:
+    """Score de match de una skill: 1.0 si cumple, proporcion si no.
+
+    Args:
+        agent_level: Nivel del agente en la skill.
+        required_level: Nivel requerido por la tarea.
+
+    Returns:
+        Score de match en [0, 1].
+    """
+    if agent_level >= required_level:
+        return 1.0
+    return agent_level / max(required_level, 0.01)
+
+
+def _weighted_skills_match(
+    profile: AgentProfile, task: TaskSpec,
+) -> tuple[float, float]:
+    """Suma ponderada de matches de skills y peso total requerido."""
+    total_weight = 0.0
+    weighted_sum = 0.0
+    for skill_name, required_level in task.skills_needed.items():
+        agent_level = profile.skill_vector.get(skill_name, 0.0)
+        skill_match = _skill_match_score(agent_level, required_level)
+        weighted_sum += required_level * skill_match
+        total_weight += required_level
+    return weighted_sum, total_weight
+
+
+def _compute_match_score(profile: AgentProfile, task: TaskSpec) -> float:
     """Calcula el score de compatibilidad entre agente y tarea.
 
-    Usa el producto escalar de los vectores de habilidad,
-    ponderado por la importancia relativa de cada skill.
+    Producto escalar de skills ponderado por importancia relativa.
 
     Args:
         profile: Perfil del agente.
@@ -43,35 +68,14 @@ def _compute_match_score(
     """
     if not task.skills_needed:
         return 0.5  # Match neutro si no requiere skills
-
-    total_weight = 0.0
-    weighted_sum = 0.0
-
-    for skill_name, required_level in task.skills_needed.items():
-        agent_level = profile.skill_vector.get(skill_name, 0.0)
-        weight = required_level  # Mayor requerimiento = mayor peso
-
-        # Match: si el agente tiene al menos el nivel requerido
-        if agent_level >= required_level:
-            skill_match = 1.0
-        else:
-            # Match parcial: proporcion de lo requerido
-            skill_match = agent_level / max(required_level, 0.01)
-
-        weighted_sum += weight * skill_match
-        total_weight += weight
-
+    weighted_sum, total_weight = _weighted_skills_match(profile, task)
     if total_weight <= 0.0:
         return 0.5
-
     base_match = weighted_sum / total_weight
-
     # Penalizar si el agente esta sobrecargado (cerca de max_load)
     if profile.max_load > 0:
         load_ratio = profile.current_load / profile.max_load
-        load_penalty = 0.2 * load_ratio
-        base_match *= (1.0 - load_penalty)
-
+        base_match *= 1.0 - 0.2 * load_ratio
     return min(max(base_match, 0.0), 1.0)
 
 
@@ -90,27 +94,16 @@ def _compute_net_benefit(
     Returns:
         Beneficio neto escalar.
     """
-    # Probabilidad de exito: promedio de match_score y q_value
     success_prob = 0.6 * match_score + 0.4 * q_value
-
-    # Valor normalizado de la tarea
     norm_value = min(task.value / 100.0, 1.0)
-
-    # Costo esperado (inverso normalizado)
     cost_penalty = 1.0 - min(task.max_cost / 5000.0, 1.0)
-
-    # Latencia esperada (inverso normalizado)
-    latency_penalty = 1.0 - min(
-        task.estimated_duration / 300.0, 1.0,
-    )
-
+    latency_penalty = 1.0 - min(task.estimated_duration / 300.0, 1.0)
     benefit = (
         WEIGHT_SUCCESS_PROB * success_prob
         + WEIGHT_TASK_VALUE * norm_value
         + WEIGHT_COST_PENALTY * cost_penalty
         + WEIGHT_LATENCY_PENALTY * latency_penalty
     )
-
     return benefit
 
 
@@ -129,28 +122,16 @@ def _estimate_outcomes(
     Returns:
         Tupla (expected_success, expected_cost, expected_latency).
     """
-    # Exito esperado basado en historial del agente y match
-    historical_rate = (
-        profile.successes / max(profile.total_tasks, 1)
-    )
+    historical_rate = profile.successes / max(profile.total_tasks, 1)
     expected_success = 0.7 * match_score + 0.3 * historical_rate
-
-    # Costo esperado: promedio historico + sesgo por skills
-    avg_cost = (
-        profile.total_cost / max(profile.total_tasks, 1)
-    )
+    avg_cost = profile.total_cost / max(profile.total_tasks, 1)
     if profile.total_tasks == 0:
         avg_cost = task.max_cost * 0.5
     expected_cost = min(avg_cost, task.max_cost * 1.5)
-
-    # Latencia esperada
-    avg_latency = (
-        profile.total_latency / max(profile.total_tasks, 1)
-    )
+    avg_latency = profile.total_latency / max(profile.total_tasks, 1)
     if profile.total_tasks == 0:
         avg_latency = task.estimated_duration
     expected_latency = avg_latency
-
     return (expected_success, expected_cost, expected_latency)
 
 

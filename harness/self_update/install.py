@@ -262,24 +262,36 @@ def check_install(install_dir: Path, run_git: RunGit | None = None) -> InstallCh
         return _degraded(CheckState.NO_REMOTE, stamp, "sello con origen/rama invalido")
     runner = run_git or default_run_git
     res = _remote_head(runner, install_dir, stamp)
-    if res.code == 127:
-        return _degraded(CheckState.NO_GIT, stamp, res.err)
-    if res.code != 0:
-        return _degraded(CheckState.OFFLINE, stamp, res.err or "ls-remote fallo")
+    failed = _check_remote_failure(res, stamp)
+    if failed is not None:
+        return failed
     sha = res.out.split()[0] if res.out.split() else ""
     if not sha:
         return _degraded(CheckState.NO_REMOTE, stamp, "rama no encontrada en el remoto")
     estado = CheckState.UP_TO_DATE if sha == stamp.commit else CheckState.BEHIND
     detalle = "sello al dia con el remoto" if estado is CheckState.UP_TO_DATE else "remoto avanzó"
     return InstallCheck(
-        state=estado,
-        local_commit=stamp.commit,
-        remote_commit=sha,
-        source=stamp.source,
-        branch=stamp.branch,
-        version=stamp.version,
-        detail=detalle,
+        state=estado, local_commit=stamp.commit, remote_commit=sha,
+        source=stamp.source, branch=stamp.branch,
+        version=stamp.version, detail=detalle,
     )
+
+
+def _check_remote_failure(res: GitResult, stamp: InstallStamp) -> InstallCheck | None:
+    """Convierte fallos de ``git ls-remote`` en ``InstallCheck`` degradado.
+
+    Args:
+        res: Resultado de ``git ls-remote``.
+        stamp: Sello instalado.
+
+    Returns:
+        InstallCheck degradado o None si el comando tuvo exito.
+    """
+    if res.code == 127:
+        return _degraded(CheckState.NO_GIT, stamp, res.err)
+    if res.code != 0:
+        return _degraded(CheckState.OFFLINE, stamp, res.err or "ls-remote fallo")
+    return None
 
 
 def _failed(detail: str, stamp: InstallStamp | None = None) -> InstallResult:
@@ -331,9 +343,7 @@ def _run_sync(repo: Path, install_dir: Path, python: str) -> bool:
 
 
 def apply_install(
-    install_dir: Path,
-    *,
-    run_git: RunGit | None = None,
+    install_dir: Path, *, run_git: RunGit | None = None,
     python: str | None = None,
 ) -> InstallResult:
     """Aplica el update de la copia instalada clonando el remoto.
@@ -364,11 +374,8 @@ def apply_install(
 
 
 def _apply_clone(
-    install_dir: Path,
-    stamp: InstallStamp,
-    check: InstallCheck,
-    runner: RunGit,
-    python: str,
+    install_dir: Path, stamp: InstallStamp, check: InstallCheck,
+    runner: RunGit, python: str,
 ) -> InstallResult:
     """Clona, sincroniza y re-sella; limpia el temporal siempre."""
     with tempfile.TemporaryDirectory(prefix="swarmind-update-") as tmp:
@@ -377,23 +384,36 @@ def _apply_clone(
             return _failed("clone fallo", stamp)
         if not _run_sync(repo, Path(install_dir), python):
             return _failed("sync del clon fallo", stamp)
-        head = runner(["rev-parse", "HEAD"], cwd=repo)
-        nuevo = InstallStamp(
-            source=stamp.source,
-            branch=stamp.branch,
-            commit=head.out.strip() if head.code == 0 else check.remote_commit,
-            version=_version_at(repo) or stamp.version,
-            synced_at=datetime.now(UTC).isoformat(),
-        )
+        nuevo = _stamp_after_sync(repo, stamp, check, runner)
         write_stamp(install_dir, nuevo)
     return InstallResult(
-        action="updated",
-        changed=True,
-        detail="clone + sync completados",
-        from_commit=stamp.commit,
-        to_commit=nuevo.commit,
-        from_version=stamp.version,
-        to_version=nuevo.version,
+        action="updated", changed=True, detail="clone + sync completados",
+        from_commit=stamp.commit, to_commit=nuevo.commit,
+        from_version=stamp.version, to_version=nuevo.version,
+    )
+
+
+def _stamp_after_sync(
+    repo: Path, stamp: InstallStamp, check: InstallCheck, runner: RunGit
+) -> InstallStamp:
+    """Construye el sello nuevo tras clonar y sincronizar.
+
+    Args:
+        repo: Ruta del clon temporal.
+        stamp: Sello previo.
+        check: Check remoto que origino la actualizacion.
+        runner: Runner git.
+
+    Returns:
+        Sello actualizado con commit/version del clon.
+    """
+    head = runner(["rev-parse", "HEAD"], cwd=repo)
+    return InstallStamp(
+        source=stamp.source,
+        branch=stamp.branch,
+        commit=head.out.strip() if head.code == 0 else check.remote_commit,
+        version=_version_at(repo) or stamp.version,
+        synced_at=datetime.now(UTC).isoformat(),
     )
 
 

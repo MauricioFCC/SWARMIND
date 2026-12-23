@@ -33,15 +33,9 @@ def discover_agents_recursive(agents_dir: str | None = None) -> dict[str, dict[s
         Cada perfil contiene: name, domain, triggers, capabilities, aliases, description
     """
     agents: dict[str, dict[str, Any]] = {}
-
-    if agents_dir:
-        search_path = Path(agents_dir)
-    else:
-        search_path = _get_agents_dir()
-
+    search_path = Path(agents_dir) if agents_dir else _get_agents_dir()
     if not search_path.exists():
         return agents
-
     # RECURSIVO: rglob encuentra todos los .md recursivamente
     # NOTA: Saltamos archivos .agent.min.md porque se cargan via el .md original
     for md_file in sorted(search_path.rglob("*.md")):
@@ -50,5 +44,4 @@ def discover_agents_recursive(agents_dir: str | None = None) -> dict[str, dict[s
         agent = parse_agent_profile(md_file)
         if agent and agent.get("name"):
             agents[agent["name"]] = agent
-
     return agents

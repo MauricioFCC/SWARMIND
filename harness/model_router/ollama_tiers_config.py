@@ -191,23 +191,50 @@ def _ollama_config(raw: object) -> dict[str, Any]:
         TypeError: si la raíz no es dict o 'ollama' no es dict.
     """
     if not isinstance(raw, dict):
-        raise TypeError(
-            "WHAT: raíz del YAML no es dict. "
-            "WHY: se esperaba {'ollama': {...}} o claves de tier planas. "
-            "WHERE: _ollama_config en ollama_tiers.py."
+        raise _config_type_error(
+            "raíz del YAML no es dict",
+            "se esperaba {'ollama': {...}} o claves de tier planas",
         )
     if "ollama" in raw:
-        ollama_cfg = raw["ollama"]
-        if not isinstance(ollama_cfg, dict):
-            raise TypeError(
-                "WHAT: bloque 'ollama' no es dict. "
-                "WHY: se esperaba 'ollama: {base_url, timeout, tiers}'. "
-                "WHERE: _ollama_config en ollama_tiers.py."
-            )
-        return ollama_cfg
+        return _nested_ollama_config(raw["ollama"])
     if any(tier.value in raw for tier in CapabilityTier):
         return {"tiers": raw}
     return {}
+
+
+def _config_type_error(what: str, why: str) -> TypeError:
+    """Construye un TypeError accionable para la config de tiers.
+
+    Args:
+        what: Descripción del fallo.
+        why: Motivo esperado.
+
+    Returns:
+        TypeError con el WHERE de ``_ollama_config``.
+    """
+    return TypeError(
+        f"WHAT: {what}. WHY: {why}. WHERE: _ollama_config en ollama_tiers.py."
+    )
+
+
+def _nested_ollama_config(ollama_cfg: object) -> dict[str, Any]:
+    """Valida que el bloque ``ollama`` sea dict.
+
+    Args:
+        ollama_cfg: Valor crudo de ``raw["ollama"]``.
+
+    Returns:
+        El bloque ``ollama`` como dict.
+
+    Raises:
+        TypeError: Si el bloque no es dict.
+    """
+    if not isinstance(ollama_cfg, dict):
+        raise _config_type_error(
+            "bloque 'ollama' no es dict",
+            "se esperaba 'ollama: {base_url, timeout, tiers}'",
+        )
+    return ollama_cfg
 
 
 def _client_from_yaml(ollama_cfg: dict[str, Any]) -> OllamaClient:

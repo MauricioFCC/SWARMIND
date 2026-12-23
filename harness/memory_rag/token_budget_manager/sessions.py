@@ -23,21 +23,14 @@ class _SessionTrackingMixin:
     # ------------------------------------------------------------------
 
     def track_usage(self, session_id: str, tokens: int) -> dict[str, Any]:
-        """
-        Registra uso de tokens para una sesion.
-
-        WHAT: Incrementa el contador de tokens usados para la sesion.
-        Si la sesion no existe, se crea con el presupuesto por defecto.
-        WHY: Mantener un registro centralizado de consumo permite
-        detectar cuando una sesion se acerca a su limite.
-        WHERE: Despues de cada llamada a LLM, registrar tokens consumidos.
+        """Registra uso de tokens para una sesion.
 
         Args:
             session_id: Identificador unico de la sesion.
             tokens: Cantidad de tokens a registrar (debe ser > 0).
 
         Returns:
-            Diccionario con: session_id, total_budget, used, remaining.
+            Diccionario con session_id, total_budget, used, remaining, exhausted.
 
         Raises:
             ValueError: Si tokens <= 0.
@@ -48,45 +41,57 @@ class _SessionTrackingMixin:
                 f"WHY: No se pueden registrar 0 o tokens negativos. "
                 f"WHERE: TokenBudgetManager.track_usage"
             )
-
         with self._lock:
-            # Crear sesion si no existe
-            if session_id not in self._sessions:
-                # Gestion de maximo de sesiones: eliminar la mas antigua
-                if len(self._sessions) >= self._max_sessions:
-                    oldest = min(self._sessions.items(), key=lambda x: x[1][2])
-                    del self._sessions[oldest[0]]
-                    logger.debug(
-                        "TokenBudgetManager: sesion mas antigua '%s' eliminada "
-                        "(max_sessions=%d alcanzado)",
-                        oldest[0], self._max_sessions,
-                    )
+            return self._apply_usage_locked(session_id, tokens)
 
-                self._sessions[session_id] = (self._default_budget, 0, time.time())
-                logger.debug(
-                    "TokenBudgetManager: nueva sesion '%s' creada (budget=%d)",
-                    session_id, self._default_budget,
-                )
+    def _apply_usage_locked(self, session_id: str, tokens: int) -> dict[str, Any]:
+        """Incrementa el uso de una sesion (requiere lock tomado).
 
-            budget, used, created = self._sessions[session_id]
-            used += tokens
-            self._sessions[session_id] = (budget, used, created)
+        Args:
+            session_id: Identificador de la sesion.
+            tokens: Tokens a sumar.
 
-            remaining = max(0, budget - used)
+        Returns:
+            Diccionario con el estado actualizado de la sesion.
+        """
+        self._ensure_session(session_id)
+        budget, used, created = self._sessions[session_id]
+        used += tokens
+        self._sessions[session_id] = (budget, used, created)
+        remaining = max(0, budget - used)
+        logger.debug(
+            "TokenBudgetManager: sesion='%s' usado=%d/%d (%.1f%%)",
+            session_id, used, budget, (used / max(budget, 1)) * 100,
+        )
+        return {
+            "session_id": session_id,
+            "total_budget": budget,
+            "used": used,
+            "remaining": remaining,
+            "exhausted": remaining <= 0,
+        }
 
+    def _ensure_session(self, session_id: str) -> None:
+        """Crea la sesion con presupuesto default si no existe (bajo lock).
+
+        Args:
+            session_id: Identificador de la sesion.
+        """
+        if session_id in self._sessions:
+            return
+        if len(self._sessions) >= self._max_sessions:
+            oldest = min(self._sessions.items(), key=lambda x: x[1][2])
+            del self._sessions[oldest[0]]
             logger.debug(
-                "TokenBudgetManager: sesion='%s' usado=%d/%d (%.1f%%)",
-                session_id, used, budget,
-                (used / max(budget, 1)) * 100,
+                "TokenBudgetManager: sesion mas antigua '%s' eliminada "
+                "(max_sessions=%d alcanzado)",
+                oldest[0], self._max_sessions,
             )
-
-            return {
-                "session_id": session_id,
-                "total_budget": budget,
-                "used": used,
-                "remaining": remaining,
-                "exhausted": remaining <= 0,
-            }
+        self._sessions[session_id] = (self._default_budget, 0, time.time())
+        logger.debug(
+            "TokenBudgetManager: nueva sesion '%s' creada (budget=%d)",
+            session_id, self._default_budget,
+        )
 
     def get_remaining(self, session_id: str) -> int:
         """
@@ -155,8 +160,7 @@ class _SessionTrackingMixin:
             return False
 
     def set_budget(self, session_id: str, new_budget: int) -> bool:
-        """
-        Actualiza el presupuesto total de una sesion existente.
+        """Actualiza el presupuesto total de una sesion existente.
 
         Args:
             session_id: Identificador de la sesion.
@@ -174,19 +178,29 @@ class _SessionTrackingMixin:
                 f"WHY: El presupuesto debe ser positivo. "
                 f"WHERE: TokenBudgetManager.set_budget"
             )
-
         with self._lock:
-            entry = self._sessions.get(session_id)
-            if entry is None:
-                return False
-            _, used, created = entry
-            self._sessions[session_id] = (new_budget, used, created)
-            logger.debug(
-                "TokenBudgetManager: sesion '%s' presupuesto actualizado "
-                "a %d (used=%d)",
-                session_id, new_budget, used,
-            )
-            return True
+            return self._apply_budget_locked(session_id, new_budget)
+
+    def _apply_budget_locked(self, session_id: str, new_budget: int) -> bool:
+        """Aplica el nuevo presupuesto a la sesion (requiere lock tomado).
+
+        Args:
+            session_id: Identificador de la sesion.
+            new_budget: Nuevo presupuesto total.
+
+        Returns:
+            True si la sesion existia y se actualizo; False si no existe.
+        """
+        entry = self._sessions.get(session_id)
+        if entry is None:
+            return False
+        _, used, created = entry
+        self._sessions[session_id] = (new_budget, used, created)
+        logger.debug(
+            "TokenBudgetManager: sesion '%s' presupuesto actualizado a %d (used=%d)",
+            session_id, new_budget, used,
+        )
+        return True
 
     def get_all_sessions(self) -> dict[str, dict[str, Any]]:
         """

@@ -13,7 +13,6 @@ from typing import Any
 
 import numpy as np
 
-from ..cache_threshold import AdaptiveThreshold
 from ..lance_vector_store import LanceVectorStore
 from .constants import (
     COLLECTION_SEMANTIC_CACHE,
@@ -21,13 +20,14 @@ from .constants import (
     DEFAULT_TTL_SECONDS,
     SWEEP_EVERY_N_SETS,
 )
+from .core_helpers import _SemanticCacheCoreHelpersMixin
 from .models import CacheEntry
 from .ops import _SemanticCacheOpsMixin
 
 logger = logging.getLogger("harness.memory_rag.semantic_cache")
 
 
-class SemanticCache(_SemanticCacheOpsMixin):
+class SemanticCache(_SemanticCacheOpsMixin, _SemanticCacheCoreHelpersMixin):
     """
     Cache semantico de respuestas LLM usando LanceDB.
 
@@ -46,60 +46,34 @@ class SemanticCache(_SemanticCacheOpsMixin):
     """
 
     def __init__(
-        self,
-        vector_store: LanceVectorStore | None = None,
+        self, vector_store: LanceVectorStore | None = None,
         threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
         default_ttl: int = DEFAULT_TTL_SECONDS,
         embedding_fn: Callable[[str], np.ndarray] | None = None,
-        auto_create_collection: bool = True,
-        dataset_version: str = "",
-        fail_closed: bool = False,
-        adaptive_threshold: bool = False,
+        auto_create_collection: bool = True, dataset_version: str = "",
+        fail_closed: bool = False, adaptive_threshold: bool = False,
     ) -> None:
-        """
-        Args:
-            vector_store: Instancia de LanceVectorStore. Si None, se crea una.
-            threshold: Umbral de similitud para considerar cache hit (0.0 - 1.0).
-            default_ttl: TTL por defecto en segundos para nuevas entradas.
-            embedding_fn: Funcion para convertir texto a vector. Si None, se usa
-                         embedding de caracteres (deterministico, no requiere modelo).
-            auto_create_collection: Si True, crea la coleccion si no existe.
-            dataset_version: Version del dataset/modelo que produjo las
-                respuestas. Forma parte de la clave: un bump invalida en bloque.
-            fail_closed: Si True, un hit solo se sirve cuando la entrada trae
-                ``verified=True`` (politica fail-closed de vCache); el resto se
-                trata como miss.
-            adaptive_threshold: Si True, el umbral se aprende por familia de
-                prompt con ``record_feedback`` (vCache).
-        """
-        self._store = vector_store or LanceVectorStore(allow_fallback=True)
-        self._threshold = threshold
-        self._default_ttl = default_ttl
-        self._embedding_fn = embedding_fn or self._default_embedding
-        self._dataset_version = dataset_version
-        self._fail_closed = fail_closed
-        self._adaptive = (
-            AdaptiveThreshold(base=threshold, store=self._store)
-            if adaptive_threshold
-            else None
-        )
-        #: Inserts desde el ultimo barrido proactivo de expiradas (Item 3).
-        self._sets_since_sweep = 0
-        self._stats: dict[str, Any] = {
-            "hits": 0,
-            "misses": 0,
-            "sets": 0,
-            "expired": 0,
-            "total_requests": 0,
-        }
+        """Inicializa el cache semantico y opcionalmente crea la coleccion.
 
+        Args:
+            vector_store: Store vectorial; si None se crea uno.
+            threshold: Umbral de similitud inicial.
+            default_ttl: TTL por defecto en segundos.
+            embedding_fn: Funcion texto->vector; None usa la por defecto.
+            auto_create_collection: Si True, asegura la coleccion.
+            dataset_version: Version del dataset en la clave de cache.
+            fail_closed: Si True, solo sirve hits verificados.
+            adaptive_threshold: Si True, aprende umbral por prompt.
+        """
+        self._initialize_state(
+            vector_store, threshold, default_ttl, embedding_fn,
+            dataset_version, fail_closed, adaptive_threshold,
+        )
         if auto_create_collection:
             self._ensure_collection()
-
         logger.info(
             "SemanticCache initialized (threshold=%.2f, ttl=%ds, collection='%s')",
-            threshold, default_ttl, COLLECTION_SEMANTIC_CACHE,
-        )
+            threshold, default_ttl, COLLECTION_SEMANTIC_CACHE)
 
     # ------------------------------------------------------------------
     # Public API
@@ -229,19 +203,13 @@ class SemanticCache(_SemanticCacheOpsMixin):
         return response
 
     def set(
-        self,
-        prompt: str,
-        response: str,
-        agent_role: str = "*",
-        ttl_seconds: int | None = None,
-        metadata: dict[str, Any] | None = None,
+        self, prompt: str, response: str, agent_role: str = "*",
+        ttl_seconds: int | None = None, metadata: dict[str, Any] | None = None,
     ) -> bool:
-        """
-        Almacenar respuesta en cache.
+        """Almacenar respuesta en cache.
 
-        Si ya existe una entrada con el mismo ``prompt_hash`` cuyo campo
-        ``response`` contiene ``[PENDING]``, se elimina antes de insertar
-        la nueva entrada para evitar duplicados.
+        Si existe una entrada ``[PENDING]`` con el mismo ``prompt_hash`` se
+        elimina antes de insertar la nueva.
 
         Args:
             prompt: El prompt original.
@@ -249,7 +217,6 @@ class SemanticCache(_SemanticCacheOpsMixin):
             agent_role: Rol del agente que genero la respuesta.
             ttl_seconds: TTL personalizado (usa default si None).
             metadata: Metadatos adicionales.
-
         Returns:
             True si se almaceno correctamente.
         """
@@ -257,63 +224,13 @@ class SemanticCache(_SemanticCacheOpsMixin):
         now = datetime.now(UTC).isoformat()
         prompt_hash = self._cache_key(prompt)
         effective_ttl = ttl_seconds or self._default_ttl
-
-        # --- Fix #5: eliminar [PENDING] previo para evitar duplicados ---
         if self._try_remove_pending(prompt_hash):
-            logger.debug(
-                "SemanticCache removed [PENDING] (hash=%s, agent=%s)",
-                prompt_hash[:8], agent_role,
-            )
-
-        entry = CacheEntry(
-            prompt_hash=prompt_hash,
-            prompt_text=prompt,
-            response=response,
-            agent_role=agent_role,
-            created_at=now,
-            last_accessed=now,
-            ttl_seconds=effective_ttl,
-            metadata=metadata or {},
+            logger.debug("SemanticCache removed [PENDING] (hash=%s, agent=%s)",
+                         prompt_hash[:8], agent_role)
+        return self._insert_cache_entry(
+            prompt_hash, prompt, response, agent_role,
+            effective_ttl, metadata, now,
         )
-
-        # Generar embedding
-        vec = self._embedding_fn(prompt)
-
-        # Metadata para LanceDB
-        lancedb_meta = entry.to_dict()
-        lancedb_meta["response"] = response  # asegurar que response este presente
-        lancedb_meta["prompt_text_short"] = prompt[:200]
-        lancedb_meta["dataset_version"] = self._dataset_version
-        lancedb_meta["verified"] = bool((metadata or {}).get("verified", False))
-
-        try:
-            self._store.insert(
-                COLLECTION_SEMANTIC_CACHE,
-                vec.reshape(1, -1),
-                [lancedb_meta],
-            )
-            persistent = self._persistent_cache()
-            if persistent is not None and self._native_lance() is None:
-                setter = getattr(persistent, "semantic_cache_set", None)
-                if callable(setter):
-                    setter(
-                        prompt_hash,
-                        response,
-                        effective_ttl,
-                        {
-                            "dataset_version": self._dataset_version,
-                            "verified": bool((metadata or {}).get("verified", False)),
-                        },
-                    )
-            logger.debug(
-                "SemanticCache SET (hash=%s, agent=%s, len=%d chars)",
-                prompt_hash[:8], agent_role, len(response),
-            )
-            self._maybe_sweep()
-            return True
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("SemanticCache set failed: %s", exc)
-            return False
 
     def _maybe_sweep(self) -> None:
         """Barrido proactivo de entradas expiradas (best-effort).
@@ -426,59 +343,20 @@ class SemanticCache(_SemanticCacheOpsMixin):
         return removed
 
     def clear_expired(self) -> int:
-        """
-        Eliminar entradas expiradas del cache.
-
-        Recorre todas las entradas, verifica expiracion por ``created_at``
-        y ``ttl_seconds``, y elimina las que han expirado tanto en LanceDB
-        como en el fallback in-memory.
+        """Elimina entradas expiradas del cache.
 
         Returns:
             Numero de entradas eliminadas.
         """
-        removed = 0
         persistent = self._persistent_cache()
         if persistent is not None and self._native_lance() is None:
-            purger = getattr(persistent, "semantic_cache_purge_expired", None)
-            if callable(purger):
-                removed = int(purger(self._default_ttl) or 0)
-            if removed > 0:
-                logger.info("SemanticCache eliminated %d expired entries", removed)
-            return removed
-        try:
-            db = self._native_lance()
-            if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                # Escanear con limite alto para cubrir toda la tabla
-                all_entries = tbl.search().limit(100000).to_list()
-                for entry in all_entries:
-                    created_at = entry.get("created_at", "")
-                    ttl = entry.get("ttl_seconds", self._default_ttl)
-                    if self._is_expired(created_at, ttl):
-                        prompt_hash = entry.get("prompt_hash", "")
-                        if prompt_hash:
-                            tbl.delete(f"prompt_hash = '{prompt_hash}'")
-                            removed += 1
-            else:
-                # Fallback in-memory
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                if col:
-                    to_delete = [
-                        key
-                        for key, item in col.items.items()
-                        if self._is_expired(
-                            item.metadata.get("created_at", ""),
-                            item.metadata.get("ttl_seconds", self._default_ttl),
-                        )
-                    ]
-                    for key in to_delete:
-                        del col.items[key]
-                        removed += 1
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("SemanticCache clear_expired failed: %s", exc)
-
+            removed = self._purge_persistent_expired(persistent)
+        else:
+            try:
+                removed = self._purge_expired_entries()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("SemanticCache clear_expired failed: %s", exc)
+                removed = 0
         if removed > 0:
             logger.info("SemanticCache eliminated %d expired entries", removed)
         return removed

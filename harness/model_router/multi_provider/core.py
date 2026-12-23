@@ -55,43 +55,40 @@ class MultiAPIProvider(_RegistryMixin, _ExecutionMixin):
         controles de costo a nivel de instancia.
         WHERE: Constructor de MultiAPIProvider.
         """
+        self._init_registry_state()
+        self._init_runtime_state()
+
+    def _init_registry_state(self) -> None:
+        """Inicializa proveedores, tiers, salud, latencias y contadores."""
         # name -> {config, client}
         self._providers: dict[str, dict[str, Any]] = {}
-
         # tier -> list of provider names (for round-robin)
         self._tier_providers: dict[str, list[str]] = defaultdict(list)
-
         # tier -> current round-robin index
         self._rr_indices: dict[str, int] = defaultdict(int)
-
         # provider health cache
         self._health: dict[str, ProviderHealth] = {}
-
         # latency history per provider (rolling window)
         self._latency_history: dict[str, deque] = defaultdict(
             lambda: deque(maxlen=LATENCY_WINDOW_SIZE)
         )
-
         # cost tracking per provider (USD total)
         self._costs: dict[str, float] = defaultdict(float)
-
         # cost tracking per model (USD total)
         self._model_costs: dict[str, float] = defaultdict(float)
-
         # request counts
         self._request_counts: dict[str, int] = defaultdict(int)
         self._error_counts: dict[str, int] = defaultdict(int)
-
         # budget limits per project
         self._budgets: dict[str, BudgetLimit] = {}
 
+    def _init_runtime_state(self) -> None:
+        """Inicializa el lock, el hilo de health checks y lo arranca."""
         # health check thread control
         self._health_thread: threading.Thread | None = None
         self._health_stop = threading.Event()
-
         # lock for thread safety
         self._lock = threading.RLock()
-
         # iniciar health checks en background
         self._start_health_checks()
 

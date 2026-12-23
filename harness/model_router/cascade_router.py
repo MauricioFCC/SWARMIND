@@ -97,6 +97,53 @@ class CascadeResult:
     total_cost_usd: float
 
 
+def _plan_escalation(
+    first_tier: str, input_tokens: int, output_tokens: int, threshold: float
+) -> tuple[str, ...]:
+    """Valida el tier inicial y calcula la escalera consciente de costo.
+
+    Args:
+        first_tier: Tier inicial de la escalera.
+        input_tokens: Tokens de entrada estimados.
+        output_tokens: Tokens de salida estimados.
+        threshold: Umbral USD de escalada cara.
+
+    Returns:
+        Tupla ordenada de tiers a intentar.
+
+    Raises:
+        ValueError: Si ``first_tier`` no está en la tabla de precios.
+    """
+    if first_tier not in COST_PRICE_TABLE:
+        raise ValueError(
+            f"WHAT: tier inicial desconocido '{first_tier}'. "
+            f"WHY: debe estar en {sorted(COST_PRICE_TABLE)}. "
+            "WHERE: CascadeRouter.plan_cost_aware_escalation"
+        )
+    frontier_cost = estimated_cost_usd(
+        "frontier", input_tokens, output_tokens, COST_PRICE_TABLE
+    )
+    return _escalation_ladder(first_tier, frontier_cost, threshold)
+
+
+def _escalation_ladder(
+    first_tier: str, frontier_cost: float, threshold: float
+) -> tuple[str, ...]:
+    """Decide la escalera de tiers segun el costo del salto a frontier.
+
+    Args:
+        first_tier: Tier inicial de la escalera.
+        frontier_cost: Costo estimado de frontier en USD.
+        threshold: Umbral USD de escalada cara.
+
+    Returns:
+        Tupla ordenada de tiers a intentar.
+    """
+    if should_escalate_via_standard(0.0, frontier_cost, threshold):
+        return (first_tier, "standard", "frontier")
+    return (first_tier, "frontier")
+
+
 class CascadeRouter:
     """Ejecutor en cascada small -> frontier con gate de confianza.
 
@@ -153,6 +200,22 @@ class CascadeRouter:
         if force_tier is not None:
             self._require_known_tier(force_tier)
             return self._single_attempt(task, execute_fn, force_tier, escalated=False)
+        return self._run_decided(task, execute_fn)
+
+    def _run_decided(
+        self,
+        task: str,
+        execute_fn: Callable[[str, str], tuple[float, int, int]],
+    ) -> CascadeResult:
+        """Ejecuta la ruta decidida y escala a frontier si la confianza es baja.
+
+        Args:
+            task: Texto de la tarea.
+            execute_fn: (tier, task) -> (confidence, in_tokens, out_tokens).
+
+        Returns:
+            CascadeResult con los intentos realizados.
+        """
         route, _decided_confidence = self._decide_fn(task)
         self._require_known_tier(route)
         first = self._execute_attempt(task, execute_fn, route, escalated=False)
@@ -173,11 +236,8 @@ class CascadeRouter:
         return self._build_result(tier, (attempt,))
 
     def plan_cost_aware_escalation(
-        self,
-        input_tokens: int,
-        output_tokens: int,
-        first_tier: str = "small",
-        threshold: float = COST_ESCALATION_THRESHOLD_USD,
+        self, input_tokens: int, output_tokens: int,
+        first_tier: str = "small", threshold: float = COST_ESCALATION_THRESHOLD_USD,
     ) -> tuple[str, ...]:
         """Plan de escalera consciente de costo (ADR fr-0001, mejora 1).
 
@@ -203,18 +263,7 @@ class CascadeRouter:
         Raises:
             ValueError: Si ``first_tier`` no esta en la tabla de precios.
         """
-        if first_tier not in COST_PRICE_TABLE:
-            raise ValueError(
-                f"WHAT: tier inicial desconocido '{first_tier}'. "
-                f"WHY: debe estar en {sorted(COST_PRICE_TABLE)}. "
-                "WHERE: CascadeRouter.plan_cost_aware_escalation"
-            )
-        frontier_cost = estimated_cost_usd(
-            "frontier", input_tokens, output_tokens, COST_PRICE_TABLE
-        )
-        if should_escalate_via_standard(0.0, frontier_cost, threshold):
-            return (first_tier, "standard", "frontier")
-        return (first_tier, "frontier")
+        return _plan_escalation(first_tier, input_tokens, output_tokens, threshold)
 
     def _execute_attempt(
         self,

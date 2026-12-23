@@ -110,23 +110,34 @@ class _LayerExecutorMixin:
                 output=response if self._config.verbose_trace else None,
                 retries=1 if retry else 0,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en LLM call: {exc}"
-            logger.exception(
-                "[AIFactory] %s | model=%s WHAT=LLM call failed "
-                "WHERE=_execute_llm",
-                error_msg,
-                model,
-            )
-            return LayerTrace(
-                layer_name=f"LLM:{model}",
-                layer_type=LayerType.INTELLIGENCE,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-                retries=1 if retry else 0,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._llm_error_trace(model, retry, exc, start)
+
+    def _llm_error_trace(
+        self, model: str, retry: bool, exc: Exception, start: float
+    ) -> LayerTrace:
+        """Construye la traza de error de la llamada LLM.
+
+        Args:
+            model: Modelo que fallo.
+            retry: True si era un reintento.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en LLM call: {exc}"
+        logger.exception(
+            "[AIFactory] %s | model=%s WHAT=LLM call failed WHERE=_execute_llm",
+            error_msg, model,
+        )
+        return LayerTrace(
+            layer_name=f"LLM:{model}", layer_type=LayerType.INTELLIGENCE,
+            status="error", latency_ms=round(latency, 2),
+            error=error_msg, retries=1 if retry else 0,
+        )
 
     def _execute_rag(self, query: str) -> LayerTrace:
         """Ejecuta la capa de conocimiento (RAG + VectorDB).
@@ -151,22 +162,31 @@ class _LayerExecutorMixin:
                 input=query if self._config.verbose_trace else None,
                 output=output_data,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en RAG retrieval: {exc}"
-            logger.exception(
-                "[AIFactory] %s | query=%s WHAT=RAG retrieval failed "
-                "WHERE=_execute_rag",
-                error_msg,
-                query[:60],
-            )
-            return LayerTrace(
-                layer_name="RAG:VectorDB",
-                layer_type=LayerType.KNOWLEDGE,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._rag_error_trace(query, exc, start)
+
+    def _rag_error_trace(self, query: str, exc: Exception, start: float) -> LayerTrace:
+        """Construye la traza de error de la capa RAG.
+
+        Args:
+            query: Consulta que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en RAG retrieval: {exc}"
+        logger.exception(
+            "[AIFactory] %s | query=%s WHAT=RAG retrieval failed "
+            "WHERE=_execute_rag",
+            error_msg, query[:60],
+        )
+        return LayerTrace(
+            layer_name="RAG:VectorDB", layer_type=LayerType.KNOWLEDGE,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
 
     def _execute_agent(
         self, task: str, context: dict[str, Any]
@@ -191,26 +211,33 @@ class _LayerExecutorMixin:
                 input=task if self._config.verbose_trace else None,
                 output=result if self._config.verbose_trace else None,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en Agent execution: {exc}"
-            logger.exception(
-                "[AIFactory] %s | task=%s WHAT=Agent execution failed "
-                "WHERE=_execute_agent",
-                error_msg,
-                task[:60],
-            )
-            return LayerTrace(
-                layer_name="Agent:ReAct",
-                layer_type=LayerType.EXECUTION,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._agent_error_trace(task, exc, start)
 
-    def _execute_mcp(
-        self, context: str, params: dict[str, Any]
-    ) -> LayerTrace:
+    def _agent_error_trace(self, task: str, exc: Exception, start: float) -> LayerTrace:
+        """Construye la traza de error de la capa de agente.
+
+        Args:
+            task: Tarea que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en Agent execution: {exc}"
+        logger.exception(
+            "[AIFactory] %s | task=%s WHAT=Agent execution failed "
+            "WHERE=_execute_agent",
+            error_msg, task[:60],
+        )
+        return LayerTrace(
+            layer_name="Agent:ReAct", layer_type=LayerType.EXECUTION,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
+
+    def _execute_mcp(self, context: str, params: dict[str, Any]) -> LayerTrace:
         """Ejecuta la capa de integracion (MCP).
 
         Args:
@@ -236,22 +263,32 @@ class _LayerExecutorMixin:
                 input=context if self._config.verbose_trace else None,
                 output=output_str if self._config.verbose_trace else None,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en MCP call '{tool_name}': {exc}"
-            logger.exception(
-                "[AIFactory] %s | tool=%s WHAT=MCP call failed "
-                "WHERE=_execute_mcp",
-                error_msg,
-                tool_name,
-            )
-            return LayerTrace(
-                layer_name=f"MCP:{tool_name}",
-                layer_type=LayerType.INTEGRATION,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._mcp_error_trace(tool_name, exc, start)
+
+    def _mcp_error_trace(
+        self, tool_name: str, exc: Exception, start: float
+    ) -> LayerTrace:
+        """Construye la traza de error de la llamada MCP.
+
+        Args:
+            tool_name: Herramienta MCP que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en MCP call '{tool_name}': {exc}"
+        logger.exception(
+            "[AIFactory] %s | tool=%s WHAT=MCP call failed WHERE=_execute_mcp",
+            error_msg, tool_name,
+        )
+        return LayerTrace(
+            layer_name=f"MCP:{tool_name}", layer_type=LayerType.INTEGRATION,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
 
     def _execute_evals(
         self, input_text: str, output_text: str, layers: list[LayerTrace]
@@ -281,21 +318,32 @@ class _LayerExecutorMixin:
                 ),
             )
             return trace, report
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en Evals: {exc}"
-            logger.exception(
-                "[AIFactory] %s WHAT=Evals execution failed "
-                "WHERE=_execute_evals",
-                error_msg,
-            )
-            return LayerTrace(
-                layer_name="Evals:Continuous",
-                layer_type=LayerType.EVALS,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            ), EvalReport()
+        except Exception as exc:  # noqa: BLE001
+            return self._evals_error_trace(exc, start)
+
+    def _evals_error_trace(
+        self, exc: Exception, start: float
+    ) -> tuple[LayerTrace, EvalReport]:
+        """Construye la traza de error y reporte vacio de Evals.
+
+        Args:
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            Tupla (LayerTrace error, EvalReport vacio).
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en Evals: {exc}"
+        logger.exception(
+            "[AIFactory] %s WHAT=Evals execution failed WHERE=_execute_evals",
+            error_msg,
+        )
+        trace = LayerTrace(
+            layer_name="Evals:Continuous", layer_type=LayerType.EVALS,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
+        return trace, EvalReport()
 
     def _run_input_guardrail(
         self, input_text: str, guardrails_enabled: bool

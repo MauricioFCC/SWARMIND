@@ -81,41 +81,35 @@ class ComplexityFeatures:
           - Code blocks: +0.15
           - Low complexity keywords: -0.1 c/u
         """
-        s = 0.0
-
-        # Length
-        if self.length_chars > LONG_TEXT_THRESHOLD_CHARS:
-            s += 0.3
-        elif self.length_chars > MEDIUM_TEXT_THRESHOLD_CHARS:
-            s += 0.2
-        elif self.length_chars > SHORT_TEXT_THRESHOLD_CHARS:
-            s += 0.1
-
-        # High complexity keywords
+        s = self._length_score()
         s += min(self.high_complexity_matches * 0.15, 0.4)
-
-        # Tech verbs
         s += min(self.tech_verb_count * 0.1, 0.3)
-
-        # Ambiguity
         s += self.ambiguity_count * 0.1
-
-        # Domains
-        if self.domain_count >= 3:
-            s += 0.3
-        elif self.domain_count >= 2:
-            s += 0.15
-
-        # Structure
+        s += self._domain_score()
         if self.has_bullet_points:
             s += 0.1
         if self.has_code_blocks:
             s += 0.15
-
-        # Low complexity (discount)
         s -= min(self.low_complexity_matches * 0.1, 0.3)
-
         return max(0.0, min(1.0, s))
+
+    def _length_score(self) -> float:
+        """Contribucion al score por longitud del mensaje."""
+        if self.length_chars > LONG_TEXT_THRESHOLD_CHARS:
+            return 0.3
+        if self.length_chars > MEDIUM_TEXT_THRESHOLD_CHARS:
+            return 0.2
+        if self.length_chars > SHORT_TEXT_THRESHOLD_CHARS:
+            return 0.1
+        return 0.0
+
+    def _domain_score(self) -> float:
+        """Contribucion al score por cantidad de dominios detectados."""
+        if self.domain_count >= 3:
+            return 0.3
+        if self.domain_count >= 2:
+            return 0.15
+        return 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -264,49 +258,25 @@ class DifficultyRouter:
 
         msg_lower = message.lower()
         words = msg_lower.split()
-
         features = ComplexityFeatures(
             length_chars=len(message),
             word_count=len(words),
         )
-
-        # High complexity keywords
-        features.high_complexity_matches = sum(
-            1 for kw in HIGH_COMPLEXITY_KEYWORDS if kw in msg_lower
+        features.high_complexity_matches = _count_matches(
+            HIGH_COMPLEXITY_KEYWORDS, msg_lower
         )
-
-        # Low complexity keywords
-        features.low_complexity_matches = sum(
-            1 for kw in LOW_COMPLEXITY_KEYWORDS if kw in msg_lower
+        features.low_complexity_matches = _count_matches(
+            LOW_COMPLEXITY_KEYWORDS, msg_lower
         )
-
-        # Tech verbs
-        features.tech_verb_count = sum(
-            1 for v in TECH_VERBS if v in msg_lower
-        )
-
-        # Ambiguity patterns
+        features.tech_verb_count = _count_matches(TECH_VERBS, msg_lower)
         features.ambiguity_count = sum(
             1 for p in AMBIGUITY_PATTERNS if re.search(p, msg_lower)
         )
-
-        # Domains
-        features.domains_found = []
-        for domain, keywords in DOMAIN_KEYWORDS.items():
-            if any(kw in msg_lower for kw in keywords):
-                features.domains_found.append(domain)
+        features.domains_found = _matched_domains(msg_lower)
         features.domain_count = len(features.domains_found)
-
-        # Structure
-        features.has_bullet_points = bool(
-            re.search(r'(^|\n)\s*[*-]\s', message)
-        )
-        features.has_code_blocks = bool(
-            re.search(r'```|`[^`]+`', message)
-        )
-
+        features.has_bullet_points = bool(re.search(r'(^|\n)\s*[*-]\s', message))
+        features.has_code_blocks = bool(re.search(r'```|`[^`]+`', message))
         features.estimated_subtasks = self._estimate_subtasks(features)
-
         return features
 
     def _estimate_subtasks(self, features: ComplexityFeatures) -> int:
@@ -404,3 +374,32 @@ class RoutingDecision:
             f"score={self.score:.2f}, "
             f"domains={self.features.domains_found})"
         )
+
+
+def _count_matches(keywords: set[str], msg_lower: str) -> int:
+    """Cuenta keywords presentes en el mensaje en minusculas.
+
+    Args:
+        keywords: Coleccion de keywords.
+        msg_lower: Mensaje normalizado.
+
+    Returns:
+        Numero de keywords contenidas en el mensaje.
+    """
+    return sum(1 for kw in keywords if kw in msg_lower)
+
+
+def _matched_domains(msg_lower: str) -> list[str]:
+    """Lista dominios con alguna keyword presente en el mensaje.
+
+    Args:
+        msg_lower: Mensaje normalizado.
+
+    Returns:
+        Dominios detectados en orden de DOMAIN_KEYWORDS.
+    """
+    return [
+        domain
+        for domain, keywords in DOMAIN_KEYWORDS.items()
+        if any(kw in msg_lower for kw in keywords)
+    ]

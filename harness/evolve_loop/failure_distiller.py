@@ -188,13 +188,26 @@ class FailureDistiller:
             f"Causa: {cause}",
             f"Resolucion aplicada: {record.resolution}",
         ]
+        return self._try_register(record, name, cause, steps)
+
+    def _try_register(
+        self, record: FailureRecord, name: str, cause: str, steps: list[str]
+    ) -> ProceduralSkill | None:
+        """Registra el skill capturando errores de persistencia.
+
+        Args:
+            record: Fallo de origen.
+            name: Nombre determinista del skill.
+            cause: Causa raiz normalizada.
+            steps: Pasos del skill de avoidance.
+
+        Returns:
+            El ``ProceduralSkill`` creado, o None si fallo.
+        """
         try:
             return self._memory.register_skill(
-                name=name,
+                name=name, steps=steps, agent=_AGENT, tags=list(record.tags),
                 description=f"Avoidance: {record.task} — {self._short(cause)}",
-                steps=steps,
-                agent=_AGENT,
-                tags=list(record.tags),
                 source_task_id=record.id,
             )
         except Exception as exc:  # noqa: BLE001 — fallo de IO no debe romper el loop

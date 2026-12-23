@@ -154,11 +154,8 @@ class ModelRouter:
         )
 
     def route(
-        self,
-        task_text: str,
-        preferred_provider: str | None = None,
-        model_preference: str | None = None,
-        session_id: str | None = None,
+        self, task_text: str, preferred_provider: str | None = None,
+        model_preference: str | None = None, session_id: str | None = None,
     ) -> ModelRouteResult:
         """
         Enruta una tarea al modelo appropriate.
@@ -180,25 +177,83 @@ class ModelRouter:
         Returns:
             ModelRouteResult con route, score, reason y metadata.
         """
-        if not task_text:
-            return ModelRouteResult(
-                model_route=ModelRoute(
-                    route=ROUTE_SMALL,
-                    score=0.0,
-                    reason="Empty task routed to small model",
-                    confidence=1.0,
-                ),
-                estimated_cost_reduction=3.0,
-            )
+        return self._route_impl(task_text, preferred_provider, model_preference, session_id)
 
+    def _route_impl(
+        self, task_text: str, preferred_provider: str | None,
+        model_preference: str | None, session_id: str | None,
+    ) -> ModelRouteResult:
+        """Implementa el flujo completo de ``route``.
+
+        Args:
+            task_text: Descripción de la tarea.
+            preferred_provider: Proveedor preferido si route == "frontier".
+            model_preference: "small" o "frontier" para forzar ruta.
+            session_id: Sesion para afinidad sticky.
+
+        Returns:
+            ModelRouteResult con route, score, reason y metadata.
+        """
+        if not task_text:
+            return self._empty_route_result()
         # Afinidad de sesion (SAAR): sticky sin re-decidir (ADR-0082)
+        cached_aff = self._cached_affinity_result(task_text, session_id)
+        if cached_aff is not None:
+            return cached_aff
+        cached = self._cached_decision_result(task_text, preferred_provider)
+        if cached is not None:
+            return cached
+        return self._route_via_complexity(
+            task_text, preferred_provider, model_preference, session_id
+        )
+
+    def _empty_route_result(self) -> ModelRouteResult:
+        """Resultado para una tarea vacía (siempre small, ahorro 3x).
+
+        Returns:
+            ModelRouteResult de la ruta small con confianza 1.0.
+        """
+        return ModelRouteResult(
+            model_route=ModelRoute(
+                route=ROUTE_SMALL,
+                score=0.0,
+                reason="Empty task routed to small model",
+                confidence=1.0,
+            ),
+            estimated_cost_reduction=3.0,
+        )
+
+    def _cached_affinity_result(
+        self, task_text: str, session_id: str | None
+    ) -> ModelRouteResult | None:
+        """Devuelve el resultado sticky de sesión si la afinidad es caché.
+
+        Args:
+            task_text: Descripción de la tarea.
+            session_id: Sesion actual o None.
+
+        Returns:
+            ModelRouteResult cacheado o None si hay que rutear.
+        """
         affinity = self._affinity_bound
         if affinity is not None and session_id:
             aff = affinity.route(session_id, task_text)
             if aff.from_cache and session_id in self._session_results:
                 return self._session_results[session_id]
+        return None
 
-        # Verificar cache
+    def _cached_decision_result(
+        self, task_text: str, preferred_provider: str | None
+    ) -> ModelRouteResult | None:
+        """Busca una decisión en la caché de complejidad.
+
+        Args:
+            task_text: Descripción de la tarea.
+            preferred_provider: Proveedor preferido para sugerencia.
+
+        Returns:
+            ModelRouteResult cacheado o None si no está en caché.
+        """
         cache_key = task_text.lower()[:100]
         if cache_key in self._decision_cache:
             cached = self._decision_cache[cache_key]
@@ -207,26 +262,50 @@ class ModelRouter:
                 estimated_cost_reduction=self._estimate_cost_reduction(cached.decision.score),
                 suggested_provider=self._suggest_provider(cached, preferred_provider),
             )
+        return None
 
-        # routing principal via ComplexityRouter
+    def _route_via_complexity(
+        self, task_text: str, preferred_provider: str | None,
+        model_preference: str | None, session_id: str | None,
+    ) -> ModelRouteResult:
+        """Rutea con ComplexityRouter, cachea y registra la afinidad.
+
+        Args:
+            task_text: Descripción de la tarea.
+            preferred_provider: Proveedor preferido para sugerencia.
+            model_preference: Ruta forzada small/frontier o None.
+            session_id: Sesion actual o None.
+
+        Returns:
+            ModelRouteResult recién calculado.
+        """
         complexity_result = self._router.route(task_text, model_preference=model_preference)
+        self._store_decision(task_text, complexity_result)
+        result = ModelRouteResult(
+            model_route=self._to_model_route(complexity_result),
+            estimated_cost_reduction=self._estimate_cost_reduction(
+                complexity_result.decision.score
+            ),
+            suggested_provider=self._suggest_provider(complexity_result, preferred_provider),
+        )
+        if self._affinity_bound is not None and session_id:
+            self._session_results[session_id] = result
+        return result
 
-        # Cachear decisión
+    def _store_decision(
+        self, task_text: str, complexity_result: ComplexityResult
+    ) -> None:
+        """Guarda la decisión en caché evictando la entrada más vieja.
+
+        Args:
+            task_text: Descripción de la tarea.
+            complexity_result: Resultado del ComplexityRouter.
+        """
+        cache_key = task_text.lower()[:100]
         if len(self._decision_cache) >= self._cache_max_size:
             first_key = next(iter(self._decision_cache))
             del self._decision_cache[first_key]
         self._decision_cache[cache_key] = complexity_result
-
-        cost_reduction = self._estimate_cost_reduction(complexity_result.decision.score)
-
-        result = ModelRouteResult(
-            model_route=self._to_model_route(complexity_result),
-            estimated_cost_reduction=cost_reduction,
-            suggested_provider=self._suggest_provider(complexity_result, preferred_provider),
-        )
-        if affinity is not None and session_id:
-            self._session_results[session_id] = result
-        return result
 
     @staticmethod
     def _suggest_provider(
@@ -314,20 +393,31 @@ class ModelRouter:
                 "WHY: MultiAPIProvider no tiene ProviderConfig registrados. "
                 "WHERE: ModelRouter.execute"
             )
-            return ExecutionResult(
-                success=False,
-                output="",
-                source="cloud",
-                model=self.route(task).model_route.route,
-                duration_ms=0.0,
-                error=(
-                    "No providers registered. "
-                    "WHY: execute() requiere al menos un ProviderConfig "
-                    "vía register_provider(). "
-                    "WHERE: ModelRouter.execute"
-                ),
-            )
+            return self._no_providers_result(task)
         return provider.execute(model=self.route(task).model, prompt=task, agent_role=agent_role)
+
+    def _no_providers_result(self, task: str) -> ExecutionResult:
+        """Construye el resultado fallido cuando no hay proveedores.
+
+        Args:
+            task: Texto de la tarea.
+
+        Returns:
+            ExecutionResult fallido con diagnóstico WHAT/WHY/WHERE.
+        """
+        return ExecutionResult(
+            success=False,
+            output="",
+            source="cloud",
+            model=self.route(task).model_route.route,
+            duration_ms=0.0,
+            error=(
+                "No providers registered. "
+                "WHY: execute() requiere al menos un ProviderConfig "
+                "vía register_provider(). "
+                "WHERE: ModelRouter.execute"
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------

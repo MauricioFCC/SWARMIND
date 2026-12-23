@@ -214,9 +214,45 @@ def _render(scored: list[tuple[int, str, Symbol]], budget_tokens: int) -> list[s
     return lines
 
 
+def _invert_index(tokens_by_file: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Construye el indice invertido token -> archivos que lo contienen.
+
+    Args:
+        tokens_by_file: Tokens por archivo relativo.
+
+    Returns:
+        Dict token -> conjunto de archivos que lo contienen.
+    """
+    files_by_token: dict[str, set[str]] = {}
+    for rel, tokens in tokens_by_file.items():
+        for token in tokens:
+            files_by_token.setdefault(token, set()).add(rel)
+    return files_by_token
+
+
+def _build_repomap(text: str, file_count: int, total: int, kept: int) -> RepoMap:
+    """Construye el RepoMap final con sus estadisticas de cobertura.
+
+    Args:
+        text: Texto del mapa ya renderizado.
+        file_count: Archivos .py escaneados.
+        total: Simbolos extraidos en total.
+        kept: Lineas incluidas en el texto final.
+
+    Returns:
+        RepoMap con texto y RepoMapStats.
+    """
+    return RepoMap(
+        text=text,
+        stats=RepoMapStats(
+            files=file_count, symbols=total, kept=kept,
+            tokens=len(text) // _CHARS_PER_TOKEN,
+        ),
+    )
+
+
 def build_repomap(
-    root: str | Path,
-    budget_tokens: int = DEFAULT_BUDGET_TOKENS,
+    root: str | Path, budget_tokens: int = DEFAULT_BUDGET_TOKENS,
     include_tests: bool = False,
 ) -> RepoMap:
     """Construye el mapa rankeado dentro del presupuesto.
@@ -237,17 +273,8 @@ def build_repomap(
     root = Path(root)
     files = _py_files(root, include_tests)
     per_file, tokens_by_file = _collect(root, files)
-    files_by_token: dict[str, set[str]] = {}
-    for rel, tokens in tokens_by_file.items():
-        for token in tokens:
-            files_by_token.setdefault(token, set()).add(rel)
+    files_by_token = _invert_index(tokens_by_file)
     lines = _render(_rank(per_file, files_by_token), budget_tokens)
     text = "\n".join(lines)
     total = sum(len(symbols) for symbols in per_file.values())
-    return RepoMap(
-        text=text,
-        stats=RepoMapStats(
-            files=len(files), symbols=total, kept=len(lines),
-            tokens=len(text) // _CHARS_PER_TOKEN,
-        ),
-    )
+    return _build_repomap(text, len(files), total, len(lines))

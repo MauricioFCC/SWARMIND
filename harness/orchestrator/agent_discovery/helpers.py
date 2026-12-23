@@ -15,6 +15,58 @@ from .discovery import discover_agents_recursive
 # Alias resolution
 # ---------------------------------------------------------------------------
 
+#: Alias hardcodeados para compatibilidad con @roles antiguos (5 roles actuales).
+_HARDCODED_ALIASES: dict[str, str] = {
+    # Coordinator
+    "pm": "coordinator",
+    "coordinator": "coordinator",
+    "orchestrator": "coordinator",
+    "project-manager": "coordinator",
+    "context-engineer": "coordinator",
+    "requirements-analyst": "coordinator",
+    "tool-mcp-engineer": "coordinator",
+    # Builder
+    "swe": "builder",
+    "builder": "builder",
+    "dev": "builder",
+    "software-engineer": "builder",
+    "frontend-engineer": "builder",
+    "frontend": "builder",
+    "mobile-engineer": "builder",
+    "mobile": "builder",
+    "data-architect": "builder",
+    "data": "builder",
+    "devops-sre": "builder",
+    "devops": "builder",
+    "quant-developer": "builder",
+    "quant": "builder",
+    "ai-engineer": "builder",
+    "ai": "builder",
+    "enterprise-architect": "builder",
+    "architect": "builder",
+    # Scientist
+    "scientist": "scientist",
+    "quant-scientist": "scientist",
+    # Guardian
+    "qa": "guardian",
+    "guardian": "guardian",
+    "sec": "guardian",
+    "security-engineer": "guardian",
+    "risk-manager": "guardian",
+    "risk": "guardian",
+    "docs": "guardian",
+    "documentation-specialist": "guardian",
+    "trading-operations": "guardian",
+    "ops": "guardian",
+    "quality-gate": "guardian",
+    # Evolve
+    "evolve": "evolve",
+    "evolve-researcher": "evolve",
+    "evolve-engineer": "evolve",
+    "evolve-analyzer": "evolve",
+}
+
+
 def build_alias_map(agents: dict[str, dict[str, Any]]) -> dict[str, str]:
     """
     Construye un mapa de alias -> nombre canonico desde los agentes descubiertos.
@@ -41,58 +93,7 @@ def build_alias_map(agents: dict[str, dict[str, Any]]) -> dict[str, str]:
         if primary != name and primary not in alias_map:
             alias_map[primary] = name
 
-    # Aliases hardcodeados para compatibilidad con @roles antiguos.
-    # Ahora apuntan a los 5 roles universales (los viejos agentes se eliminaron).
-    hardcoded_aliases = {
-        # Coordinator
-        "pm": "coordinator",
-        "coordinator": "coordinator",
-        "orchestrator": "coordinator",
-        "project-manager": "coordinator",
-        "context-engineer": "coordinator",
-        "requirements-analyst": "coordinator",
-        "tool-mcp-engineer": "coordinator",
-        # Builder
-        "swe": "builder",
-        "builder": "builder",
-        "dev": "builder",
-        "software-engineer": "builder",
-        "frontend-engineer": "builder",
-        "frontend": "builder",
-        "mobile-engineer": "builder",
-        "mobile": "builder",
-        "data-architect": "builder",
-        "data": "builder",
-        "devops-sre": "builder",
-        "devops": "builder",
-        "quant-developer": "builder",
-        "quant": "builder",
-        "ai-engineer": "builder",
-        "ai": "builder",
-        "enterprise-architect": "builder",
-        "architect": "builder",
-        # Scientist
-        "scientist": "scientist",
-        "quant-scientist": "scientist",
-        # Guardian
-        "qa": "guardian",
-        "guardian": "guardian",
-        "sec": "guardian",
-        "security-engineer": "guardian",
-        "risk-manager": "guardian",
-        "risk": "guardian",
-        "docs": "guardian",
-        "documentation-specialist": "guardian",
-        "trading-operations": "guardian",
-        "ops": "guardian",
-        "quality-gate": "guardian",
-        # Evolve
-        "evolve": "evolve",
-        "evolve-researcher": "evolve",
-        "evolve-engineer": "evolve",
-        "evolve-analyzer": "evolve",
-    }
-    for alias, name in hardcoded_aliases.items():
+    for alias, name in _HARDCODED_ALIASES.items():
         alias_map[alias] = name  # Hardcoded aliases override inferred ones
 
     return alias_map

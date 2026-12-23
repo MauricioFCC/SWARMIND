@@ -308,13 +308,8 @@ class RequestGovernor:
         self._breaker.record_failure(model)
 
     def admit(
-        self,
-        prompt_tokens: int,
-        model_ctx: int,
-        free_vram_mb: int | None,
-        model_footprint_mb: int,
-        *,
-        reserved_tokens: int = DEFAULT_RESERVED_TOKENS,
+        self, prompt_tokens: int, model_ctx: int, free_vram_mb: int | None,
+        model_footprint_mb: int, *, reserved_tokens: int = DEFAULT_RESERVED_TOKENS,
         unloadable_mb: int = 0,
     ) -> tuple[bool, str]:
         """Decide fail-fast si el request puede intentar en local.
@@ -337,18 +332,10 @@ class RequestGovernor:
             (True, motivo-ok) si puede intentar; (False, "WHAT... accionable
             + NO reintentar") si debe derivar a cloud.
         """
-        if prompt_tokens < 0 or model_ctx <= 0 or model_footprint_mb <= 0:
-            return False, self._invalid_reason(prompt_tokens, model_ctx, model_footprint_mb)
-        usable = model_ctx - max(0, reserved_tokens)
-        if prompt_tokens > usable:
-            return False, self._ctx_reason(prompt_tokens, model_ctx, usable)
-        if free_vram_mb is None:
-            return True, "OK: admitido sin dato de VRAM (ciego, no reintentar a ciegas en loop)"
-        need = model_footprint_mb + max(0, self._margin)
-        avail = free_vram_mb + max(0, unloadable_mb)
-        if avail < need:
-            return False, self._vram_reason(free_vram_mb, unloadable_mb, need)
-        return True, f"OK: admitido (prompt {prompt_tokens}<=ctx {usable}, vram {avail}>={need} MB)"
+        return _admit_decision(
+            self, prompt_tokens, model_ctx, free_vram_mb,
+            model_footprint_mb, reserved_tokens, unloadable_mb,
+        )
 
     def _invalid_reason(self, prompt_tokens: int, model_ctx: int, footprint: int) -> str:
         """Motivo accionable para parametros invalidos (no reintentar igual)."""
@@ -375,6 +362,37 @@ class RequestGovernor:
             "WHERE: RequestGovernor.admit. NO reintentar igual: descargar residentes, "
             "usar un modelo menor o ir a cloud."
         )
+
+
+def _admit_decision(
+    governor: RequestGovernor, prompt_tokens: int, model_ctx: int,
+    free_vram_mb: int | None, model_footprint_mb: int,
+    reserved_tokens: int, unloadable_mb: int,
+) -> tuple[bool, str]:
+    """Aplica los gates fail-fast de contexto y VRAM del governor.
+    Args:
+        governor: Instancia del governor.
+        prompt_tokens: Tokens estimados del prompt.
+        model_ctx: Ventana del modelo en tokens.
+        free_vram_mb: VRAM libre o None.
+        model_footprint_mb: VRAM estimada del modelo.
+        reserved_tokens: Reserva de respuesta en tokens.
+        unloadable_mb: VRAM liberable descargando residentes.
+    Returns:
+        (True, motivo-ok) o (False, motivo accionable).
+    """
+    if prompt_tokens < 0 or model_ctx <= 0 or model_footprint_mb <= 0:
+        return False, governor._invalid_reason(prompt_tokens, model_ctx, model_footprint_mb)
+    usable = model_ctx - max(0, reserved_tokens)
+    if prompt_tokens > usable:
+        return False, governor._ctx_reason(prompt_tokens, model_ctx, usable)
+    if free_vram_mb is None:
+        return True, "OK: admitido sin dato de VRAM (ciego, no reintentar a ciegas en loop)"
+    need = model_footprint_mb + max(0, governor._margin)
+    avail = free_vram_mb + max(0, unloadable_mb)
+    if avail < need:
+        return False, governor._vram_reason(free_vram_mb, unloadable_mb, need)
+    return True, f"OK: admitido (prompt {prompt_tokens}<=ctx {usable}, vram {avail}>={need} MB)"
 
 
 #: Singleton compartido (el max-1 debe ser GLOBAL entre managers/ejecutores).

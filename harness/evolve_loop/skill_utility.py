@@ -271,8 +271,20 @@ class SkillUtilityTracker:
         """
         if not self._path.is_file():
             return
+        raw = self._read_raw()
+        if raw is None:
+            return
+        for line in raw.splitlines():
+            self._replay_line(line)
+
+    def _read_raw(self) -> str | None:
+        """Lee el contenido del JSONL o devuelve None si falla.
+
+        Returns:
+            Texto del archivo, o None si no se pudo leer.
+        """
         try:
-            raw = self._path.read_text(encoding="utf-8")
+            return self._path.read_text(encoding="utf-8")
         except OSError as exc:
             logger.warning(
                 "No se pudo leer skill_utility.jsonl: %s | "
@@ -280,22 +292,28 @@ class SkillUtilityTracker:
                 "WHERE: SkillUtilityTracker._load",
                 exc,
             )
+            return None
+
+    def _replay_line(self, line: str) -> None:
+        """Replaya una linea del JSONL aplicando su evento si es valida.
+
+        Args:
+            line: Linea cruda del archivo JSONL.
+        """
+        line = line.strip()
+        if not line:
             return
-        for line in raw.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError as exc:
-                logger.warning(
-                    "Linea de skill_utility.jsonl invalida ignorada: %s | "
-                    "WHY: JSON corrupto | "
-                    "WHERE: SkillUtilityTracker._load",
-                    exc,
-                )
-                continue
-            self._apply(str(data.get("event", "")), str(data.get("name", "")))
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Linea de skill_utility.jsonl invalida ignorada: %s | "
+                "WHY: JSON corrupto | "
+                "WHERE: SkillUtilityTracker._load",
+                exc,
+            )
+            return
+        self._apply(str(data.get("event", "")), str(data.get("name", "")))
 
     def _append_event(self, name: str, event: str) -> None:
         """Append un evento al JSONL (best-effort, append-only).

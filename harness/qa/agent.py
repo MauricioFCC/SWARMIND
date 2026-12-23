@@ -205,33 +205,12 @@ class AutonomousTestAgent:
             SingleExecution con el resultado simulado.
         """
         inicio = time.perf_counter()
-        # Simulacion de ejecucion (reemplazar con llamada real)
-        duracion = 0.0
-        estado = TestResultStatus.PASSED
-
         try:
-            tiempo_sim = 0.01  # 10ms de simulacion
-            time.sleep(tiempo_sim)
+            time.sleep(0.01)
             duracion = (time.perf_counter() - inicio) * 1000.0
-            if "fail" in test_file.lower():
-                estado = TestResultStatus.FAILED
+            estado = TestResultStatus.FAILED if "fail" in test_file.lower() else TestResultStatus.PASSED
         except Exception as exc:  # noqa: BLE001
-            duracion = (time.perf_counter() - inicio) * 1000.0
-            estado = TestResultStatus.ERROR
-            logger.error(
-                f"[L4][AutonomousTestAgent] Error ejecutando {test_file}. "
-                f"WHAT: {exc}. "
-                f"WHY: fallo en simulacion de ejecucion. "
-                f"WHERE: _simular_ejecucion."
-            )
-            return SingleExecution(
-                test_file=test_file,
-                function=funcion,
-                estado=TestResultStatus.ERROR,
-                duracion_ms=duracion,
-                error=str(exc),
-            )
-
+            return _resultado_simulacion_error(test_file, funcion, inicio, exc)
         return SingleExecution(
             test_file=test_file,
             function=funcion,
@@ -252,42 +231,16 @@ class AutonomousTestAgent:
             SingleExecution con el resultado final tras reintentos.
         """
         ultimo_resultado: SingleExecution | None = None
-
         for intento in range(1, _REINTENTOS_MAX + 1):
             resultado = self._simular_ejecucion(test_file, funcion)
-
             if resultado.estado in (TestResultStatus.PASSED, TestResultStatus.SKIPPED):
                 return resultado
-
             if intento < _REINTENTOS_MAX:
                 backoff = _BACKOFF_BASE_S * (2 ** (intento - 1))
-                logger.info(
-                    f"[L4][AutonomousTestAgent] Reintento {intento}/{_REINTENTOS_MAX} "
-                    f"para {test_file} en {backoff:.1f}s. "
-                    f"WHY: fallo transitorio, aplicando backoff. "
-                    f"WHERE: _ejecutar_con_reintentos."
-                )
+                _log_retry(test_file, intento, backoff)
                 time.sleep(backoff)
             ultimo_resultado = resultado
-
-        if ultimo_resultado is None:
-            return SingleExecution(
-                test_file=test_file,
-                function=funcion,
-                estado=TestResultStatus.ERROR,
-                duracion_ms=0.0,
-                error="No se pudo ejecutar el test tras reintentos.",
-            )
-
-        # Marcar como fallido definitivo con contador de reintentos
-        return SingleExecution(
-            test_file=ultimo_resultado.test_file,
-            function=ultimo_resultado.function,
-            estado=TestResultStatus.FAILED,
-            duracion_ms=ultimo_resultado.duracion_ms,
-            error=ultimo_resultado.error,
-            reintentos=_REINTENTOS_MAX,
-        )
+        return _resultado_agotado(test_file, funcion, ultimo_resultado)
 
     def send_mcp_command(self, command: MCPCommand) -> dict[str, Any]:
         """Envia un comando estructurado MCP al contexto del agente.
@@ -340,68 +293,52 @@ class AutonomousTestAgent:
             ValueError: Si test_files esta vacio.
             TypeError: Si test_files no es una lista.
         """
-        if not isinstance(test_files, list):
-            raise TypeError(
-                f"[L4][AutonomousTestAgent] 'test_files' debe ser list, "
-                f"recibido {type(test_files).__name__}. "
-                f"WHY: contrato de tipos. "
-                f"WHERE: run."
-            )
-        if not test_files:
-            raise ValueError(
-                "[L4][AutonomousTestAgent] Lista de test_files vacia. "
-                "WHY: no hay tests que ejecutar. "
-                "WHERE: run."
-            )
-
+        _validate_run_inputs(test_files)
         self._status = AgentStatus.PLANNING
-        ejecuciones: list[SingleExecution] = []
+        self._send_plan_start(len(test_files), parallel)
+        self._status = AgentStatus.EXECUTING
+        tiempo_inicio = time.perf_counter()
+        ejecuciones = self._execute_test_files(test_files)
+        duracion_total = (time.perf_counter() - tiempo_inicio) * 1000.0
+        self._send_plan_complete(len(ejecuciones), duracion_total)
+        return self._finalize_result(ejecuciones, duracion_total)
 
-        # Enviar comando MCP de inicio de planificacion
+    def _send_plan_start(self, test_count: int, parallel: bool) -> None:
+        """Envia el comando MCP de inicio de planificacion."""
         self.send_mcp_command(
             MCPCommand(
                 command="plan.start",
-                params={"test_count": len(test_files), "parallel": parallel},
+                params={"test_count": test_count, "parallel": parallel},
                 context_id=self._mcp_context_id,
             )
         )
 
-        self._status = AgentStatus.EXECUTING
-        tiempo_inicio = time.perf_counter()
-
-        for tf in test_files:
-            resultado = self._ejecutar_con_reintentos(tf, funcion=None)
-            ejecuciones.append(resultado)
-
-        duracion_total = (time.perf_counter() - tiempo_inicio) * 1000.0
-
-        # Enviar comando MCP de finalizacion
+    def _send_plan_complete(self, total: int, duration_ms: float) -> None:
+        """Envia el comando MCP de finalizacion de la ejecucion."""
         self.send_mcp_command(
             MCPCommand(
                 command="plan.complete",
-                params={"total": len(ejecuciones), "duration_ms": duracion_total},
+                params={"total": total, "duration_ms": duration_ms},
                 context_id=self._mcp_context_id,
             )
         )
 
-        # Compactar estadisticas
+    def _execute_test_files(self, test_files: list[str]) -> list[SingleExecution]:
+        """Ejecuta cada archivo de test con reintentos y devuelve resultados."""
+        ejecuciones: list[SingleExecution] = []
+        for tf in test_files:
+            resultado = self._ejecutar_con_reintentos(tf, funcion=None)
+            ejecuciones.append(resultado)
+        return ejecuciones
+
+    def _finalize_result(
+        self, ejecuciones: list[SingleExecution], duracion_total: float
+    ) -> AgentResult:
+        """Calcula estadisticas, estado final y loggea el resumen L4."""
         total = len(ejecuciones)
-        passed = sum(1 for e in ejecuciones if e.estado == TestResultStatus.PASSED)
-        failed = sum(1 for e in ejecuciones if e.estado == TestResultStatus.FAILED)
-        errores = sum(1 for e in ejecuciones if e.estado == TestResultStatus.ERROR)
-        skipped = sum(1 for e in ejecuciones if e.estado == TestResultStatus.SKIPPED)
-
+        passed, failed, errores, skipped = _contar_estados(ejecuciones)
         self._status = AgentStatus.COMPLETED if failed == 0 else AgentStatus.DEGRADED
-
-        logger.info(
-            f"[L4][AutonomousTestAgent] Ejecucion completada: "
-            f"{total} tests, {passed} passed, {failed} failed, "
-            f"{errores} errors, {skipped} skipped, "
-            f"{duracion_total:.1f}ms total. "
-            f"WHY: finalizacion de ejecucion L4. "
-            f"WHERE: run."
-        )
-
+        _log_run_summary(total, passed, failed, errores, skipped, duracion_total)
         return AgentResult(
             ejecuciones=tuple(ejecuciones),
             total=total,
@@ -413,3 +350,100 @@ class AutonomousTestAgent:
             estado_final=self._status,
             agent_id=self._metadata.execution_id,
         )
+
+
+def _validate_run_inputs(test_files: object) -> None:
+    """Valida tipo y no vacuidad de ``test_files`` (WHAT/WHY/WHERE)."""
+    if not isinstance(test_files, list):
+        raise TypeError(
+            f"[L4][AutonomousTestAgent] 'test_files' debe ser list, "
+            f"recibido {type(test_files).__name__}. "
+            f"WHY: contrato de tipos. "
+            f"WHERE: run."
+        )
+    if not test_files:
+        raise ValueError(
+            "[L4][AutonomousTestAgent] Lista de test_files vacia. "
+            "WHY: no hay tests que ejecutar. "
+            "WHERE: run."
+        )
+
+
+def _resultado_simulacion_error(
+    test_file: str, funcion: str | None, inicio: float, exc: Exception
+) -> SingleExecution:
+    """Construye el resultado ERROR tras una excepcion de simulacion."""
+    duracion = (time.perf_counter() - inicio) * 1000.0
+    logger.error(
+        f"[L4][AutonomousTestAgent] Error ejecutando {test_file}. "
+        f"WHAT: {exc}. "
+        f"WHY: fallo en simulacion de ejecucion. "
+        f"WHERE: _simular_ejecucion."
+    )
+    return SingleExecution(
+        test_file=test_file,
+        function=funcion,
+        estado=TestResultStatus.ERROR,
+        duracion_ms=duracion,
+        error=str(exc),
+    )
+
+
+def _log_retry(test_file: str, intento: int, backoff: float) -> None:
+    """Registra un reintento con su backoff."""
+    logger.info(
+        f"[L4][AutonomousTestAgent] Reintento {intento}/{_REINTENTOS_MAX} "
+        f"para {test_file} en {backoff:.1f}s. "
+        f"WHY: fallo transitorio, aplicando backoff. "
+        f"WHERE: _ejecutar_con_reintentos."
+    )
+
+
+def _resultado_agotado(
+    test_file: str, funcion: str | None, ultimo_resultado: SingleExecution | None
+) -> SingleExecution:
+    """Construye el resultado final tras agotar los reintentos."""
+    if ultimo_resultado is None:
+        return SingleExecution(
+            test_file=test_file,
+            function=funcion,
+            estado=TestResultStatus.ERROR,
+            duracion_ms=0.0,
+            error="No se pudo ejecutar el test tras reintentos.",
+        )
+    return SingleExecution(
+        test_file=ultimo_resultado.test_file,
+        function=ultimo_resultado.function,
+        estado=TestResultStatus.FAILED,
+        duracion_ms=ultimo_resultado.duracion_ms,
+        error=ultimo_resultado.error,
+        reintentos=_REINTENTOS_MAX,
+    )
+
+
+def _contar_estados(ejecuciones: list[SingleExecution]) -> tuple[int, int, int, int]:
+    """Cuenta ejecuciones passed, failed, error y skipped."""
+    passed = sum(1 for e in ejecuciones if e.estado == TestResultStatus.PASSED)
+    failed = sum(1 for e in ejecuciones if e.estado == TestResultStatus.FAILED)
+    errores = sum(1 for e in ejecuciones if e.estado == TestResultStatus.ERROR)
+    skipped = sum(1 for e in ejecuciones if e.estado == TestResultStatus.SKIPPED)
+    return passed, failed, errores, skipped
+
+
+def _log_run_summary(
+    total: int,
+    passed: int,
+    failed: int,
+    errores: int,
+    skipped: int,
+    duracion_total: float,
+) -> None:
+    """Registra el resumen final de la ejecucion del agente."""
+    logger.info(
+        f"[L4][AutonomousTestAgent] Ejecucion completada: "
+        f"{total} tests, {passed} passed, {failed} failed, "
+        f"{errores} errors, {skipped} skipped, "
+        f"{duracion_total:.1f}ms total. "
+        f"WHY: finalizacion de ejecucion L4. "
+        f"WHERE: run."
+    )

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from harness.common import estimate_tokens
 
@@ -140,25 +141,51 @@ class SkillGraph:
                 "WHY: faltan listas 'nodes'/'edges'"
                 "WHERE: SkillGraph.from_dict()"
             )
-        nodes = {}
-        for node in raw_nodes:
-            if not isinstance(node, dict) or "id" not in node:
-                continue
-            nodes[str(node["id"])] = SkillNode(
-                skill_id=str(node["id"]),
-                text="",
-                tokens=int(node.get("tokens", 0)),
-                domain=str(node.get("domain", "general")),
-            )
-        edges = []
-        for edge in raw_edges:
-            if not isinstance(edge, dict):
-                continue
-            edge_type = str(edge.get("type", _EDGE_ENHANCES))
-            if edge_type not in _EDGE_TYPES:
-                edge_type = _EDGE_ENHANCES
-            edges.append((str(edge["source"]), str(edge["target"]), edge_type))
+        nodes = _parse_graph_nodes(raw_nodes)
+        edges = _parse_graph_edges(raw_edges)
         return cls(nodes=nodes, edges=edges)
+
+def _parse_graph_nodes(raw_nodes: list[Any]) -> dict[str, SkillNode]:
+    """Reconstruye los nodos del grafo desde la lista JSON.
+
+    Args:
+        raw_nodes: Lista de dicts de nodos del JSON.
+
+    Returns:
+        Mapa skill_id -> SkillNode (omite entradas invalidas o sin id).
+    """
+    nodes: dict[str, SkillNode] = {}
+    for node in raw_nodes:
+        if not isinstance(node, dict) or "id" not in node:
+            continue
+        nodes[str(node["id"])] = SkillNode(
+            skill_id=str(node["id"]),
+            text="",
+            tokens=int(node.get("tokens", 0)),
+            domain=str(node.get("domain", "general")),
+        )
+    return nodes
+
+
+def _parse_graph_edges(raw_edges: list[Any]) -> list[tuple[str, str, str]]:
+    """Reconstruye las aristas del grafo desde la lista JSON.
+
+    Args:
+        raw_edges: Lista de dicts de aristas del JSON.
+
+    Returns:
+        Lista de aristas (source, target, edge_type).
+    """
+    edges: list[tuple[str, str, str]] = []
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            continue
+        edge_type = str(edge.get("type", _EDGE_ENHANCES))
+        if edge_type not in _EDGE_TYPES:
+            edge_type = _EDGE_ENHANCES
+        edges.append((str(edge["source"]), str(edge["target"]), edge_type))
+    return edges
+
 
 def _skill_text(skill_dir: Path, fallback_text: str | None = None) -> str:
     """Compone el texto indexable de un skill (min.md + frontmatter).
@@ -223,6 +250,35 @@ def _edges_from_text(
     return [(skill_id, name, _EDGE_ENHANCES) for name in sorted(mentioned)]
 
 
+def _add_skill_to_graph(
+    skill_dir: Path, nodes: dict[str, SkillNode],
+    edges: list[tuple[str, str, str]],
+) -> None:
+    """Lee un directorio de skill y agrega su nodo y aristas derivadas.
+
+    Args:
+        skill_dir: Directorio de un skill.
+        nodes: Mapa skill_id -> SkillNode a poblar.
+        edges: Lista de aristas a extender.
+    """
+    full_path = skill_dir / "SKILL.md"
+    full_text = (
+        full_path.read_text(encoding="utf-8", errors="replace")
+        if full_path.exists()
+        else ""
+    )
+    text = _skill_text(skill_dir, fallback_text=full_text)
+    if not text:
+        return
+    skill_id = skill_dir.name
+    nodes[skill_id] = SkillNode(
+        skill_id=skill_id, text=text,
+        tokens=max(_MIN_NODE_TOKENS, estimate_tokens(text)),
+        domain=_skill_domain(skill_dir, text=full_text or None),
+    )
+    edges.extend(_edges_from_text(skill_dir, skill_id, text=text))
+
+
 def build_skill_graph(skills_dir: Path) -> SkillGraph:
     """Construye el grafo de conocimiento desde el directorio de skills.
 
@@ -246,21 +302,5 @@ def build_skill_graph(skills_dir: Path) -> SkillGraph:
     for skill_dir in sorted(skills_dir.iterdir()):
         if not skill_dir.is_dir() or skill_dir.name.startswith("_"):
             continue
-        full_path = skill_dir / "SKILL.md"
-        full_text = (
-            full_path.read_text(encoding="utf-8", errors="replace")
-            if full_path.exists()
-            else ""
-        )
-        text = _skill_text(skill_dir, fallback_text=full_text)
-        if not text:
-            continue
-        skill_id = skill_dir.name
-        nodes[skill_id] = SkillNode(
-            skill_id=skill_id,
-            text=text,
-            tokens=max(_MIN_NODE_TOKENS, estimate_tokens(text)),
-            domain=_skill_domain(skill_dir, text=full_text or None),
-        )
-        edges.extend(_edges_from_text(skill_dir, skill_id, text=text))
+        _add_skill_to_graph(skill_dir, nodes, edges)
     return SkillGraph(nodes=nodes, edges=edges)

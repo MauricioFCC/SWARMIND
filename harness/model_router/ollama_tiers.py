@@ -55,6 +55,30 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["CapabilityTier", "OllamaTierRouter", "OllamaTierSpec"]
 
+#: Sentinel devuelto cuando el YAML no se pudo leer/parsear.
+_YAML_UNREADABLE = object()
+
+
+def _load_yaml_file(yaml_path: Path) -> object:
+    """Lee y parsea el YAML; devuelve sentinel si es ilegible.
+
+    Args:
+        yaml_path: Ruta al YAML existente.
+
+    Returns:
+        Documento parseado o ``_YAML_UNREADABLE`` si hubo OSError/YAMLError.
+    """
+    try:
+        with yaml_path.open(encoding="utf-8") as fh:
+            return yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as exc:
+        logger.error(
+            "WHAT: YAML ilegible (%s). WHY: %s. WHERE: load_from_yaml.",
+            yaml_path,
+            exc,
+        )
+        return _YAML_UNREADABLE
+
 class OllamaTierRouter:
     """Enrutador de delegación por capacidad a modelos Ollama locales.
 
@@ -110,15 +134,8 @@ class OllamaTierRouter:
         if not yaml_path.is_file():
             logger.info("YAML no encontrado (%s); usando defaults.", yaml_path)
             return OllamaTierRouter(client=OllamaClient())
-        try:
-            with yaml_path.open(encoding="utf-8") as fh:
-                raw = yaml.safe_load(fh)
-        except (OSError, yaml.YAMLError) as exc:
-            logger.error(
-                "WHAT: YAML ilegible (%s). WHY: %s. WHERE: load_from_yaml.",
-                yaml_path,
-                exc,
-            )
+        raw = _load_yaml_file(yaml_path)
+        if raw is _YAML_UNREADABLE:
             return OllamaTierRouter(client=OllamaClient())
         ollama_cfg = _ollama_config(raw)
         client = _client_from_yaml(ollama_cfg)

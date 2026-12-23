@@ -66,6 +66,95 @@ from harness.context.token_budget_ranking import (
 )
 
 
+def _validate_budget(budget_tokens: int) -> None:
+    """Valida que el presupuesto de tokens sea positivo.
+
+    Args:
+        budget_tokens: Presupuesto solicitado.
+
+    Raises:
+        ValueError: Si el presupuesto no es positivo.
+    """
+    if budget_tokens <= 0:
+        raise ValueError(
+            f"WHAT: presupuesto invalido: {budget_tokens}"
+            f"WHY: debe ser un entero positivo"
+            f"WHERE: TokenBudgetRouter.select()"
+        )
+
+
+def _group_candidates(
+    node_id: str, adjacency: dict[str, list[str]], visited: set[str]
+) -> list[str]:
+    """Construye [nodo] + vecinos directos no visitados.
+
+    Args:
+        node_id: Nodo principal.
+        adjacency: Lista de adyacencia del grafo.
+        visited: Nodos ya seleccionados.
+
+    Returns:
+        Lista de candidatos en orden (nodo primero, luego vecinos).
+    """
+    return [node_id] + [
+        neighbor for neighbor in adjacency.get(node_id, [])
+        if neighbor not in visited
+    ]
+
+
+def _build_selection_item(
+    candidate: str, score: float, node: SkillNode, adjacency: dict[str, list[str]]
+) -> SelectionItem:
+    """Construye un SelectionItem explicable para un nodo candidato.
+
+    Args:
+        candidate: Identificador del nodo seleccionado.
+        score: Score combinado del nodo.
+        node: Nodo del grafo con tokens.
+        adjacency: Lista de adyacencia del grafo.
+
+    Returns:
+        SelectionItem con rationale de score, tokens y vecinos.
+    """
+    neighbors = len(adjacency.get(candidate, []))
+    rationale = f"score={score:.3f} tokens={node.tokens} vecinos={neighbors}"
+    return SelectionItem(
+        skill_id=candidate, score=score,
+        tokens=node.tokens, rationale=rationale,
+    )
+
+
+def _greedy_select(graph: SkillGraph, scores: dict[str, float], budget_tokens: int) -> list[SelectionItem]:
+    """Selecciona nodos greedy (con vecinos directos) bajo presupuesto.
+
+    Args:
+        graph: Grafo de skills con nodos y adyacencia.
+        scores: Score por nodo ordenable.
+        budget_tokens: Presupuesto estricto de tokens.
+
+    Returns:
+        Lista de SelectionItem seleccionados (sin ordenar).
+    """
+    adjacency = graph.adjacency()
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    selected: list[SelectionItem] = []
+    used = 0
+    visited: set[str] = set()
+    for node_id, score in ordered:
+        if node_id in visited:
+            continue
+        for candidate in _group_candidates(node_id, adjacency, visited):
+            if candidate in visited:
+                continue
+            node = graph.nodes[candidate]
+            if used + node.tokens > budget_tokens:
+                continue
+            selected.append(_build_selection_item(candidate, score, node, adjacency))
+            used += node.tokens
+            visited.add(candidate)
+    return selected
+
+
 class TokenBudgetRouter:
     """Router de contexto que selecciona un subgrafo bajo presupuesto.
 
@@ -143,46 +232,11 @@ class TokenBudgetRouter:
         Raises:
             ValueError: Si el presupuesto no es positivo.
         """
-        if budget_tokens <= 0:
-            raise ValueError(
-                f"WHAT: presupuesto invalido: {budget_tokens}"
-                f"WHY: debe ser un entero positivo"
-                f"WHERE: TokenBudgetRouter.select()"
-            )
+        _validate_budget(budget_tokens)
         scores = self.rank(query)
         if not scores:
             return []
-        adjacency = self._graph.adjacency()
-        ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-        selected: list[SelectionItem] = []
-        used = 0
-        visited: set[str] = set()
-        for node_id, score in ordered:
-            if node_id in visited:
-                continue
-            candidates = [node_id] + [
-                neighbor for neighbor in adjacency.get(node_id, [])
-                if neighbor not in visited
-            ]
-            for candidate in candidates:
-                if candidate in visited:
-                    continue
-                node = self._graph.nodes[candidate]
-                if used + node.tokens > budget_tokens:
-                    continue
-                neighbors = len(adjacency.get(candidate, []))
-                rationale = (
-                    f"score={score:.3f} tokens={node.tokens} "
-                    f"vecinos={neighbors}"
-                )
-                selected.append(SelectionItem(
-                    skill_id=candidate,
-                    score=score,
-                    tokens=node.tokens,
-                    rationale=rationale,
-                ))
-                used += node.tokens
-                visited.add(candidate)
+        selected = _greedy_select(self._graph, scores, budget_tokens)
         return sorted(selected, key=lambda item: item.score, reverse=True)
 
     def save_graph(self, output_path: Path) -> None:

@@ -50,19 +50,25 @@ class _AggregationMixin:
         """
         if not outputs:
             return ("", 0.0)
-
-        agents = list(outputs.keys())
         texts = list(outputs.values())
-
-        # If only one agent, return its output
-        if len(agents) == 1:
+        if len(texts) == 1:
             return (texts[0], 1.0)
+        best_idx, best_count = self._cluster_winner_index(texts)
+        agreement = best_count / len(texts)
+        return self._apply_sentinel(texts[best_idx], texts, agreement)
 
-        # Cluster by similarity: for each text, count how many others are similar (>0.3)
+    def _cluster_winner_index(self, texts: list[str]) -> tuple[int, int]:
+        """Encuentra el indice del cluster mayor y su tamano.
+
+        Args:
+            texts: Respuestas de los agentes.
+
+        Returns:
+            Tupla (indice_ganador, tamano_cluster).
+        """
         threshold = 0.3
         best_idx = 0
         best_count = 0
-
         for i, text in enumerate(texts):
             count = 1  # count self
             for j, other in enumerate(texts):
@@ -71,14 +77,21 @@ class _AggregationMixin:
             if count > best_count:
                 best_count = count
                 best_idx = i
+        return best_idx, best_count
 
-        agreement = best_count / len(texts)
-        winner = texts[best_idx]
+    def _apply_sentinel(
+        self, winner: str, texts: list[str], agreement: float
+    ) -> tuple[str, float]:
+        """Aplica el MinoritySentinel opcional sobre el ganador.
 
-        # Integracion opcional (DI): MinoritySentinel puede revertir la
-        # mayoria hacia la minoria mas fuerte (mayoria revertible, ACL 2026).
-        # Backward-compat: sin sentinel inyectado (getattr None) el resultado
-        # no cambia. WHY: getattr desacopla la agregacion del sentinel.
+        Args:
+            winner: Texto ganador por mayoria.
+            texts: Respuestas de los agentes.
+            agreement: Acuerdo por mayoria.
+
+        Returns:
+            Tupla (respuesta_final, agreement).
+        """
         sentinel = getattr(self, "_sentinel", None)
         if sentinel is not None:
             verdict = sentinel.review(winner, texts)

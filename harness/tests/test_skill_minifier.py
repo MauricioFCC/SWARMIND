@@ -13,6 +13,7 @@ Cubre:
   - Funcion batch minify_all_skills
 """
 
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,10 +22,6 @@ import pytest
 
 from harness.memory_rag.skill_minifier import SkillMinifier, minify_all_skills
 
-# ===========================================================================
-# Fixtures
-# ===========================================================================
-
 
 @pytest.fixture
 def minifier() -> SkillMinifier:
@@ -32,10 +29,7 @@ def minifier() -> SkillMinifier:
     return SkillMinifier()
 
 
-@pytest.fixture
-def sample_skill() -> str:
-    """Contenido de SKILL.md de ejemplo."""
-    return """---
+_SAMPLE_SKILL = """---
 name: test-skill
 description: "Esta es una funcion que se utiliza para probar el minificador de skills. El proposito de este skill es testear la compresion automatica."
 version: 1.0.0
@@ -92,9 +86,10 @@ Contenido del apendice que deberia ser eliminado en la minificacion.
 """
 
 
-# ===========================================================================
-# Tests: Minificacion basica
-# ===========================================================================
+@pytest.fixture
+def sample_skill() -> str:
+    """Contenido de SKILL.md de ejemplo."""
+    return _SAMPLE_SKILL
 
 
 class TestSkillMinifierBasic:
@@ -152,11 +147,6 @@ class TestSkillMinifierBasic:
         assert "## Command" in result or "## Comando" in result
 
 
-# ===========================================================================
-# Tests: Preservacion de elementos
-# ===========================================================================
-
-
 class TestSkillMinifierPreservation:
     """Verifica que elementos criticos se preserven."""
 
@@ -206,11 +196,6 @@ class TestSkillMinifierPreservation:
         assert "project_agnostic" in result
 
 
-# ===========================================================================
-# Tests: Compresion de tablas
-# ===========================================================================
-
-
 class TestSkillMinifierTables:
     """Verifica compresion de tablas markdown."""
 
@@ -251,11 +236,6 @@ class TestSkillMinifierTables:
         assert "| 3 | c |" not in result
 
 
-# ===========================================================================
-# Tests: Eliminacion de secciones removibles
-# ===========================================================================
-
-
 class TestSkillMinifierRemovableSections:
     """Verifica eliminacion de secciones removibles."""
 
@@ -288,11 +268,6 @@ class TestSkillMinifierRemovableSections:
         assert "Reference" not in result
 
 
-# ===========================================================================
-# Tests: Lineas decorativas y vacias
-# ===========================================================================
-
-
 class TestSkillMinifierDecorations:
     """Verifica eliminacion de lineas decorativas."""
 
@@ -320,11 +295,6 @@ class TestSkillMinifierDecorations:
         result = minifier.minify(content)
         # La tabla se procesa con _compress_table
         assert "| A | B |" in result
-
-
-# ===========================================================================
-# Tests: Frontmatter compression
-# ===========================================================================
 
 
 class TestSkillMinifierFrontmatter:
@@ -363,11 +333,6 @@ class TestSkillMinifierFrontmatter:
         assert len(result) < len(content)
 
 
-# ===========================================================================
-# Tests: Estadisticas de compresion
-# ===========================================================================
-
-
 class TestSkillMinifierStats:
     """Verifica metodos de estadisticas del minifier."""
 
@@ -402,11 +367,6 @@ class TestSkillMinifierStats:
         assert stats["total_chars_saved"] > 0
 
 
-# ===========================================================================
-# Tests: minify_file
-# ===========================================================================
-
-
 class TestSkillMinifierFile:
     """Verifica la funcion minify_file."""
 
@@ -435,11 +395,6 @@ class TestSkillMinifierFile:
         assert src_result == str(src)
         assert dst_result.endswith("SKILL.min.md")
         assert Path(dst_result).exists()
-
-
-# ===========================================================================
-# Tests: minify_all_skills (batch)
-# ===========================================================================
 
 
 class TestMinifyAllSkills:
@@ -473,11 +428,6 @@ class TestMinifyAllSkills:
         assert result["_total"]["skills_count"] == 2
 
 
-# ===========================================================================
-# Tests: _split_frontmatter
-# ===========================================================================
-
-
 class TestSplitFrontmatter:
     """Verifica el metodo estatico _split_frontmatter."""
 
@@ -501,26 +451,3 @@ class TestSplitFrontmatter:
         fm, body = minifier._split_frontmatter(content)
         assert fm == ""
         assert body == "# Body"
-
-
-# ===========================================================================
-# Tests: _compress_body — secciones eliminadas
-# ===========================================================================
-
-
-class TestCompressBody:
-    """Verifica la compresion del cuerpo del skill."""
-
-    def test_body_vacio_retorna_vacio(self, minifier: SkillMinifier):
-        """_compress_body con texto vacio retorna ''."""
-        assert minifier._compress_body("") == ""
-
-    def test_body_remueve_todas_lineas_vacias(self, minifier: SkillMinifier):
-        r"""_compress_body elimina todas las lineas vacias porque
-        la regex ^\s*$ en DECORATIVE_LINES las elimina por completo."""
-        body = "Linea 1\n\n\n\nLinea 2"
-        result = minifier._compress_body(body)
-        # Las lineas vacias se eliminan totalmente
-        assert "Linea 1\nLinea 2" in result
-        # Solo quedan las dos lineas con contenido
-        assert result.count("\n\n") == 0

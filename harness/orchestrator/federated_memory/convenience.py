@@ -19,6 +19,30 @@ logger = logging.getLogger("harness.orchestrator.federated_memory")
 # Convenience: auto-discover and sync across projects
 # ---------------------------------------------------------------------------
 
+def _read_federated_project(fpath: Path) -> tuple[bool, str | None]:
+    """Lee un archivo federado y extrae el nombre de proyecto si existe.
+
+    Args:
+        fpath: Ruta del archivo knowledge_*.json.
+
+    Returns:
+        Tupla (encontrado, proyecto); (False, None) si el archivo es invalido
+        o no contiene la clave "project".
+    """
+    try:
+        with open(fpath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "project" in data:
+            return True, data["project"]
+    except (json.JSONDecodeError, KeyError) as exc:
+        logger.warning(
+            "convenience: archivo federado %s invalido, omitido: %s",
+            fpath,
+            exc,
+        )
+    return False, None
+
+
 def discover_federated_projects(
     base_dir: str | None = None,
 ) -> list[str]:
@@ -43,18 +67,9 @@ def discover_federated_projects(
 
     projects = []
     for fpath in federated_dir.glob("knowledge_*.json"):
-        try:
-            with open(fpath, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if "project" in data:
-                projects.append(data["project"])
-        except (json.JSONDecodeError, KeyError) as exc:
-            logger.warning(
-                "convenience: archivo federado %s invalido, omitido: %s",
-                fpath,
-                exc,
-            )
-            continue
+        found, project = _read_federated_project(fpath)
+        if found:
+            projects.append(project)
 
     return projects
 

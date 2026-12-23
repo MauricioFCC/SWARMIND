@@ -85,47 +85,41 @@ class HITLGuard:
             agent_role: The agent proposing the action.
 
         Returns:
-            Dict with keys:
-            - ``approved``: True if action is safe or already approved
-            - ``reason``: Why it was flagged (or empty if safe)
-            - ``action``: The original action
-            - ``agent_role``: The agent role
+            Dict with keys approved, reason, action and agent_role.
         """
-        result: dict[str, Any] = {
-            "approved": True,
-            "reason": "",
-            "action": action,
-            "agent_role": agent_role,
-        }
-
-        # Auto-pilot: skip all checks
-        if self.mode == "auto_pilot":
+        result: dict[str, Any] = {"approved": True, "reason": "",
+                                  "action": action, "agent_role": agent_role}
+        # Auto-pilot / session skip
+        if self.mode == "auto_pilot" or self._skip_all:
             return result
-
-        # Session skip
-        if self._skip_all:
-            return result
-
         # Check against destructive patterns
+        match = self._find_destructive_match(action)
+        if match is not None:
+            label, severity = match
+            result["approved"] = False
+            result["reason"] = (
+                f"Action matches destructive pattern '{label}' "
+                f"(severity: {severity})"
+            )
+        return result
+
+    def _find_destructive_match(self, action: str) -> tuple[str, str] | None:
+        """Busca el primer patron destructivo que coincide con la accion.
+
+        Returns:
+            Tupla (label, severity) o None si no hay coincidencia.
+        """
         patterns = self._get_patterns()
         for pattern_info in patterns:
             pattern = pattern_info["pattern"]
             label = pattern_info["label"]
             severity = pattern_info.get("severity", "medium")
-
             if pattern.search(action):
                 # In sensitive mode, only block critical severity
                 if self.mode == "hitl_sensitive" and severity not in ("critical",):
                     continue
-
-                result["approved"] = False
-                result["reason"] = (
-                    f"Action matches destructive pattern '{label}' "
-                    f"(severity: {severity})"
-                )
-                return result
-
-        return result
+                return label, severity
+        return None
 
     def request_approval(
         self,
@@ -147,7 +141,17 @@ class HITLGuard:
             True if approved, False if rejected or timed out.
         """
         effective_timeout = timeout or self.config.get("timeout", DEFAULT_TIMEOUT)
+        self._display_approval_prompt(action, agent_role, effective_timeout)
+        answer = self._read_approval_answer(effective_timeout)
+        approved, user_feedback = self._process_approval_answer(answer)
+        # Log to vector store
+        self._log_approval(action, agent_role, approved, user_feedback)
+        return approved
 
+    def _display_approval_prompt(
+        self, action: str, agent_role: str, effective_timeout: int,
+    ) -> None:
+        """Muestra el prompt HITL con la accion propuesta y las opciones."""
         logger.info()
         logger.info("=" * 65)
         logger.info("  ⚠️  HUMAN-IN-THE-LOOP — Accion Destructiva Detectada")
@@ -169,7 +173,9 @@ class HITLGuard:
         logger.info("=" * 65)
         logger.info()
 
-        # Read user input with timeout
+    @staticmethod
+    def _read_approval_answer(effective_timeout: int) -> str:
+        """Lee la respuesta del usuario con timeout (fail-safe a 'n')."""
         start = time.time()
         answer = ""
         while time.time() - start < effective_timeout:
@@ -189,8 +195,10 @@ class HITLGuard:
                 except (EOFError, KeyboardInterrupt):
                     answer = "n"
                     break
+        return answer
 
-        # Process answer
+    def _process_approval_answer(self, answer: str) -> tuple[bool, str]:
+        """Procesa la respuesta del usuario y retorna (approved, feedback)."""
         user_feedback = ""
         approved = False
 
@@ -213,10 +221,7 @@ class HITLGuard:
             approved = False
             logger.info("  ⏰ Timeout o entrada invalida. Accion DENEGADA (fail-safe).")
 
-        # Log to vector store
-        self._log_approval(action, agent_role, approved, user_feedback)
-
-        return approved
+        return approved, user_feedback
 
     def check_and_approve(
         self,
@@ -261,6 +266,16 @@ class HITLGuard:
     @staticmethod
     def _default_patterns() -> list[dict[str, str]]:
         """Default destructive patterns."""
+        return (
+            HITLGuard._default_db_patterns()
+            + HITLGuard._default_fs_patterns()
+            + HITLGuard._default_infra_patterns()
+            + HITLGuard._default_ops_patterns()
+        )
+
+    @staticmethod
+    def _default_db_patterns() -> list[dict[str, str]]:
+        """Patrones destructivos de base de datos."""
         return [
             # Database destructive operations
             {"pattern": r"\bDROP\s+(TABLE|DATABASE|SCHEMA|INDEX|VIEW|PROCEDURE|FUNCTION)\b",
@@ -271,7 +286,12 @@ class HITLGuard:
              "label": "truncate_table", "severity": "critical"},
             {"pattern": r"\bALTER\s+.*\bDROP\b",
              "label": "alter_drop", "severity": "high"},
+        ]
 
+    @staticmethod
+    def _default_fs_patterns() -> list[dict[str, str]]:
+        """Patrones destructivos de filesystem."""
+        return [
             # Filesystem destructive operations
             {"pattern": r"\brm\s+-[rf]+\b",
              "label": "recursive_remove", "severity": "critical"},
@@ -281,7 +301,12 @@ class HITLGuard:
              "label": "dd_destructive", "severity": "critical"},
             {"pattern": r">\s*/dev/",
              "label": "write_to_device", "severity": "critical"},
+        ]
 
+    @staticmethod
+    def _default_infra_patterns() -> list[dict[str, str]]:
+        """Patrones destructivos de infraestructura."""
+        return [
             # Infrastructure destructive operations
             {"pattern": r"\bterraform\s+(apply|destroy)\b(?!.*\b-plan\b)",
              "label": "terraform_destructive", "severity": "critical"},
@@ -289,7 +314,12 @@ class HITLGuard:
              "label": "kubectl_force_delete", "severity": "high"},
             {"pattern": r"\bdocker\s+(rm|rim|system\s+prune)\s+-f",
              "label": "docker_force_remove", "severity": "high"},
+        ]
 
+    @staticmethod
+    def _default_ops_patterns() -> list[dict[str, str]]:
+        """Patrones destructivos de despliegue y proceso/sistema."""
+        return [
             # Deployment operations
             {"pattern": r"\bgit\s+push\s+--force\b",
              "label": "git_force_push", "severity": "high"},
@@ -312,10 +342,7 @@ class HITLGuard:
     # ------------------------------------------------------------------
 
     def _log_approval(
-        self,
-        action: str,
-        agent_role: str,
-        approved: bool,
+        self, action: str, agent_role: str, approved: bool,
         user_feedback: str = "",
     ) -> None:
         """Log the HITL decision to the vector store."""

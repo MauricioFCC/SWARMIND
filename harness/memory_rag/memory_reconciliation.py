@@ -59,6 +59,91 @@ class ReconciliationState:
         return self.every_n > 0 and self.counter >= self.every_n
 
 
+def _entry_status(
+    meta: dict[str, Any], text: str, current_hash: str, seen_hashes: dict[str, str],
+) -> str:
+    """Clasifica una entrada y ajusta su metadata segun el veredicto.
+
+    Args:
+        meta: Metadata mutable de la entrada.
+        text: Texto de la entrada.
+        current_hash: Hash SHA-256 del texto actual.
+        seen_hashes: Hashes ya vistos en la pasada.
+
+    Returns:
+        Estado: ``quarantined``, ``duplicate`` u ``ok``.
+    """
+    from .ruscadb_store import _looks_like_injection
+
+    declared = str(meta.get("content_hash") or "")
+    suspicious = _looks_like_injection(text) or _looks_like_injection(str(meta))
+    tampered = bool(declared) and declared != current_hash
+    duplicate = current_hash in seen_hashes and not suspicious
+    if suspicious or tampered:
+        meta["trust_tier"] = "quarantined"
+        meta["reconciliation_status"] = "quarantined"
+        meta["write_gate_verdict"] = "quarantined"
+        return "quarantined"
+    if duplicate:
+        meta["reconciliation_status"] = "duplicate"
+        return "duplicate"
+    meta["reconciliation_status"] = "ok"
+    return "ok"
+
+
+def _collect_updates(
+    entries: list[dict[str, Any]], stamp: str,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Procesa las entradas y construye actualizaciones y conteos.
+
+    Args:
+        entries: Entradas de la coleccion.
+        stamp: Marca de tiempo ISO de reconciliacion.
+
+    Returns:
+        Tupla ``(updates, counts)`` con actualizaciones y conteos por estado.
+    """
+    seen_hashes: dict[str, str] = {}
+    updates: list[dict[str, Any]] = []
+    counts = {"quarantined": 0, "duplicate": 0, "ok": 0}
+    for entry in entries:
+        entry_id = entry.get("id")
+        if not entry_id:
+            continue
+        meta = dict(entry.get("metadata") or {})
+        text = str(entry.get("text") or "")
+        current_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        status = _entry_status(meta, text, current_hash, seen_hashes)
+        counts[status] += 1
+        seen_hashes.setdefault(current_hash, str(entry_id))
+        meta["content_hash"] = current_hash
+        meta["reconciled_at"] = stamp
+        updates.append({"id": str(entry_id), "text": text, "metadata": meta})
+    return updates, counts
+
+
+def _build_report(
+    collection: str, scanned: int, counts: dict[str, int],
+) -> ReconciliationReport:
+    """Construye el reporte final de la pasada de reconciliacion.
+
+    Args:
+        collection: Coleccion reconciliada.
+        scanned: Total de entradas evaluadas.
+        counts: Conteos por estado de reconciliacion.
+
+    Returns:
+        ``ReconciliationReport`` con los conteos de la pasada.
+    """
+    return ReconciliationReport(
+        collection=collection,
+        scanned=scanned,
+        quarantined=counts["quarantined"],
+        duplicates=counts["duplicate"],
+        ok=counts["ok"],
+    )
+
+
 def reconcile_collection(
     store: Any,
     collection: str,
@@ -74,57 +159,13 @@ def reconcile_collection(
     Returns:
         ``ReconciliationReport`` con los conteos de la pasada.
     """
-    from .ruscadb_store import _looks_like_injection
-
     reference = now or dt.datetime.now(dt.UTC)
     stamp = reference.isoformat()
     entries = list(store.entries(collection))
-    seen_hashes: dict[str, str] = {}
-    updates: list[dict[str, Any]] = []
-    quarantined = 0
-    duplicates = 0
-    ok = 0
-    for entry in entries:
-        entry_id = entry.get("id")
-        if not entry_id:
-            continue
-        meta = dict(entry.get("metadata") or {})
-        text = str(entry.get("text") or "")
-        current_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        declared = str(meta.get("content_hash") or "")
-        suspicious = _looks_like_injection(text) or _looks_like_injection(str(meta))
-        tampered = bool(declared) and declared != current_hash
-        duplicate = current_hash in seen_hashes and not suspicious
-        if suspicious or tampered:
-            meta["trust_tier"] = "quarantined"
-            meta["reconciliation_status"] = "quarantined"
-            meta["write_gate_verdict"] = "quarantined"
-            quarantined += 1
-        elif duplicate:
-            meta["reconciliation_status"] = "duplicate"
-            duplicates += 1
-        else:
-            meta["reconciliation_status"] = "ok"
-            ok += 1
-        seen_hashes.setdefault(current_hash, str(entry_id))
-        meta["content_hash"] = current_hash
-        meta["reconciled_at"] = stamp
-        updates.append(
-            {
-                "id": str(entry_id),
-                "text": text,
-                "metadata": meta,
-            }
-        )
+    updates, counts = _collect_updates(entries, stamp)
     if updates:
         store.update_records(collection, updates)
-    report = ReconciliationReport(
-        collection=collection,
-        scanned=len(entries),
-        quarantined=quarantined,
-        duplicates=duplicates,
-        ok=ok,
-    )
+    report = _build_report(collection, len(entries), counts)
     logger.info(
         "reconciliacion '%s': %d evaluadas, %d cuarentena, %d duplicados",
         collection, report.scanned, report.quarantined, report.duplicates,

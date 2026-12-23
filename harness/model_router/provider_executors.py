@@ -8,6 +8,7 @@ import logging
 from collections import defaultdict
 from typing import Any
 
+from harness.model_router import provider_google
 from harness.model_router.multi_provider_types import (
     ExecutionResult,
     ProviderConfig,
@@ -16,6 +17,8 @@ from harness.model_router.multi_provider_types import (
 from harness.model_router.provider_health import (
     stop_health_checks,
 )
+
+execute_google = provider_google.execute_google
 
 logger = logging.getLogger(__name__)
 
@@ -280,111 +283,17 @@ def execute_anthropic(
         return _anthropic_generic_error(config, model, exc)
 
 
-def execute_google(
-    self,
-    config: ProviderConfig,
-    api_key: str,
-    model: str,
-    prompt: str,
-    max_tokens: int,
-) -> ExecutionResult:
-    """Ejecuta contra la API de Google Gemini.
-
-    Args:
-        config: Configuracion del proveedor.
-        api_key: API key de Google.
-        model: Modelo (ej: "gemini-1.5-pro").
-        prompt: Prompt de entrada.
-        max_tokens: Maximo de tokens de salida.
-
-    Returns:
-        ExecutionResult con la respuesta.
-    """
-    import requests
-
-    base_url = config.base_url.rstrip("/")
-    timeout_s = config.timeout_ms / 1000.0
-
-    url = f"{base_url}/v1/models/{model}:generateContent"
-
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.3,
-            "maxOutputTokens": max_tokens,
-        },
-    }
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json",
-    }
-    headers.update(config.headers_extra)
-
-    try:
-        resp = requests.post(
-            url, json=payload, headers=headers, timeout=timeout_s,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-
-        content = ""
-        candidates = data.get("candidates", [])
-        if candidates:
-            content_parts = candidates[0].get("content", {}).get("parts", [])
-            for part in content_parts:
-                content += part.get("text", "")
-
-        usage = data.get("usageMetadata", {})
-        total_tokens = usage.get("totalTokenCount", 0)
-
-        return ExecutionResult(
-            success=True,
-            output=content,
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            tokens_used=total_tokens,
-        )
-
-    except requests.exceptions.HTTPError as exc:
-        status = exc.response.status_code if exc.response is not None else 0
-        detail = ""
-        if exc.response is not None:
-            try:
-                err = exc.response.json()
-                detail = err.get("error", {}).get("message", str(err))
-            except Exception:  # noqa: BLE001
-                detail = exc.response.text[:200]
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Google Gemini HTTP {status}: {detail}. "
-                "WHY: La API de Gemini rechazo la solicitud. "
-                "WHERE: _execute_google"
-            ),
-        )
-    except Exception as exc:  # noqa: BLE001
-        return ExecutionResult(
-            success=False,
-            output="",
-            source="cloud",
-            model=model,
-            duration_ms=0.0,
-            error=(
-                f"Google Gemini error: {exc}. "
-                "WHY: Fallo en la comunicacion con Gemini. "
-                "WHERE: _execute_google"
-            ),
-        )
-
-
 # ------------------------------------------------------------------
 # Round-robin y seleccion de proveedor
 # ------------------------------------------------------------------
+
+
+#: Orden de tiers para selección de proveedor (mejor a peor).
+_TIER_RANK: dict[str, int] = {
+    ProviderTier.PREMIUM.value: 0,
+    ProviderTier.STANDARD.value: 1,
+    ProviderTier.BUDGET.value: 2,
+}
 
 
 def _find_provider_for_model(self, model: str) -> str | None:
@@ -400,31 +309,43 @@ def _find_provider_for_model(self, model: str) -> str | None:
         Nombre del proveedor seleccionado, o None si no se encuentra.
     """
     with self._lock:
-        candidates_by_tier: dict[str, list[str]] = defaultdict(list)
-        for pname, entry in self._providers.items():
-            cfg = entry["config"]
-            health = self._health.get(pname)
-            if health is not None and not health.available:
-                continue
-            if model in cfg.models:
-                candidates_by_tier[cfg.tier].append(pname)
-
+        candidates_by_tier = _model_candidates(self, model)
         tier_order = [
             ProviderTier.PREMIUM.value,
             ProviderTier.STANDARD.value,
             ProviderTier.BUDGET.value,
         ]
-
         for tier in tier_order:
             candidates = candidates_by_tier.get(tier, [])
             if not candidates:
                 continue
-
             idx = self._rr_indices[tier] % len(candidates)
             self._rr_indices[tier] = idx + 1
             return candidates[idx]
-
     return None
+
+
+def _model_candidates(
+    self: Any, model: str
+) -> dict[str, list[str]]:
+    """Agrupa por tier los proveedores sanos que ofrecen el modelo.
+
+    Args:
+        self: Instancia de MultiAPIProvider (lock ya tomado).
+        model: Nombre del modelo a buscar.
+
+    Returns:
+        Mapa tier -> nombres de proveedores candidatos.
+    """
+    candidates_by_tier: dict[str, list[str]] = defaultdict(list)
+    for pname, entry in self._providers.items():
+        cfg = entry["config"]
+        health = self._health.get(pname)
+        if health is not None and not health.available:
+            continue
+        if model in cfg.models:
+            candidates_by_tier[cfg.tier].append(pname)
+    return candidates_by_tier
 
 
 def _get_other_providers_for_model(
@@ -440,12 +361,6 @@ def _get_other_providers_for_model(
         Lista ordenada de proveedores alternativos.
     """
     candidates: list[tuple[str, int]] = []
-    tier_rank = {
-        ProviderTier.PREMIUM.value: 0,
-        ProviderTier.STANDARD.value: 1,
-        ProviderTier.BUDGET.value: 2,
-    }
-
     with self._lock:
         for pname, entry in self._providers.items():
             if pname == exclude:
@@ -455,7 +370,7 @@ def _get_other_providers_for_model(
             if health is not None and not health.available:
                 continue
             if model in cfg.models:
-                rank = tier_rank.get(cfg.tier, 99)
+                rank = _TIER_RANK.get(cfg.tier, 99)
                 candidates.append((pname, rank))
 
     candidates.sort(key=lambda x: x[1])

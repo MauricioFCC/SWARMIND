@@ -77,6 +77,32 @@ def _parse_cause(value: object) -> CauseClass:
         ) from exc
 
 
+def _normalize_failure_inputs(
+    failure_type: FailureType | str,
+    severity: Severity | str,
+    cause_class: CauseClass | str | None,
+    tags: tuple[str, ...] | list[str],
+) -> tuple[FailureType, Severity, CauseClass, tuple[str, ...]]:
+    """Normaliza clasificadores y tags de un fallo.
+
+    Args:
+        failure_type: Categoria del fallo (enum o string).
+        severity: Nivel de severidad (enum o string).
+        cause_class: Causa de sistema (enum, string o None).
+        tags: Tags adicionales.
+
+    Returns:
+        Tupla ``(failure_type, severity, cause_class, tags_tuple)``.
+    """
+    if isinstance(failure_type, str):
+        failure_type = FailureType(failure_type)
+    if isinstance(severity, str):
+        severity = Severity(severity)
+    cause = _parse_cause(cause_class)
+    tags_tuple = tuple(tags) if isinstance(tags, list) else tags
+    return failure_type, severity, cause, tags_tuple
+
+
 @dataclass(frozen=True)
 class FailureRecord:
     """Registro inmutable de un fallo (IMM: frozen dataclass).
@@ -175,19 +201,10 @@ class FailureRegistry:
             )
 
     def record(
-        self,
-        task: str,
-        failure_type: FailureType | str,
-        error_msg: str,
-        root_cause: str,
-        resolution: str,
-        skill_derived: str = "",
-        severity: Severity | str = Severity.MEDIUM,
-        cause_class: CauseClass | str | None = None,
-        file_path: str = "",
-        function_name: str = "",
-        tags: tuple[str, ...] | list[str] = (),
-    ) -> FailureRecord:
+        self, task: str, failure_type: FailureType | str, error_msg: str, root_cause: str,
+        resolution: str, skill_derived: str = "", severity: Severity | str = Severity.MEDIUM,
+        cause_class: CauseClass | str | None = None, file_path: str = "", function_name: str = "",
+        tags: tuple[str, ...] | list[str] = ()) -> FailureRecord:
         """Registra un nuevo fallo (append-only, inmutable).
 
         Args:
@@ -209,36 +226,36 @@ class FailureRegistry:
         Raises:
             ValueError: Si la causa no es conocida (WHAT/WHY/WHERE).
         """
-        if isinstance(failure_type, str):
-            failure_type = FailureType(failure_type)
-        if isinstance(severity, str):
-            severity = Severity(severity)
-        cause = _parse_cause(cause_class)
-        tags_tuple = tuple(tags) if isinstance(tags, list) else tags
+        return self._do_record(
+            task, failure_type, error_msg, root_cause, resolution, skill_derived,
+            severity, cause_class, file_path, function_name, tags)
 
+    def _do_record(
+        self, task: str, failure_type: FailureType | str, error_msg: str, root_cause: str,
+        resolution: str, skill_derived: str, severity: Severity | str,
+        cause_class: CauseClass | str | None, file_path: str, function_name: str,
+        tags: tuple[str, ...] | list[str]) -> FailureRecord:
+        """Construye, persiste y registra en log un fallo nuevo.
+
+        Returns:
+            El ``FailureRecord`` persistido y agregado al cache.
+        """
+        failure_type, severity, cause, tags_tuple = _normalize_failure_inputs(
+            failure_type, severity, cause_class, tags
+        )
         record = FailureRecord(
             id=f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{abs(hash(error_msg)) % 10000:04d}",
-            timestamp=datetime.now(UTC).isoformat(),
-            task=task,
-            failure_type=failure_type,
-            error_msg=error_msg,
-            root_cause=root_cause,
-            resolution=resolution,
-            skill_derived=skill_derived,
-            severity=severity,
-            cause_class=cause,
-            file_path=file_path,
-            function_name=function_name,
+            timestamp=datetime.now(UTC).isoformat(), task=task,
+            failure_type=failure_type, error_msg=error_msg, root_cause=root_cause,
+            resolution=resolution, skill_derived=skill_derived, severity=severity,
+            cause_class=cause, file_path=file_path, function_name=function_name,
             tags=tags_tuple,
         )
-
         self._records.append(record)
         self._append_to_disk(record)
         logger.info(
             "Failure registrado: [%s] %s → %s",
-            record.severity.value,
-            record.failure_type.value,
-            record.task,
+            record.severity.value, record.failure_type.value, record.task,
         )
         return record
 

@@ -66,32 +66,52 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
         """Valida un archivo SKILL.md contra el estandar agentskills.io L1.
 
         Args:
-            skill_md_path: Ruta al archivo SKILL.md (absoluta o relativa).
+            skill_md_path: Ruta al archivo SKILL.md.
 
         Returns:
-            SkillReport con errors/warnings. Nunca lanza excepciones:
-            cualquier fallo (archivo inexistente, YAML roto) se convierte
-            en un reporte con valid=False y un error WHAT+WHY+WHERE.
+            SkillReport con errors/warnings (nunca lanza excepciones).
         """
         path = Path(skill_md_path)
         if not path.is_file():
             return self._report_failure("", path, "archivo_no_encontrado", f"no_existe_{path}")
-
         content = path.read_text(encoding="utf-8-sig")
         frontmatter, parse_error = self._parse_frontmatter(content, path)
         if parse_error is not None:
-            return SkillReport(
-                skill_name=path.parent.name,
-                path=str(path),
-                valid=False,
-                errors=(parse_error,),
-                warnings=(),
-                frontmatter=None,
-            )
-
+            return self._parse_error_report(path, parse_error)
         if frontmatter is None:
             return self._report_failure(path.parent.name, path, "frontmatter_invalido", "raiz_no_mapa")
+        return self._validated_report(frontmatter, path)
 
+    @staticmethod
+    def _parse_error_report(path: Path, parse_error: str) -> SkillReport:
+        """Construye un SkillReport invalido por error de frontmatter.
+
+        Args:
+            path: Ruta del archivo SKILL.md.
+            parse_error: Mensaje WHAT+WHY+WHERE del parseo.
+
+        Returns:
+            SkillReport invalido con el error de parseo.
+        """
+        return SkillReport(
+            skill_name=path.parent.name,
+            path=str(path),
+            valid=False,
+            errors=(parse_error,),
+            warnings=(),
+            frontmatter=None,
+        )
+
+    def _validated_report(self, frontmatter: dict[str, Any], path: Path) -> SkillReport:
+        """Valida el frontmatter y construye el SkillReport final.
+
+        Args:
+            frontmatter: Dict YAML parseado del frontmatter.
+            path: Ruta del archivo SKILL.md.
+
+        Returns:
+            SkillReport con errors/warnings y validez calculada.
+        """
         errors, warnings = self._validate_core(frontmatter, path.parent.name, path)
         return SkillReport(
             skill_name=str(frontmatter.get("name", path.parent.name)),
@@ -106,11 +126,10 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
         """Valida el directorio de un skill (SKILL.md + estructura opcional).
 
         Args:
-            skill_dir: Ruta al directorio que contiene SKILL.md.
+            skill_dir: Directorio que contiene SKILL.md.
 
         Returns:
-            SkillReport; incluye warnings si faltan directorios opcionales
-            (references/, scripts/, assets/) recomendados por el estandar.
+            SkillReport con warnings por directorios opcionales ausentes.
         """
         directory = Path(skill_dir)
         skill_md = directory / SKILL_MD_FILENAME
@@ -122,12 +141,23 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
                 f"falta_{SKILL_MD_FILENAME}",
                 where="validate_directory",
             )
-
         report = self.validate_file(skill_md)
         if not report.valid:
             return report
+        warnings = list(report.warnings) + self._missing_dir_warnings(directory, skill_md)
+        return self._with_warnings(report, warnings)
 
-        warnings = list(report.warnings)
+    def _missing_dir_warnings(self, directory: Path, skill_md: Path) -> list[str]:
+        """Genera warnings por directorios opcionales ausentes.
+
+        Args:
+            directory: Directorio del skill.
+            skill_md: Ruta de SKILL.md para los mensajes.
+
+        Returns:
+            Lista de mensajes de warning.
+        """
+        warnings: list[str] = []
         for optional_dir in OPTIONAL_SKILL_DIRS:
             if not (directory / optional_dir).is_dir():
                 warnings.append(
@@ -138,6 +168,19 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
                         where="validate_directory",
                     )
                 )
+        return warnings
+
+    @staticmethod
+    def _with_warnings(report: SkillReport, warnings: list[str]) -> SkillReport:
+        """Copia un SkillReport reemplazando sus warnings.
+
+        Args:
+            report: Reporte base valido.
+            warnings: Lista de warnings a conservar.
+
+        Returns:
+            Nuevo SkillReport con los warnings indicados.
+        """
         return SkillReport(
             skill_name=report.skill_name,
             path=report.path,
@@ -174,12 +217,10 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
         """Extrae y parsea el frontmatter YAML del contenido de SKILL.md.
 
         Args:
-            content: Contenido completo del archivo SKILL.md.
+            content: Contenido completo del archivo.
             path: Ruta del archivo para los mensajes de error.
-
         Returns:
-            Tupla (frontmatter, error): el dict YAML y None si hay frontmatter
-            valido; (None, mensaje) con el error WHAT+WHY+WHERE si falla.
+            Tupla (frontmatter, error): dict YAML y None, o (None, mensaje).
         """
         if not content.startswith(FRONTMATTER_DELIM):
             return None, self._error_msg("frontmatter_ausente", "sin_delimitador_frontmatter", path)
@@ -213,7 +254,6 @@ class SkillFrontmatterValidator(_SkillFrontmatterReportMixin):
             frontmatter: Dict YAML parseado del frontmatter.
             dirname: Nombre del directorio padre del SKILL.md.
             path: Ruta del archivo para los mensajes.
-
         Returns:
             Tupla (errors, warnings) con los mensajes WHAT+WHY+WHERE.
         """
