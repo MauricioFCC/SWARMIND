@@ -74,3 +74,14 @@ scalability, robustness (falsos positivos/negativos), reproducibility
 - **Principios**: `LBM` (la minima que cumple), `CLR` (salida legible),
   `ORT` (un comando = una capacidad), `STD` (stdlib, sin binarios externos),
   `TKN` (presupuesto explicito), `GATE` (evidencia medida).
+
+## 5. Seguimiento 11.126 - Alternativa sin dependencias a `pytest-testmon`
+
+Se implementa `harness/quality/test_selector.py` + `swarmind test --changed`:
+reutiliza `module_test_map.build_map` (AST) para mapear `git status --porcelain`
+a tests directos y por import, con fallback a targets si un `.py` de `harness/`
+no mapea (evita verde silencioso). Medido en repo: cambiar
+`harness/quality/shell_compress.py` selecciona 1 test; `harness/context/repomap.py`
+2 tests; un modulo central como `mcp_catalog.py` mapea 441 tests (limite
+documentado). Sin dependencias nuevas; `pytest-testmon` sigue evaluado y no
+adoptado (tracer Python 3.14).

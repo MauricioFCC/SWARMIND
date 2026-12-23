@@ -7,6 +7,13 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.126 — Seleccion incremental de tests)
+
+- **`swarmind test --changed`**: `harness/quality/test_selector.py` reutiliza
+  `module_test_map` (AST) sobre `git status --porcelain`; 1-2 tests en modulos
+  hoja, fallback si `.py` sin mapeo, sin cambios no corre pytest. Sin
+  dependencias nuevas (alternativa a `pytest-testmon`).
+
 ### Estado 2026-12-23 (Ciclo 11.125 — Herramientas de tokens/rendimiento: run, map y MCP)
 
 - **`swarmind run`**: compresor shell (`shell_compress.py`, never-worse,

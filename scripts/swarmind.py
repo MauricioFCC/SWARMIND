@@ -40,6 +40,7 @@ from harness.quality.playbooks import render_plan, select_playbook
 from harness.quality.review_rules import render_findings
 from harness.quality.review_rules import scan_paths as scan_reviews
 from harness.quality.shell_compress import CompressedOutput, compress_output
+from harness.quality.test_selector import parse_porcelain, select_tests
 from harness.validation.blind_review import build_blind_packet, render_markdown
 
 logger = logging.getLogger(__name__)
@@ -242,18 +243,36 @@ def cmd_doctor(args: argparse.Namespace, runner: Runner | None = None) -> int:
     return 0 if all(item["ok"] for item in results) else 1
 
 
+def _changed_targets(
+    args: argparse.Namespace, run: Runner
+) -> tuple[list[str] | None, int | None]:
+    """Resuelve targets para ``test --changed``; ``(targets, exit|None)``."""
+    code, output, _ = run(["git", "status", "--porcelain"], ROOT)
+    if code != 0:
+        return None, 2
+    changed = parse_porcelain(output)
+    selected = select_tests(ROOT, changed)
+    if selected:
+        print(f"# tests afectados: {len(selected)}")
+        return selected, None
+    harness_py = [p for p in changed if p.startswith("harness/") and p.endswith(".py")]
+    if harness_py:
+        print("# sin mapeo de tests; fallback a targets", file=sys.stderr)
+        return list(args.targets), None
+    print("# sin tests afectados")
+    return None, 0
+
+
 def cmd_test(args: argparse.Namespace, runner: Runner | None = None) -> int:
-    """Ejecuta pytest y muestra un resumen compacto.
-
-    Args:
-        args: Argumentos (``targets``).
-        runner: Runner inyectable.
-
-    Returns:
-        Exit code de pytest.
-    """
+    """Ejecuta pytest (o selecciona afectados con --changed) y resume."""
     run = runner or _default_runner
-    command = [PYTHON, "-m", "pytest", *args.targets, "-q", "--tb=line"]
+    targets = list(args.targets)
+    if args.changed:
+        selected, early = _changed_targets(args, run)
+        if early is not None:
+            return early
+        targets = selected or []
+    command = [PYTHON, "-m", "pytest", *targets, "-q", "--tb=line"]
     code, output, ms = run(command, ROOT)
     tail = [line for line in output.splitlines() if line.strip()][-8:]
     print("\n".join(tail) or "(sin salida)")
@@ -389,7 +408,12 @@ def _parser() -> argparse.ArgumentParser:
     doctor.set_defaults(func=cmd_doctor)
 
     test = sub.add_parser("test", help="pytest compacto")
-    test.add_argument("targets", nargs="+")
+    test.add_argument("targets", nargs="*", default=["harness/tests"])
+    test.add_argument(
+        "--changed",
+        action="store_true",
+        help="selecciona solo tests afectados por git status (AST)",
+    )
     test.set_defaults(func=cmd_test)
 
     run = sub.add_parser("run", help="ejecuta comando y comprime salida")

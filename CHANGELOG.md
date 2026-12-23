@@ -1,3 +1,21 @@
+## [11.126] - 2026-12-23
+
+### Added
+- **Seleccion incremental de tests** `harness/quality/test_selector.py`
+  (`select_tests`, `parse_porcelain`) + `swarmind test --changed`: usa
+  `module_test_map.build_map` (AST) sobre `git status --porcelain`; incluye
+  tests directos e import transitivo, test cambiado a si mismo, fallback a
+  targets si un `.py` de `harness/` no mapea y no ejecuta pytest sin cambios.
+- Spec `docs/specs/smart-test-selection.md`; tests
+  `harness/tests/test_smart_test_selection.py`.
+- Version `11.126.0`.
+
+### Not applied (honest)
+- `pytest-testmon` sigue sin adoptarse (dependencia nueva y tracer en Python
+  3.14); `swarmind test --changed` es la alternativa sin dependencias.
+- La seleccion es por imports AST: imports dinamicos pueden requerir targets
+  explicitos; modulos centrales mapean cientos de tests.
+
 ## [11.125] - 2026-12-23
 
 ### Added
