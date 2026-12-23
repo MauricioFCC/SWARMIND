@@ -86,6 +86,20 @@ def test_legacy_claims_detected(tmp_path: Path) -> None:
         assert token in joined, (token, issues)
 
 
+def test_legacy_claims_in_public_hubs_detected(tmp_path: Path) -> None:
+    """Claims viejos en hubs publicos tambien producen incidencia."""
+    repo = _fake_repo(tmp_path)
+    hubs = repo / "docs"
+    hubs.mkdir()
+    (hubs / "README.md").write_text(
+        "49 skills; 7.7k tests; v4.1.0; Python 3.10; LanceDB\n", encoding="utf-8"
+    )
+    issues = _load().check(repo)
+    joined = " ".join(issues)
+    for token in ("49 skills", "7.7k", "v4.1.0", "Python 3.10", "LanceDB"):
+        assert token in joined, (token, issues)
+
+
 def test_cli_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Exit 0 limpio, 1 con drift, 2 sin archivos."""
     module = _load()

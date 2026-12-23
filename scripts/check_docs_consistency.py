@@ -26,6 +26,19 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Claims legacy prohibidos en harness/README.md.
 LEGACY_TOKENS = ("LanceDB", "21 agentes", "19 skills", "Python 3.10")
 
+#: Documentacion publica que no debe repetir conteos o claims obsoletos.
+PUBLIC_DOCS = (
+    "docs/README.md",
+    "docs/src/es/README.md",
+    "docs/src/en/README.md",
+    "GUIA_SWARMIND.md",
+    "SETUP.md",
+    "docs/src/es/guide/agentes-y-skills.md",
+)
+
+#: Claims obsoletos que delatan drift en la fachada publica.
+STALE_PUBLIC_TOKENS = ("49 skills", "7.7k", "v4.1.0", "Python 3.10", "LanceDB")
+
 #: Longitud máxima de harness/README.md.
 MAX_HARNESS_README_LINES = 120
 
@@ -95,6 +108,16 @@ def check(root: Path) -> list[str]:
     lines = len(harness_text.splitlines())
     if lines > MAX_HARNESS_README_LINES:
         issues.append(f"harness/README.md tiene {lines} lineas (> {MAX_HARNESS_README_LINES})")
+    for rel in PUBLIC_DOCS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        issues.extend(
+            f"{rel} contiene claim legacy: {token}"
+            for token in STALE_PUBLIC_TOKENS
+            if token in text
+        )
     return issues
 
 

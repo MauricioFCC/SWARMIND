@@ -24,7 +24,7 @@
 - [Índice generado de agentes](agents/INDEX.md)
 - [Guía de agentes y skills](guide/agentes-y-skills.md)
 
-# Skills (49)
+# Skills (50)
 
 - [Índice generado de skills](skills/INDEX.md)
 - [Skills Registry](skills/registry.md)

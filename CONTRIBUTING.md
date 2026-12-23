@@ -1,101 +1,67 @@
 # Contributing to Swarmind
 
-Thank you for your interest in contributing! This document outlines the guidelines and workflow.
+Thanks for helping improve Swarmind. This project is a Python harness for
+coordinating AI coding agents with evidence-driven validation; contributions
+should keep the repo reproducible and the gates green.
 
-## Table of Contents
+## Quick checklist
 
-- [Code of Conduct](#code-of-conduct)
-- [Getting Started](#getting-started)
-- [Development Setup](#development-setup)
-- [Coding Standards](#coding-standards)
-- [Testing](#testing)
-- [Documentation](#documentation)
-- [Commit Convention](#commit-convention)
-- [Pull Request Process](#pull-request-process)
-- [Issue Reporting](#issue-reporting)
+1. Read [`AGENTS.md`](AGENTS.md) and [`docs/README.md`](docs/README.md).
+2. Create a feature branch from the default branch (`main`) or your work branch.
+3. Keep changes focused; add or update tests for the behavior you touch.
+4. Run the local checks before opening a Pull Request:
+   ```bash
+   python scripts/install.py --dry-run
+   python -m pytest harness/tests/test_<module>.py -q
+   python -m ruff check <changed files>
+   python scripts/xtask.py check --skip tests
+   python scripts/check_docs_links.py
+   python scripts/check_docs_consistency.py
+   ```
+5. Update [`CHANGELOG.md`](CHANGELOG.md) and, when appropriate,
+   [`docs/.MEJORAS_SWARMIND.md`](docs/.MEJORAS_SWARMIND.md) and the roadmap.
+6. Commit with Conventional Commits in Spanish and run `python scripts/publish.py`
+   when you need to push and propagate `.opencode/` to the global config.
 
-## Code of Conduct
+## Development environment
 
-Be respectful, constructive, and collaborative. Harassment or discriminatory behavior will not be tolerated.
+- **Python 3.12+** (tested on 3.14); `uv` is the recommended installer.
+- **OS:** Windows, Linux and macOS are supported; some integration tests are
+  conditional on native RuscaDB binaries or POSIX features.
+- **Memory:** the runtime uses **RuscaDB** local-first; do not add a second
+  persistent backend without an explicit design decision.
+- **Docs:** Spanish is the primary language; English summaries live under
+  `docs/src/en/`. Agent and skill indexes are generated, never hand-edited.
 
-## Getting Started
+## Coding standards
 
-1. Fork the repository.
-2. Clone your fork: `git clone https://github.com/your-username/SWARMIND.git`
-3. Set up the development environment (see below).
+- **Tests first:** add a failing test for the behavior, then the minimal fix.
+- **Docstrings:** Spanish docstrings with `Args`, `Returns` and `Raises` for
+  public modules, classes and functions.
+- **Errors:** readable messages with WHAT + WHY + WHERE; no silent `except`.
+- **Architecture:** hexagonal + dependency injection; keep modules small and
+  type hints on public APIs.
+- **Coverage:** core >= 80%; prefer property-based and adversarial tests.
+- **Style:** `ruff` (including preview rules where gated), `vulture` and
+  architecture ratchets must pass.
+- **Security:** never commit secrets; use `.env` (gitignored) or environment
+  variables. `python scripts/security_scan.py` scans the repo.
 
-## Development Setup
+## Documentation changes
 
-This project uses [uv](https://docs.astral.sh/uv/) for Python package management.
-
-```bash
-# Install uv (if not already installed)
-pip install uv
-
-# Create a virtual environment and install dependencies
-uv sync
-
-# Activate the virtual environment
-# On Linux/macOS:
-source .venv/bin/activate
-# On Windows:
-.venv\Scripts\activate
-
-# Install pre-commit hooks
-python install_hooks.py
-```
-
-## Coding Standards
-
-- **Language**: Python 3.10+ (type hints required for all public APIs)
-- **Style**: Follow [PEP 8](https://peps.python.org/pep-0008/). Linting is enforced via `ruff`.
-- **Linting**: `ruff check harness/`
-- **Type checking**: `mypy harness/ --ignore-missing-imports`
-- **Line length**: 120 characters (configured in `ruff.toml` / `pyproject.toml`)
-- **Docstrings**: Google-style, written in English.
-
-Run both before committing:
-
-```bash
-ruff check harness/
-mypy harness/ --ignore-missing-imports
-```
-
-## Testing
-
-- Tests are located in `harness/tests/`.
-- We use `pytest` with `asyncio_mode = auto`.
-
-```bash
-# Run all tests
-pytest harness/tests/ -v
-
-# Run with coverage
-pytest harness/tests/ -v --cov=harness
-
-# Run unit tests only
-pytest harness/tests/ -v -m unit
-
-# Run slow/integration tests
-pytest harness/tests/ -v -m slow
-pytest harness/tests/ -v -m integration
-```
-
-Write tests for all new functionality. Aim for at least 50% project coverage.
-
-## Documentation
-
-- **Code documentation**: Use Google-style docstrings for public modules, classes, and functions.
-- **Architecture**: Document significant architectural decisions with rationale and consequences.
-- **mdbook**: User-facing and architectural documentation is built with [mdbook](https://rust-lang.github.io/mdBook/). To build locally:
-  ```bash
-  mdbook build
-  ```
-  The output goes to `docs/book/`.
+- Navigation starts at [`docs/README.md`](docs/README.md); the Spanish landing
+  page is [`docs/src/es/README.md`](docs/src/es/README.md).
+- Keep the four Diátaxis quadrants (tutorial, how-to, reference, explanation)
+  clear; put a new guide in the right section and link it from the hub.
+- Regenerate indexes with `python scripts/gen_docs_index.py --write`; check
+  links with `python scripts/check_docs_links.py` and counts with
+  `python scripts/check_docs_consistency.py`.
+- Do not document unverified claims or stale counts; measured numbers belong in
+  the relevant test or gate.
 
 ## Commit Convention
 
-Use conventional commits:
+Use conventional commits in Spanish:
 
 ```
 <type>(<scope>): <subject>
@@ -103,26 +69,33 @@ Use conventional commits:
 <body>
 ```
 
-Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `ci`, `chore`, `security`
+Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `ci`, `chore`, `security`.
 
 Examples:
+
 - `feat(orchestrator): add adaptive pool resizing`
 - `fix(guardian): handle timeout in agent response`
-- `docs: document cache eviction strategy`
+- `docs(readme): ordenar mapa de documentacion y conteos reales`
 
 ## Pull Request Process
 
-1. Create a feature branch from `develop` (or `main` for hotfixes).
-2. Make your changes following the coding standards above.
-3. Add or update tests as needed.
-4. Ensure all checks pass locally.
+1. Create a feature branch from the default branch.
+2. Make your changes following the coding and docs standards above.
+3. Add or update tests and docs as needed.
+4. Ensure local checks pass and include evidence in the PR description
+   (commands, exit codes, pass counts).
 5. Update the CHANGELOG.
-6. Open a PR against `develop` (or `main` for hotfixes) using the PR template.
-7. Request review from at least one maintainer.
-8. Address review feedback. Merge is blocked until all discussions are resolved.
+6. Add at least one reviewer; resolve all discussions before merge.
 
 ## Issue Reporting
 
-- **Bug reports**: Use the `Bug Report` template. Include steps to reproduce, logs, and environment info.
-- **Feature requests**: Use the `Feature Request` template. Describe the problem, solution, and alternatives.
-- **Configuration changes**: Use the `Configuration Change` template for CI, linter, or tooling changes.
+- **Bug reports:** include steps to reproduce, logs, OS/Python version and the
+  command you ran.
+- **Feature requests:** describe the problem, the proposed outcome and
+  alternatives.
+- **Configuration changes:** mention CI, linter or tooling impact.
+
+## Security
+
+Please do not open public issues for vulnerabilities; follow
+[`SECURITY.md`](SECURITY.md).

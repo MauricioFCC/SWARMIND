@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.129 — Documentacion navegable y propagada)
+
+- **README y hub de docs**: enlaces rapidos, tabla de comandos, conteos reales
+  (26 agentes, 50 skills, 8.8k+ tests) y RuscaDB; `docs/README.md` ordenado por
+  rol + Diataxis + documentos del repo.
+- **Guias raiz**: `GUIA_SWARMIND.md` y `SETUP.md` reescritos como guias faciles
+  de escanear; `CONTRIBUTING.md` y `SECURITY.md` actualizados; research de
+  patrones en OpenHands, OpenAI Agents SDK, CrewAI y Aider.
+- **Propagacion del gate**: `check_docs_links.py` cubre 12 docs raiz y
+  `check_docs_consistency.py` bloquea claims viejos en hubs publicos.
+
 ### Estado 2026-12-23 (Ciclo 11.128 — Mutacion memory_rag: umbral 0.49 y tests asesinos)
 
 - **Umbral `memory_rag` 0.48 → 0.49**: alineado al baseline real medido

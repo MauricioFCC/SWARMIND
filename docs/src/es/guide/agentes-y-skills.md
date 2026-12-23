@@ -1,6 +1,6 @@
 # Agentes y Skills — Sistema Multi-Agente Swarmind
 
-> **Version:** Diciembre 2026 | **26 agentes** | **50 skills** | **principios v4.1.0**
+> **Version:** Diciembre 2026 | **26 agentes** | **50 skills** | **principios v4.2.0**
 
 Este documento es la **fuente unica de verdad (SSOT)** para la composicion del sistema: lista completa de agentes, skills, modulos nuevos, papers 2026, asignaciones y ejemplos. Otros documentos referencian aqui en lugar de duplicar contenido.
 
@@ -155,7 +155,7 @@ Modelo de **confianza cero** donde cada agente debe autenticarse, tener permisos
 
 **Ubicacion:** `harness/orchestrator/federated_memory.py`
 
-Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantiene su base LanceDB local pero puede exportar/importar conocimiento federado.
+Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantiene su base local RuscaDB pero puede exportar/importar conocimiento federado.
 
 | Tipo | Descripcion |
 |------|-------------|
@@ -169,7 +169,7 @@ Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantien
 
 ```
   Proyecto A         Proyecto B         Proyecto C
-  LanceDB_A          LanceDB_B          LanceDB_C
+  RuscaDB_A          RuscaDB_B          RuscaDB_C
        \                 |                 /
         \                |                /
          ┌───────────────┴───────────────┐
@@ -181,7 +181,7 @@ Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantien
 **Funcionalidades:**
 - Exportacion/importacion automatica via `FederatedMemory`.
 - Sincronizacion en segundo plano con `BackgroundSync`.
-- Busqueda paralela en 3 backends: LanceDB local, Federated Store, SQLite-vec.
+- Busqueda paralela en 3 backends: RuscaDB local, Federated Store, SQLite-vec.
 - Vectores semanticos compartidos entre proyectos del mismo ecosistema.
 
 ### SQLite-vec Backend
@@ -597,4 +597,4 @@ harness debate <topic> --creative           # Ejecutar debate creativo
 
 ---
 
-*Documentacion actualizada el 23 Diciembre 2026. Sistema Swarmind - 26 agentes, 50 skills (PEC universal), principios v4.1.0.*
+*Documentacion actualizada el 23 Diciembre 2026. Sistema Swarmind - 26 agentes, 50 skills (PEC universal), principios v4.2.0.*

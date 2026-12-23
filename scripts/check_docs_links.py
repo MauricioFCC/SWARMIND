@@ -22,6 +22,8 @@ _LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)")
 _SKIP_PREFIXES = ("http://", "https://", "mailto:", "tel:", "#")
 DEFAULT_FILES = (
     "README.md",
+    "GUIA_SWARMIND.md",
+    "SETUP.md",
     "docs/README.md",
     "docs/src/es/README.md",
     "docs/src/es/SUMMARY.md",
@@ -29,6 +31,8 @@ DEFAULT_FILES = (
     "docs/src/en/SUMMARY.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
+    "harness/README.md",
+    ".opencode/README.md",
 )
 
 

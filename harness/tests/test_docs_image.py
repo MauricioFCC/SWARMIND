@@ -82,12 +82,13 @@ class TestReadme:
         assert "```mermaid" in text
 
     def test_conteos_reales(self) -> None:
-        """Declara 50 skills, 26 agentes y 7.7k tests; sin cifras viejas."""
+        """Declara 50 skills, 26 agentes y 8.8k tests; sin cifras viejas."""
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         assert "50 skills" in text
         assert "26 agents" in text
-        assert "7.7k" in text
-        for stale in ("42 skills", "25 agents", "7000+", "0 files over 500"):
+        assert "8.8k" in text
+        for stale in ("42 skills", "25 agents", "7000+", "0 files over 500",
+                      "7.7k", "49 skills", "LanceDB"):
             assert stale not in text
 
 
@@ -106,6 +107,24 @@ class TestDocsHub:
         """SUMMARY no enumera 20 agentes/34 skills: usa los índices."""
         text = (ROOT / "docs" / "src" / "es" / "SUMMARY.md").read_text(encoding="utf-8")
         assert "(20)" not in text and "(34)" not in text
+        assert "(49)" not in text
         assert "agents/INDEX.md" in text
         assert "skills/INDEX.md" in text
         assert "roadmap/estado.md" in text
+
+    def test_hubs_y_guias_sin_claims_viejos(self) -> None:
+        """Hubs, guía rápida, setup y guía de agentes usan 50/26, RuscaDB y v4.2.0."""
+        paths = (
+            "docs/README.md", "docs/src/es/README.md", "docs/src/en/README.md",
+            "GUIA_SWARMIND.md", "SETUP.md",
+            "docs/src/es/guide/agentes-y-skills.md",
+        )
+        for rel in paths:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for stale in ("LanceDB", "7.7k", "v4.1.0", "Python 3.10"):
+                assert stale not in text, f"{stale!r} en {rel}"
+        agentes = (ROOT / "docs/src/es/guide/agentes-y-skills.md").read_text(
+            encoding="utf-8"
+        )
+        assert "50 skills" in agentes and "26 agentes" in agentes
+        assert "v4.2.0" in agentes

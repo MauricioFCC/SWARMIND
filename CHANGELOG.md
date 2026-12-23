@@ -1,3 +1,26 @@
+## [11.129] - 2026-12-23
+
+### Changed
+- **Fachada y navegacion de documentacion**: `README.md` con enlaces rapidos,
+  tabla de comandos, 26 agentes / 50 skills / 8.8k+ tests y RuscaDB como
+  memoria por defecto; `docs/README.md` reorganizado por rol + Diataxis +
+  documentos del repo; `docs/src/es/README.md` y `docs/src/en/README.md`
+  alineados a los conteos reales; `SUMMARY.md` a 50 skills.
+- **Guias raiz racionalizadas**: `GUIA_SWARMIND.md` pasa de 888 a 118 lineas
+  (guia rapida) y `SETUP.md` a guia operativa paso a paso (129 lineas); `CONTRIBUTING.md`
+  (Python 3.12+, rama default, gates) y `SECURITY.md` (version 11.x) al dia.
+- **Detalles corregidos**: `harness/README.md` con ~8.8k tests, 20 gates y
+  comandos `map`/`run`/`test --changed`; guia de agentes y skills a v4.2.0;
+  `opcion-a-ssot-global.md` con 50 skills; research
+  `docs/research/frontier-2026-12-23-docs-navegacion.md` con patrones de
+  OpenHands, OpenAI Agents SDK, CrewAI y Aider.
+- **Propagacion del gate de docs**: `check_docs_links.py` valida 12 documentos
+  raiz (incluye GUIA, SETUP, harness/README y .opencode/README);
+  `check_docs_consistency.py` bloquea claims viejos en hubs publicos; tests
+  `test_docs_image.py`, `test_docs_consistency.py` y contrato de comandos
+  actualizados.
+- Version `11.129.0`.
+
 ## [11.128] - 2026-12-23
 
 ### Changed

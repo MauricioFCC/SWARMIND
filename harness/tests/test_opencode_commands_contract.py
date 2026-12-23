@@ -254,7 +254,7 @@ class TestDocumentacionOpenCode:
             assert f"/{name}" in como, f"falta /{name} en como-usar.md"
         for legacy in ("35 skills", "22 agentes"):
             assert legacy not in agentes, f"claim legacy {legacy!r} en agentes-y-skills.md"
-        for token in ("50 skills", "26 agentes", "v4.1.0"):
+        for token in ("50 skills", "26 agentes", "v4.2.0"):
             assert token in agentes, f"falta {token!r} en agentes-y-skills.md"
 
     def test_specs_actualizadas(self) -> None:
