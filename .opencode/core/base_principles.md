@@ -1,11 +1,11 @@
 ﻿---
-description: Principios universales v4.1.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
+description: Principios universales v4.2.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
 inherit:
   - core/base_principles.md
   - core/fde_principles.md
 name: base-principles
 project_agnostic: true
-version: 4.1.0
+version: 4.2.0
 ---
 
 # PRINCIPIOS UNIVERSALES | Multi-nivel
@@ -35,7 +35,7 @@ CEN: Context Engineering | relevancia primero | chunking + progressive disclosur
 BTR: Behavioral Tracing | decision + rationale + confidence | fingerprints por agente
 AGR: guardrails de arquitectura | layers | tamano | imports prohibidos
 SVE: SemVer MAJOR.MINOR.PATCH | changelog | skills y prompts versionados
-UPG: Upgrade Continuo | ultima version estable | investigar antes | migrar si hay alternativa mejor
+UPG: Upgrade Continuo | ultima version estable | investigar antes | migrar si conviene
 NAM: snake_case archivos+vars+funcs | PascalCase clases | UPPER_SNAKE constantes | nombres que se explican solos
 TYP: type hints publicas | PEP 604 X|Y | TypeVar/aliases | sin Any innecesario | mypy --strict
 IMM: frozen dataclasses | NamedTuple | tuple sobre list | copy sobre mutar
@@ -47,7 +47,7 @@ DEM: solo amigos directos | sin chains a.b.c.d | tell dont ask
 EDV: evidencia medible, no preferencia | benchmark -> decidir -> heredar en SSOT -> iterar
 FRS: Frontier Research | web research SIEMPRE | solucion mas avanzada/eficiente/confiable | docs + commit al final
 RSV: Roadmap Sync | cada >=5 refactors leer roadmap + retrospectiva | features de frontera
-FND: Foundation-First | entorno antes que producto | walking skeleton + CI <90s + seguridad ANTES de features
+FND: Foundation-First | entorno antes que producto | walking skeleton + CI <90s + seguridad antes
 SPE: Spec-First | spec ANTES de ejecutar | outcome + exit criteria | sin spec = sin start
 DOM: Mapa de dominio | docs/fdd/dominio.md vivo | entidades + lenguaje ubicuo | DDD si el dominio es complejo
 FIC: Ficha por feature | accion + resultado + objeto | corte vertical + criterios demostrables | estado para retomar
@@ -69,25 +69,26 @@ FST: Fail-Fast tipado | error tipado con cause + contexto | nunca swallow
 AAA: Test AAA | Arrange-Act-Assert | 1 test = 1 criterio | mocks en unit
 ATM: Atomic Changes | 1 commit/PR = 1 preocupacion logica
 AUT: automatiza lo mecanico | formato/lint/migraciones deterministas | no se debate
+LBM: Less can be more | la minima que cumple
 ```
 
 ---
 
-## TAXONOMIA DE ADHERENCIA (v4.1.0)
+## TAXONOMIA DE ADHERENCIA (v4.2.0)
 
 Cada codigo N1 pertenece a UNA categoria y un modo de cumplimiento. Los
 CHECK son instrucciones verificables binarias (IFEval/DRFR: 1 regla = 1
 criterio atomico); los GUIDE son orientativos (se citan por ID, nunca se
 parafrasean â€” Ribeiro: el compliance es pattern matching fragil).
 
-La tabla es **biyectiva con el N1** (51 codigos): ningun codigo N1 queda sin
+La tabla es **biyectiva con el N1** (52 codigos): ningun codigo N1 queda sin
 categoria y ningun codigo de la tabla falta del N1. `tests/test_principles_fdd.py`
 lo verifica; `DOR`, `OPS` y `QLT` son N2 y no entran aqui.
 
 | Cat | Nombre | Codigos | Modo |
 |-----|--------|---------|------|
 | PRC | Proceso e investigacion | RSF, IDP, FRS, EDV, RSV, FND, SPE, UPG, POC, ATM, AUT | CHECK |
-| ARC | Arquitectura y codigo | ARQ, SOL, CMP, DEM, NAM, TYP, IMM, MAG, FSZ, AGR, CLA, CLR, ORT, STD | CHECK |
+| ARC | Arquitectura y codigo | ARQ, SOL, CMP, DEM, NAM, TYP, IMM, MAG, FSZ, AGR, CLA, CLR, ORT, STD, LBM | CHECK |
 | QLT | Calidad y testing | TST, PBT, GATE, CPD, ADV, AAA | CHECK |
 | SEC | Seguridad y aislamiento | SEG, SBX, VAL | CHECK |
 | DOC | Documentacion y commits | DOC, CMT, SVE | CHECK |

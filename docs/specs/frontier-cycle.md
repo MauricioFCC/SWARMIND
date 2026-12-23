@@ -28,7 +28,7 @@ gates, sin reescribir el meta-prompt:
   que referencia la skill y enumera las 6 fases.
 - **AC-FC3** — `AGENTS.md` (hook de sesión) contiene la sección "Ciclo
   Frontera" con la plantilla canónica, fases y cierre obligatorio, y la lista
-  de skills declara 44.
+  de skills declara 50 skills (directorios reales con `SKILL.md`).
 - **AC-FC4** — `project_config.yaml` declara `SKILLS.total` y `skill_list`
   coherentes con los directorios reales (contrato `test_opencode_config_sync`).
 - **AC-FC5** — Un test de contrato falla si cualquiera de las tres superficies
@@ -41,7 +41,8 @@ gates, sin reescribir el meta-prompt:
 | Superficie | Archivo | Por qué |
 |---|---|---|
 | Procedimiento | `.opencode/skills/frontier-engineering/SKILL.md` + `SKILL.min.md` | Reusable por cualquier agente; pasa `validate_skills` (M5/M6, digest) |
-| Disparador | `.opencode/commands/frontera.md` | Atajo de una línea; sin pin de agente (la tarea decide el especialista) |
+| Disparador | `.opencode/commands/frontera.md` | Atajo de una línea; sin pin de agente (la tarea decide el especialista); incluye `scripts/plan.py` y memoria |
+| Memoria global | `.opencode/commands/memoria.md` | Atajo `/memoria` para search -> feedback -> gaps (`scripts/knowledge_catalog.py`) |
 | Hook de sesión | `AGENTS.md` § "Ciclo Frontera" | Se inyecta al inicio de **cada** sesión (uso constante real) |
 | Contrato | `harness/tests/test_frontier_cycle_contract.py` | Convierte la doctrina en gate ejecutable (VER) |
 
@@ -66,7 +67,7 @@ subagentes sin aportar a "uso constante").
 
 | Exigencia del meta-prompt | Estado real en SWARMIND | Decisión |
 |---|---|---|
-| Coverage ≥95 % líneas / 90 % ramas | `fail_under = 62` (ratchet hacia 70/80) | Se reporta el valor real; no se finge el umbral |
+| Coverage ≥95 % líneas / 90 % ramas | `fail_under = 80` (CI T2; global medido 87.14 %) | Se reporta el valor real; no se finge el umbral |
 | Mutantes ≥90 % | CI T2 70 %, nightly kernel 90 % | Umbral por paquete, no global |
 | Spec formal TLA+/Alloy | Sin toolchain; contratos TOML (F8) + `cp_spec_gate` | No se promete TLA+ |
 | Tree-of-Thought ≥3 hipótesis | No automatizado; lo cubre el research brief | Se exige en la fase 2 (documento), no como motor |

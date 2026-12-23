@@ -10,7 +10,7 @@ con agents, skills, core y skills_registry) se distribuye a otros proyectos de
 
 ```
 ~/.config/opencode/          ← CONFIG GLOBAL opencode (SSOT del cerebro)
-  ├── agents/                ← 22 agentes (44 archivos con .min.md)
+  ├── agents/                ← 26 agentes (52 archivos con .min.md)
   ├── skills/                ← 33 skills contextuales
   ├── core/                  ← 13 modulos core (registry, base_principles, ...)
   └── skills_registry.yaml   ← Registro completo de skills

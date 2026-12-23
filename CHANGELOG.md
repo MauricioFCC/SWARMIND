@@ -1,3 +1,36 @@
+## [11.124] - 2026-12-23
+
+### Added
+- **Comando `/memoria`** (`.opencode/commands/memoria.md`): cierra el ciclo MEM
+  search -> feedback (`useful|stale|missing`) -> gaps con
+  `scripts/knowledge_catalog.py`.
+- Contrato ejecutable `harness/tests/test_opencode_commands_contract.py`:
+  frontmatter oficial, `$ARGUMENTS`, placeholders soportados, paths existentes,
+  tamano/ortogonalidad (Go CLR/ORT/STD/AUT), detalles por comando y docs al dia.
+- PBT en `harness/tests/test_bounded_recursion.py` (limites de recursion,
+  early-stop, `record` no negativo, `max_depth=0`).
+- Entradas oficiales OpenCode (commands/rules/tui) en la memoria global e
+  ingesta/feedback registrados (`knowledge_catalog.py`: 112 entradas, usage 11).
+
+### Changed
+- `/frontera`, `/dispatch`, `/ver` cablean `scripts/plan.py`,
+  `scripts/feature_check.py` y `scripts/knowledge_catalog.py`.
+- `/patch-free` elimina el placeholder invalido `$MODEL`; `/mcp` corrige a
+  `mcp.timeout` V2 >= 90000 ms.
+- `.opencode/README.md` reescrito (26 agentes, 50 skills, 7 comandos, RuscaDB);
+  guias y specs corregidas (50 skills, 26 agentes, `fail_under = 80`,
+  recursion parcial implementada); `project_config.yaml` `skill_count` 42 -> 50.
+- **Principios universales v4.2.0**: nuevo contrato Go `LBM` (*Less can be
+  more*: la minima que cumple) en N1, taxonomia `ARC` y `base_principles*.md`
+  (52 codigos; presupuesto N1 <=4500 chars respetado); tests de principios y
+  spec `principles-go-adaptation.md` actualizados.
+- Version `11.124.0`.
+
+### Not applied (honest)
+- No se crea skill/comando Go nuevo (duplicaria `base_principles` N1).
+- `/memoria` no persiste feedback por si solo: lo ejecuta el agente al usar
+  una entrada (regla MEM).
+
 ## [11.123] - 2026-12-22
 
 ### Changed

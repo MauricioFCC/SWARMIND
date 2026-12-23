@@ -7,6 +7,21 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.124 — Comandos OpenCode, contexto, memoria y tests)
+
+- **Comandos**: nuevo `/memoria`; `/frontera`, `/dispatch`, `/ver` cablean
+  pstack (`plan.py`, `feature_check.py`, `knowledge_catalog.py`);
+  `/patch-free` sin `$MODEL`; `/mcp` con `mcp.timeout` V2 (90000 ms).
+- **Contrato**: `test_opencode_commands_contract.py` (metadata, paths,
+  snippets, Go CLR/ORT/STD/AUT, docs); `test_bounded_recursion.py` con PBT.
+- **Docs**: `.opencode/README.md` reescrito; guias/specs corregidas
+  (26 agentes, 50 skills, `fail_under = 80`, recursion parcial).
+- **Memoria global**: docs OpenCode ingeridas (3 articulos), feedback `useful`
+  registrado; gaps revisados (1 gap previo ajeno).
+- **Principios v4.2.0**: nuevo codigo `LBM` (Go *Less can be more*: la minima
+  que cumple) en N1/taxonomia ARC; 52 codigos; tests y spec actualizados.
+- **No aplicado**: skill/comando Go nuevo (IDP).
+
 ### Estado 2026-12-22 (Ciclo 11.123 — F3=0 y F5=0)
 
 - **F3 = 0 / F5 = 0**: 44 módulos de test >500LC divididos y todas las

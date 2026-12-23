@@ -3,7 +3,7 @@ description: aplica un patch micro-frugal con beam-patcher (beam-free)
 agent: beam-patcher
 ---
 
-Ejecuta el patch pedido con beam-patcher ($MODEL esta fijado por el agente):
+Ejecuta el patch pedido con beam-patcher (su modelo esta fijado en el agente):
 
 $ARGUMENTS
 

@@ -14,4 +14,5 @@ Reporta los servers MCP del harness adecuados para esa tarea. Evidencia, no supo
    demanda.
 3. Si recomiendas habilitar uno, da el comando exacto (incluye version fijada,
    p. ej. `npx -y <paquete>@<version>`) y recuerda que el arranque stdio en frio
-   necesita `experimental.mcp_timeout` suficiente (el harness fija 90000 ms).
+   necesita `mcp.timeout` V2 (`mcp.timeout.catalog`/`mcp.timeout.execution`)
+   >= 90000 ms (el harness fija 90000 ms).

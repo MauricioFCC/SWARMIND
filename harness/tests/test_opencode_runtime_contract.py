@@ -213,7 +213,9 @@ class TestComandosOpenCode:
         assert _COMMANDS.is_dir(), "falta .opencode/commands/"
         assert list(_COMMANDS.glob("*.md")), ".opencode/commands/ sin comandos"
 
-    @pytest.mark.parametrize("name", ["mcp", "dispatch", "ver"])
+    @pytest.mark.parametrize(
+        "name", ["dispatch", "frontera", "memoria", "mcp", "patch-free", "re", "ver"]
+    )
     def test_comando_esperado_presente(self, name: str) -> None:
         assert (_COMMANDS / f"{name}.md").is_file(), f"falta /{name}"
 

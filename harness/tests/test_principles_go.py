@@ -1,10 +1,10 @@
 """Tests de la adaptación Go → principios universales (spec principles-go-adaptation).
 
 Contrato:
-  - los 4 códigos delta (CLR, ORT, STD, AUT) existen en base y min con su
+  - los 5 códigos delta (CLR, ORT, STD, AUT, LBM) existen en base y min con su
     palabra clave;
-  - la taxonomía sigue siendo biyección exacta con el N1 (51 códigos);
-  - la versión 4.1.0 es idéntica en base/min/full (anti-drift);
+  - la taxonomía sigue siendo biyección exacta con el N1 (52 códigos);
+  - la versión 4.2.0 es idéntica en base/min/full (anti-drift);
   - el presupuesto N1 se respeta (≤60 líneas, ≤4 500 caracteres);
   - la spec documenta el mapeo GO1..GO10 y los no-objetivos.
 
@@ -39,10 +39,11 @@ DELTA_CODES: dict[str, tuple[str, ...]] = {
     "ORT": ("ortogonalidad", "interfaces"),
     "STD": ("stdlib", "dependencia"),
     "AUT": ("mecanico", "deterministas"),
+    "LBM": ("less can be more", "minima"),
 }
 
-EXPECTED_CODES = 51
-EXPECTED_VERSION = "4.1.0"
+EXPECTED_CODES = 52
+EXPECTED_VERSION = "4.2.0"
 N1_MAX_LINES = 60
 N1_MAX_CHARS = 4_500
 
@@ -141,8 +142,8 @@ def test_codes_present_in_base_and_min(code: str) -> None:
             assert keyword in line, f"{path.name}: {code} sin {keyword!r}"
 
 
-def test_n1_count_is_51() -> None:
-    """AC-GO2: el N1 (base y min) tiene 51 códigos exactos y sin duplicados."""
+def test_n1_count_is_52() -> None:
+    """AC-GO2: el N1 (base y min) tiene 52 códigos exactos y sin duplicados."""
     for path in (BASE, MIN):
         codes = n1_codes(_text(path))
         assert len(codes) == EXPECTED_CODES, f"{path.name}: {len(codes)} codigos"
@@ -150,7 +151,7 @@ def test_n1_count_is_51() -> None:
 
 
 def test_taxonomy_is_bijection() -> None:
-    """AC-GO2: la taxonomía mapea exactamente los 51 códigos (sin fantasmas)."""
+    """AC-GO2: la taxonomía mapea exactamente los 52 códigos (sin fantasmas)."""
     text = _text(BASE)
     missing, ghosts = taxonomy_drift(n1_codes(text), taxonomy_map(text))
     assert missing == [], f"codigos N1 sin categoria: {missing}"
@@ -162,7 +163,7 @@ def test_taxonomy_is_bijection() -> None:
 
 
 def test_version_is_synced() -> None:
-    """AC-GO3: base, min y full declaran la misma versión 4.1.0."""
+    """AC-GO3: base, min y full declaran la misma versión 4.2.0."""
     for path in (BASE, MIN, FULL):
         assert _version(_text(path)) == EXPECTED_VERSION, path.name
 
@@ -177,7 +178,7 @@ def test_n1_budget() -> None:
 
 
 def test_spec_documents_go_mapping_and_non_goals() -> None:
-    """AC-GO5: la spec traza GO1..GO10, los 4 códigos y los no-objetivos."""
+    """AC-GO5: la spec traza GO1..GO10, los 5 códigos y los no-objetivos."""
     spec = _text(SPEC)
     for index in range(1, 11):
         assert f"GO{index}" in spec, f"spec sin GO{index}"

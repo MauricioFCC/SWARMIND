@@ -3,7 +3,7 @@ name: base-principles-min
 domain: core
 description: "N1 esencial para sesiones con modelos locales 9B (ctx 16K): principios sin N2/N3. | UPGÂ·NAMÂ·FRS (reglas en base_principles.md)"
 license: MIT
-version: 4.1.0
+version: 4.2.0
 project_agnostic: true
 ---
 
@@ -32,7 +32,7 @@ CEN: Context Engineering | relevancia primero | chunking + progressive disclosur
 BTR: Behavioral Tracing | decision + rationale + confidence | fingerprints por agente
 AGR: guardrails de arquitectura | layers | tamano | imports prohibidos
 SVE: SemVer MAJOR.MINOR.PATCH | changelog | skills y prompts versionados
-UPG: Upgrade Continuo | ultima version estable | investigar antes | migrar si hay alternativa mejor
+UPG: Upgrade Continuo | ultima version estable | investigar antes | migrar si conviene
 NAM: snake_case archivos+vars+funcs | PascalCase clases | UPPER_SNAKE constantes | nombres que se explican solos
 TYP: type hints publicas | PEP 604 X|Y | TypeVar/aliases | sin Any innecesario | mypy --strict
 IMM: frozen dataclasses | NamedTuple | tuple sobre list | copy sobre mutar
@@ -44,7 +44,7 @@ DEM: solo amigos directos | sin chains a.b.c.d | tell dont ask
 EDV: evidencia medible, no preferencia | benchmark -> decidir -> heredar en SSOT -> iterar
 FRS: Frontier Research | web research SIEMPRE | solucion mas avanzada/eficiente/confiable | docs + commit al final
 RSV: Roadmap Sync | cada >=5 refactors leer roadmap + retrospectiva | features de frontera
-FND: Foundation-First | entorno antes que producto | walking skeleton + CI <90s + seguridad ANTES de features
+FND: Foundation-First | entorno antes que producto | walking skeleton + CI <90s + seguridad antes
 SPE: Spec-First | spec ANTES de ejecutar | outcome + exit criteria | sin spec = sin start
 DOM: Mapa de dominio | docs/fdd/dominio.md vivo | entidades + lenguaje ubicuo | DDD si el dominio es complejo
 FIC: Ficha por feature | accion + resultado + objeto | corte vertical + criterios demostrables | estado para retomar
@@ -66,4 +66,5 @@ FST: Fail-Fast tipado | error tipado con cause + contexto | nunca swallow
 AAA: Test AAA | Arrange-Act-Assert | 1 test = 1 criterio | mocks en unit
 ATM: Atomic Changes | 1 commit/PR = 1 preocupacion logica
 AUT: automatiza lo mecanico | formato/lint/migraciones deterministas | no se debate
+LBM: Less can be more | la minima que cumple
 ```

@@ -108,7 +108,7 @@ Key ideas:
 ```text
 harness/            # engine: orchestrator, model_router, memory_rag,
                     # validation, security, observability, reverse_engineering...
-.opencode/          # agents (26), skills (49), commands, core doctrine
+.opencode/          # agents (26), skills (50), commands, core doctrine
 scripts/            # install, publish, propagation, validation, docs tooling
 docs/               # hub + docs/src/es (primary), docs/src/en, specs, research
 harness/tests/      # ~7.7k tests; TDD suite and contract gates

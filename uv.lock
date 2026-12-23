@@ -1833,7 +1833,7 @@ wheels = [
 
 [[package]]
 name = "swarmind-harness"
-version = "11.123.0"
+version = "11.124.0"
 source = { editable = "." }
 dependencies = [
     { name = "networkx" },

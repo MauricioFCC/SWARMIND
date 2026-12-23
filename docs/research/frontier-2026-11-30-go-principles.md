@@ -107,3 +107,12 @@ No hay ruta de datos nueva ni se declara una mejora `O(n²)→O(n)` inexistente.
 `[UNVERIFIED]`: «A Philosophy of Software Design» (Ousterhout) y «Simple Made
 Easy» (Hickey) se citan solo como contexto cultural; no se usan como evidencia
 de una decisión de este ciclo.
+
+## 8. Actualización 2026-12-23 — `LBM` (*Less can be more*)
+
+Se agrega el contrato Go `LBM: Less can be more | la minima que cumple` al N1
+(categoría `ARC`); N1 pasa a **52 códigos** y versión **4.2.0** (minor aditivo,
+idéntica en base/min/full), respetando el presupuesto N1 (<=60 líneas y
+<=4 500 chars; se compactaron `UPG` y `FND` sin perder su intención). Tests:
+`test_principles_go.py` (AC-GO1..6 con `LBM`), `test_principles_fdd.py`
+(biyección 52) y `test_principles_integrity.py` (anti-drift).

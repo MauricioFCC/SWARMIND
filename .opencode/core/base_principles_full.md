@@ -1,7 +1,7 @@
 ﻿---
 name: base-principles-full
 description: Principios universales - SOLO N3 (detalle bajo demanda) con checklists extendidos, mapa de roles y abreviaciones. N1/N2 viven UNA vez en core/base_principles.md (SSOT).
-version: 4.1.0
+version: 4.2.0
 project_agnostic: true
 inherit:
   - core/base_principles.md
@@ -26,7 +26,7 @@ detallados). En runtime se inyecta `.opencode/core/base_principles.md`
 > `ADR-0098` (`CLA`, `VAL`, `FST`, `AAA`, `ATM`). El resto
 > (`RSF`, `IDP`, `POC`, `TKN`, `WFP`, `PBT`, `CEN`, `BTR`, `AGR`, `SVE`,
 > `MCL`, `MKS`, `CMP`, `DEM`, `DOR`, `SPE`, `GATE`, `FAIL`, `SBX`, `RPA`,
-> `CPD`, `ADV`) tiene su detalle N2 en `base_principles.md` (SSOT), sin
+> `CPD`, `ADV`, `LBM`) tiene su detalle N2 en `base_principles.md` (SSOT), sin
 > checklist N3 extendido: consultarlo alli para no duplicar.
 
 ---
