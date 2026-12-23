@@ -10,7 +10,7 @@
   el `coordinator` es `all` y gobierna el fan-out).
 - **50 skills** en `skills/` (`SKILL.md` + `SKILL.min.md`, registro y digest en
   `skills_registry.yaml`; validar con `python scripts/validate_skills.py --strict`).
-- **7 comandos** personalizados en `commands/`.
+- **9 comandos** personalizados en `commands/`.
 - Memoria central en `Memory_Proyects/data` con **RuscaDB** (catalogo
   `knowledge_catalog`, FTS/grafo y feedback de uso).
 - Contexto: `AGENTS.md` global + proyecto, `instructions` de
@@ -23,7 +23,7 @@
 .opencode/
   agents/      # 26 agentes base (coordinator, builder, scientist, guardian, ...)
   skills/      # 50 skills + skills_registry.yaml
-  commands/    # 7 comandos slash (dispatch, frontera, memoria, mcp, patch-free, re, ver)
+  commands/    # 9 comandos slash (dispatch, frontera, map, memoria, mcp, patch-free, re, run, ver)
   core/        # base_principles*.md, fde_principles.md, guardrails, router
   config/      # project_config.yaml, routing_rules.yaml, token_budgets.yaml
   plugins/     # compaction-context.js (OpenCode V2)
@@ -38,6 +38,8 @@
 | `/frontera <tarea>` | Ciclo frontera completo (load -> research -> design -> spec -> TDD -> docs) | `skills/frontier-engineering/` |
 | `/dispatch <tarea>` | Plan de agente + skills + MCP + check VER | `scripts/plan.py`, `scripts/feature_check.py` |
 | `/memoria <consulta>` | Buscar en catalogo global, registrar feedback y revisar gaps | `scripts/knowledge_catalog.py` |
+| `/map <consulta>` | RepoMap de simbolos acotado por tokens | `scripts/swarmind.py map` |
+| `/run <comando>` | Ejecuta comando y comprime su salida | `scripts/swarmind.py run` |
 | `/mcp <tarea>` | Servers MCP recomendados desde la SSOT | `harness/tools_sandbox/mcp_servers.yaml` |
 | `/ver <cambio>` | Verificacion obligatoria con evidencia real | `scripts/feature_check.py`, `validate_skills.py` |
 | `/re <objetivo>` | Ingenieria inversa con evidencia y handoff | `harness.reverse_engineering` |

@@ -11,7 +11,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 COMMANDS = ROOT / ".opencode" / "commands"
 AGENTS = ROOT / ".opencode" / "agents"
-REQUIRED = ("dispatch", "frontera", "memoria", "mcp", "patch-free", "re", "ver")
+REQUIRED = (
+    "dispatch", "frontera", "map", "memoria", "mcp", "patch-free", "re", "run", "ver",
+)
 ALLOWED_KEYS = frozenset({"description", "agent", "model", "subagent", "subtask"})
 PHASE_MARKERS = ("Load", "Research", "Design", "Spec", "TDD", "Docs")
 PATH_RE = re.compile(r"(?<![\w./-])((?:scripts|harness|docs|\.opencode)/[A-Za-z0-9_./-]+)")
@@ -70,6 +72,8 @@ def _expect_snippets() -> dict[str, tuple[str, ...]]:
         "dispatch": ("plan.py", "feature_check.py", "SKILL_TO_AGENT"),
         "ver": ("feature_check.py", "validate_skills.py"),
         "re": ("reverse_engineering", "triage", "skill"),
+        "run": ("swarmind.py run", "--json", "exit"),
+        "map": ("swarmind.py map", "--budget", "RepoMap"),
     }
 
 

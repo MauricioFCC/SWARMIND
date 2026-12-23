@@ -1,3 +1,32 @@
+## [11.125] - 2026-12-23
+
+### Added
+- **Compresor de salida shell** `harness/quality/shell_compress.py` (ANSI,
+  CRLF, JSON minificado, dedupe, clip de lineas, presupuesto de lineas/chars con
+  marca `[TRUNCADO: ...]`, invariante `out <= raw`, `saved_pct`, tokens `//4`)
+  + CLI `swarmind run` (exit passthrough, `--json`) + comando `/run`.
+- **CLI `swarmind map`**: expone `harness.context.repomap.build_repomap` con
+  `--root/--budget/--include-tests/--json` y resumen `files/symbols/kept/tokens`;
+  comando `/map`. Medido en repo: `763 tokens`, `3055 chars` (vs 5.5M chars de
+  fuentes no-test) con `budget=800`; fix BOM UTF-8 en `repomap._read_safe`.
+- **MCP frontera**: `ast-grep` (`uvx ... ast-grep-server`, tools verificadas
+  `dump_syntax_tree`, `test_match_code_rule`, `find_code`, `find_code_by_rule`)
+  y `repomix` (`npx -y repomix --mcp --sandbox`, tools read-only) en
+  `mcp_servers.yaml` (29 servers, deshabilitados por defecto) + mapeos
+  `servers_for_task`/`servers_for_skill` (codebase-comprehension/mcp-toolkit).
+- Tests: `test_shell_compress.py` (unit + PBT), `test_frontier_tools_cli.py`,
+  `test_mcp_frontier_servers.py`; contratos de comandos actualizados a 9
+  comandos y registry MCP a 29 servers.
+- Research/specs: `docs/research/frontier-2026-12-23-tools-tokens.md`,
+  `docs/specs/{shell-output-compressor,repomap-cli,mcp-frontier-servers}.md`.
+- Version `11.125.0`.
+
+### Not applied (honest)
+- `pytest-testmon` no se adopta ahora: nueva dependencia y cautela Python 3.14
+  (`COVERAGE_CORE=ctrace`); se evaluara con `module_test_map` como alternativa.
+- No se instala el binario RTK externo: se implementa el compresor interno con
+  sus invariantes (nunca peor, exit passthrough, presupuesto explicito).
+
 ## [11.124] - 2026-12-23
 
 ### Added

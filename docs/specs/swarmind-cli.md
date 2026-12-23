@@ -24,6 +24,8 @@ tocados y riesgos. Eso consume contexto y aumenta la latencia.
 |---|---|---|
 | `plan "<tarea>"` | `playbooks.render_plan` | playbook + pasos + evidencia |
 | `brief --spec S [--diff]` | `context_brief.build_brief` | contexto acotado (tokens) |
+| `map [--root R] [--budget N] [--json]` | `context.repomap.build_repomap` | mapa de simbolos acotado (ciclo 11.125) |
+| `run [--max-lines N] -- <cmd>` | `quality.shell_compress.compress_output` | comprime salida shell (ciclo 11.125) |
 | `evidence` | `feature_map` | evidencia de features |
 | `audit` | `review_rules` + `cli_contract` | checks y contrato de CLI |
 | `review --spec --diff` | `blind_review` | paquete de revisión ciega |

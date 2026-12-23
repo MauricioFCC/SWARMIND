@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from harness.context.repomap import build_repomap
 from harness.quality.cli_contract import audit_paths as audit_clis
 from harness.quality.cli_contract import render as render_clis
 from harness.quality.context_brief import build_brief, render_brief
@@ -38,6 +39,7 @@ from harness.quality.feature_map import (
 from harness.quality.playbooks import render_plan, select_playbook
 from harness.quality.review_rules import render_findings
 from harness.quality.review_rules import scan_paths as scan_reviews
+from harness.quality.shell_compress import CompressedOutput, compress_output
 from harness.validation.blind_review import build_blind_packet, render_markdown
 
 logger = logging.getLogger(__name__)
@@ -259,6 +261,90 @@ def cmd_test(args: argparse.Namespace, runner: Runner | None = None) -> int:
     return code
 
 
+def _stats_payload(result: CompressedOutput) -> dict[str, object]:
+    """Serializa las metricas de compresion para ``run --json``."""
+    return {
+        "raw_chars": result.raw_chars,
+        "out_chars": result.out_chars,
+        "raw_lines": result.raw_lines,
+        "out_lines": result.out_lines,
+        "saved_pct": result.saved_pct,
+        "estimated_tokens_before": result.estimated_tokens_before,
+        "estimated_tokens_after": result.estimated_tokens_after,
+        "truncated": result.truncated,
+        "kind": result.kind,
+    }
+
+
+def cmd_run(args: argparse.Namespace, runner: Runner | None = None) -> int:
+    """Ejecuta un comando y muestra su salida comprimida (exit passthrough)."""
+    command = list(args.command)
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        print(
+            "WHAT: falta comando | WHY: run necesita un argv | WHERE: swarmind run",
+            file=sys.stderr,
+        )
+        return 2
+    run = runner or _default_runner
+    code, output, ms = run(command, ROOT)
+    result = compress_output(
+        output, max_lines=args.max_lines, max_chars=args.max_chars
+    )
+    if args.json:
+        payload = {
+            "exit": code,
+            "ms": ms,
+            "output": result.text,
+            "stats": _stats_payload(result),
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        if result.text:
+            print(result.text)
+        print(
+            f"[run] exit={code} raw={result.raw_chars} out={result.out_chars} "
+            f"saved={result.saved_pct}% lines={result.raw_lines}->"
+            f"{result.out_lines} tokens={result.estimated_tokens_before}->"
+            f"{result.estimated_tokens_after} ms={ms}",
+            file=sys.stderr,
+        )
+    return code
+
+
+def cmd_map(args: argparse.Namespace, runner: Runner | None = None) -> int:
+    """Genera el RepoMap acotado del repo (o --root)."""
+    del runner
+    root = Path(args.root)
+    if not root.is_dir():
+        print(
+            f"WHAT: root invalido '{root}' | WHY: no existe directorio | "
+            "WHERE: swarmind map",
+            file=sys.stderr,
+        )
+        return 2
+    repomap = build_repomap(
+        root, budget_tokens=args.budget, include_tests=args.include_tests
+    )
+    stats = {
+        "files": repomap.stats.files,
+        "symbols": repomap.stats.symbols,
+        "kept": repomap.stats.kept,
+        "tokens": repomap.stats.tokens,
+    }
+    if args.json:
+        print(json.dumps({"text": repomap.text, "stats": stats}, ensure_ascii=False))
+    else:
+        if repomap.text:
+            print(repomap.text)
+        print(
+            f"# repomap files={stats['files']} symbols={stats['symbols']} "
+            f"kept={stats['kept']} tokens={stats['tokens']}"
+        )
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     """Construye el parser con subcomandos.
 
@@ -305,6 +391,20 @@ def _parser() -> argparse.ArgumentParser:
     test = sub.add_parser("test", help="pytest compacto")
     test.add_argument("targets", nargs="+")
     test.set_defaults(func=cmd_test)
+
+    run = sub.add_parser("run", help="ejecuta comando y comprime salida")
+    run.add_argument("--max-lines", type=int, default=120)
+    run.add_argument("--max-chars", type=int, default=12000)
+    run.add_argument("--json", action="store_true")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    run.set_defaults(func=cmd_run)
+
+    map_cmd = sub.add_parser("map", help="RepoMap con presupuesto de tokens")
+    map_cmd.add_argument("--root", default=".")
+    map_cmd.add_argument("--budget", type=int, default=1000)
+    map_cmd.add_argument("--include-tests", action="store_true")
+    map_cmd.add_argument("--json", action="store_true")
+    map_cmd.set_defaults(func=cmd_map)
     return parser
 
 

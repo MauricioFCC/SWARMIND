@@ -95,7 +95,7 @@ def _read_safe(path: Path) -> str:
         Contenido del archivo, o cadena vacia si no es legible.
     """
     try:
-        return path.read_text(encoding="utf-8", errors="ignore")
+        return path.read_text(encoding="utf-8-sig", errors="ignore")
     except OSError as exc:
         LOGGER.warning("repomap: omitiendo %s: no legible (%s)", path, exc)
         return ""

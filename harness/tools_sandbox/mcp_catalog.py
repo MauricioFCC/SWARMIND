@@ -97,6 +97,14 @@ TASK_SERVER_KEYWORDS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("proyecto", "inter-proyecto", "federado", "compartir conocimiento", "project bridge"),
         ("project_bridge",),
     ),
+    (
+        ("ast-grep", "ast_grep", "estructural", "structural", "ast pattern", "pattern ast"),
+        ("ast-grep",),
+    ),
+    (
+        ("repomix", "empaquet", "pack_codebase", "codebase", "token count", "conteo de tokens"),
+        ("repomix",),
+    ),
 )
 
 
@@ -168,7 +176,7 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
     "productivity": ("notion", "context7"),
     "reasoning": ("sequentialthinking",),
     "utility": ("time", "memory"),
-    "code": ("serena",),
+    "code": ("serena", "ast-grep", "repomix"),
     "interproject": ("project_bridge",),
 }
 
@@ -176,7 +184,7 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
 SKILL_TO_TOOLS: dict[str, tuple[str, ...]] = {
     "reverse-engineering": ("rea", "rc_devtools", "ghidra_mcp", "radare2"),
     "security-audit": ("rea", "radare2", "sentry"),
-    "codebase-comprehension": ("serena", "github", "git"),
+    "codebase-comprehension": ("serena", "ast-grep", "repomix", "github", "git"),
     "devops-infra": ("kubernetes", "sentry"),
     "frontend-uiux": ("playwright", "chrome_devtools"),
     "data-science": ("postgres", "supabase"),
@@ -185,7 +193,10 @@ SKILL_TO_TOOLS: dict[str, tuple[str, ...]] = {
     "science-doc": ("context7", "fetch", "firecrawl", "exa", "tavily"),
     "legal-doc": ("context7", "fetch", "exa"),
     "ads-optimizer": ("firecrawl", "playwright", "exa"),
-    "mcp-toolkit": ("fetch", "time", "sequentialthinking", "context7", "project_bridge"),
+    "mcp-toolkit": (
+        "fetch", "time", "sequentialthinking", "context7", "project_bridge",
+        "ast-grep", "repomix",
+    ),
 }
 
 

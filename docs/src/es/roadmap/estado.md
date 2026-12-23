@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.125 — Herramientas de tokens/rendimiento: run, map y MCP)
+
+- **`swarmind run`**: compresor shell (`shell_compress.py`, never-worse,
+  presupuesto, `--json`) + comando `/run`.
+- **`swarmind map`**: RepoMap acotado (`budget 800` -> 763 tokens, 3055 chars)
+  + comando `/map`; fix BOM UTF-8 en repomap.
+- **MCP**: `ast-grep` y `repomix` (29 servers, disabled, tools verificadas) +
+  mapeos tarea/skill; tests registry/catalogo.
+- **No aplicado**: `pytest-testmon` (dependencia + cautela Python 3.14) y
+  binario RTK externo (se tomo su diseno en el compresor interno).
+
 ### Estado 2026-12-23 (Ciclo 11.124 — Comandos OpenCode, contexto, memoria y tests)
 
 - **Comandos**: nuevo `/memoria`; `/frontera`, `/dispatch`, `/ver` cablean

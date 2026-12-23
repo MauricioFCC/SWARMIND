@@ -73,11 +73,15 @@ Se invocan con `/` en la TUI de OpenCode y reciben la tarea con `$ARGUMENTS`:
 | `/frontera <tarea>` | Ciclo frontera completo: load -> research -> design -> spec -> TDD -> docs |
 | `/dispatch <tarea>` | Plan de agente, skills, MCP y check VER (`scripts/plan.py`) |
 | `/memoria <consulta>` | Busca en el catalogo global, registra feedback y revisa gaps |
+| `/map <consulta>` | Mapa de simbolos del repo acotado por tokens (`swarmind map`) |
+| `/run <comando>` | Ejecuta un comando y comprime su salida (`swarmind run`) |
 | `/mcp <tarea>` | Catalogo de servers MCP recomendados (SSOT `mcp_servers.yaml`) |
 | `/ver <cambio>` | Verificacion obligatoria con evidencia real |
 | `/re <objetivo>` | Ingenieria inversa con evidencia (triaje, brief, hipotesis, handoff) |
 | `/patch-free <instruccion>` | Micro-edicion con `beam-patcher` |
 
+Tambien disponibles en la fachada CLI: `swarmind run -- <cmd>` (comprime la
+salida antes de leerla) y `swarmind map --budget N` (RepoMap acotado).
 Comandos nativos utiles de la consola OpenCode: `@archivo` adjunta contexto,
 `!comando` ejecuta shell en la sesion, `/` lista comandos; `/new`, `/sessions`,
 `/models`, `/agents`, `/undo`, `/redo`, `/editor`, `/btw`.

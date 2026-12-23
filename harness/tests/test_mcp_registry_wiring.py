@@ -48,6 +48,9 @@ _TOOLING_SERVERS = (
 # Servers frontera anexados (2026-10-14): browser/debug, observabilidad, DB/BaaS, cloud browser.
 _FRONTIER_SERVERS = ("chrome_devtools", "sentry", "supabase", "browserbase")
 
+# Servers frontera de tokens/rendimiento (2026-12-23): AST y pack sandbox.
+_FRONTIER_TOOL_SERVERS = ("ast-grep", "repomix")
+
 # Packages reales (substring presente en args) por server.
 _EXPECTED_PACKAGE = {
     "filesystem": "@modelcontextprotocol/server-filesystem",
@@ -57,6 +60,8 @@ _EXPECTED_PACKAGE = {
     "brave_search": "@brave/brave-search-mcp-server",
     "serena": "git+https://github.com/oraios/serena",
     "context7": "@upstash/context7-mcp",
+    "ast-grep": "git+https://github.com/ast-grep/ast-grep-mcp",
+    "repomix": "repomix",
 }
 
 # Tools REALES representativas que DEBEN estar declaradas por server.
@@ -79,6 +84,19 @@ _EXPECTED_TOOLS = {
         "get_current_config",
     },
     "context7": {"resolve-library-id", "query-docs"},
+    "ast-grep": {
+        "dump_syntax_tree",
+        "test_match_code_rule",
+        "find_code",
+        "find_code_by_rule",
+    },
+    "repomix": {
+        "pack_codebase",
+        "read_repomix_output",
+        "grep_repomix_output",
+        "file_system_read_file",
+        "file_system_read_directory",
+    },
 }
 
 # Tools INVENTADAS del cableado previo que NO deben reaparecer.
@@ -101,14 +119,14 @@ class TestRegistryLoads:
         """load_servers registra todos los servers del registry."""
         for name in (
             *_OFFICIAL_SERVERS, *_RE_SERVERS, *_TOOLING_SERVERS,
-            *_FRONTIER_SERVERS, *_COMPREHENSION_SERVERS,
+            *_FRONTIER_SERVERS, *_COMPREHENSION_SERVERS, *_FRONTIER_TOOL_SERVERS,
         ):
             assert name in manager._servers, f"falta server '{name}'"
 
     def test_load_returns_all_servers(self, manager: MCPManager) -> None:
-        """El registry cableado completo declara exactamente 27 servers."""
-        assert len(manager._servers) == 27, (
-            f"esperados 27 servers, hay {len(manager._servers)}: "
+        """El registry cableado completo declara exactamente 29 servers."""
+        assert len(manager._servers) == 29, (
+            f"esperados 29 servers, hay {len(manager._servers)}: "
             f"{sorted(manager._servers)}"
         )
 
@@ -240,6 +258,30 @@ class TestComprehensionServersWiring:
         assert "query-docs" in tools
         assert "resolve-library-id" in tools
         assert "get-library-docs" not in tools
+
+
+class TestFrontierToolServers:
+    """ast-grep y repomix (tokens/rendimiento) quedan cableados stdio."""
+
+    @pytest.mark.parametrize("name", _FRONTIER_TOOL_SERVERS)
+    def test_stdio_command_args_tools(self, manager: MCPManager, name: str) -> None:
+        """Transporte stdio, command/args/tools no vacios y deshabilitado."""
+        cfg = manager._servers[name]
+        assert cfg.is_stdio() is True
+        assert cfg.command.strip() and cfg.args and cfg.tools
+        assert cfg.enabled is False
+
+    @pytest.mark.parametrize("name", _FRONTIER_TOOL_SERVERS)
+    def test_package_and_tools_reales(self, manager: MCPManager, name: str) -> None:
+        """El package verificado y las tools reales estan declaradas."""
+        cfg = manager._servers[name]
+        assert _EXPECTED_PACKAGE[name] in cfg.args
+        assert _EXPECTED_TOOLS[name] <= set(cfg.tools)
+
+    def test_install_hint_documenta_runtime(self, manager: MCPManager) -> None:
+        """Cada server nuevo documenta su runtime en install_hint."""
+        for name in _FRONTIER_TOOL_SERVERS:
+            assert manager._servers[name].install_hint.strip()
 
 
 class TestRequiredEnv:
