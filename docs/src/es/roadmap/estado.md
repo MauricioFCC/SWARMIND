@@ -7,6 +7,19 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.128 — Mutacion memory_rag: umbral 0.49 y tests asesinos)
+
+- **Umbral `memory_rag` 0.48 → 0.49**: alineado al baseline real medido
+  (ronda 1: 49.08 %) en `scripts/mutation_scope.py` y su test.
+- **Tests asesinos**: `test_memory_rag_mutation_killers.py` +
+  `test_semantic_cache_mutation_killers.py` (30 tests) cubren defaults y ramas
+  de `recording.py`, `knowledge_graph.py` y `semantic_cache/core.py`.
+- **Evidencia scopeada**: `knowledge_graph.py` 52/90 → **61/90 (67.8 %)** de
+  mutantes AST muertos.
+- **Pendiente honesto**: campaña AST completa (5555 mutantes, 156 archivos) no
+  ejecutada por coste de arranque de pytest por mutante en Windows; meta 70 %
+  no alcanzada.
+
 ### Estado 2026-12-23 (Ciclo 11.127 — Cobertura total de modulos, testmon opt-in y RTK)
 
 - **module_test_map**: 34 modulos pendientes cubiertos (160 tests nuevos);

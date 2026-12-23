@@ -98,3 +98,23 @@ adoptado (tracer Python 3.14).
 - Los 34 modulos del baseline `module_test_map` reciben tests reales y el
   baseline queda vacio; `test_adr_structure` deja de tener xfail local al
   normalizar los titulos `# ADR-` de los ADR heredados.
+
+## 7. Seguimiento 11.128 - Mutacion memory_rag (hipotesis y evidencia)
+
+- **Poblacion actual**: 5555 mutantes AST en 156 archivos mutables de
+  `harness/memory_rag` (el censo previo de 6056 cambio con los refactors).
+- **H1 (campaña completa Windows)**: ejecutar 5555 mutantes con pytest por
+  mutante cuesta ~2-4 s de arranque en Windows; con 8 workers se midieron
+  timeouts de 15-25 s que el runner contabiliza como `killed`, inflando el
+  score. Descartada como medicion valida en esta maquina; se requiere CI/WSL.
+- **H2 (alinear umbral al baseline real)**: el baseline ya ratcheteado en
+  `scripts/mutation_baseline.json` es 0.49 (ronda 1: 49.08 %, 8067 muertos)
+  mientras `MUTATION_THRESHOLDS` seguia en 0.48. Se alinea a 0.49.
+- **H3 (tests asesinos dirigidos)**: 30 tests nuevos pinchan defaults de firma
+  y ramas de `recording.py`, `knowledge_graph.py` y `semantic_cache/core.py`.
+  Medicion AST scopeada con 4 workers: `knowledge_graph.py` pasa de 52/90
+  (57.8 %) a **61/90 (67.8 %)**. En `recording.py` y `semantic_cache/core.py`
+  la medicion quedo contaminada por timeouts bajo carga del host; no se
+  reporta score de esos dos modulos.
+- **No aplicado honestamente**: campaña completa y meta 70 % siguen pendientes;
+  `docs/specs/tdd-mutation-gate.md` documenta el estado.

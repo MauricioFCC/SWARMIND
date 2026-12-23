@@ -1,3 +1,24 @@
+## [11.128] - 2026-12-23
+
+### Changed
+- **Umbral de mutación `memory_rag` 0.48 → 0.49**: alineado con la medición
+  real ya ratcheteada en `scripts/mutation_baseline.json` (ronda 1: 49.08 %,
+  8067 muertos); `scripts/mutation_scope.py` y `test_mutation_scope.py`
+  actualizados. La meta del 70 % sigue documentada como objetivo de maduración.
+- **Tests asesinos de mutantes** en `test_memory_rag_mutation_killers.py` y
+  `test_semantic_cache_mutation_killers.py` (30 tests): defaults de firmas y
+  ramas de `agent_kpi_tracker/recording.py`, `knowledge_graph.py` y
+  `semantic_cache/core.py` (fail-closed, versión, roles, expiración, sweeper,
+  invalidación). Medición AST scopeada de `knowledge_graph.py`: **52/90 →
+  61/90 (67.8 %)**.
+- Version `11.128.0`.
+
+### Not applied (honest)
+- La campaña AST completa de `memory_rag` (5555 mutantes, 156 archivos) sigue
+  sin ejecutarse: el arranque de pytest por mutante cuesta ~2-4 s en Windows y
+  los intentos con workers paralelos provocaron timeouts que inflarian el
+  score. No se declara alcanzada la meta del 70 %.
+
 ## [11.127] - 2026-12-23
 
 ### Added

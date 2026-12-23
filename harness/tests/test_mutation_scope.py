@@ -30,7 +30,7 @@ class TestPackageMapping:
         [
             ("harness/kernel", 0.90),
             ("harness/domain", 0.75),
-            ("harness/memory_rag", 0.48),
+            ("harness/memory_rag", 0.49),
             ("harness", 0.40),
         ],
     )

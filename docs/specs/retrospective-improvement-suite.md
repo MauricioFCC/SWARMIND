@@ -239,8 +239,8 @@ tocadas (`git diff`) y auditar relevancia periódicamente; conservar
   73 killed, 4 survived, score 94.81% >= 90%**; segunda corrida con caché:
   `reused=77 new=0 stale=0`, mismo score, ~12.8 s vs ~80.5 s.
 - **AC-MUT4 honesto**: `harness/kernel` 0.90, `harness/domain` 0.75 y
-  `memory_rag` 0.48 (baseline real medido de 48.4%; el 70% del spec sigue
-  siendo la meta de maduración y no se finge alcanzado), resto 0.40.
+  `memory_rag` 0.49 (primera medición 48.4%, ronda 1 49.08%; el 70% del spec
+  sigue siendo la meta de maduración y no se finge alcanzado), resto 0.40.
 - `scripts/mutation_scope.py` se conserva para `--dry-run`/config de mutmut
   (CI Ubuntu y workflow semanal); `harness/domain` no tiene aún fuentes
   mutables propias (solo Protocols), por lo que su umbral queda declarado.
@@ -320,9 +320,10 @@ con tests de contrato antes de mover código. Orden propuesto:
   pasa a `{break:0, continue:0, pass:0, return_none:0}`.
 - **Límites honestos**: siguen existiendo 871 funciones >30LC (F5) y 64
   módulos >500LC (F3) de deuda legacy fuera del alcance de SP-18; el umbral
-  de mutación de `memory_rag` sigue en 0.48 (campaña completa de 6056
-  mutantes AST no ejecutada en este ciclo; no se declara alcanzada la meta
-  del 70%).
+  de mutación de `memory_rag` se alineó a **0.49** con el baseline real
+  medido (ronda 1: 49.08%). La población AST actual mide 5555 mutantes en 156
+  archivos; la campaña completa no se ejecutó (el arranque de pytest por
+  mutante cuesta ~2-4 s en Windows) y la meta del 70% no se declara alcanzada.
 
 ## 8. SP-19 — Salud con estado `unknown` (sin datos ≠ fallo) (IMPLEMENTADA, 11.118)
 
