@@ -494,7 +494,7 @@ harness/
 > **fuente unica de verdad** del cerebro (agents, skills, core, registry). Se
 > sincroniza automaticamente al global `~/.config/opencode/` en **cada commit**
 > (pre-commit hook → `scripts/sync_opencode_global.py`) y se propaga como
-> **mirror local** completo a todos los proyectos de <workspace>
+> **mirror local** completo a todos los proyectos de DEV-SPACE
 > (`scripts/deploy_all.py`, preservando la config propia de cada uno). Guia
 > completa: [Opcion A — SSOT Global OpenCode](opcion-a-ssot-global.md).
 
@@ -570,7 +570,7 @@ compendio = wt.debate("Disenar una API innovadora", creative_mode=True)
 | `python scripts/swarmind.py run -- <cmd>` | Ejecuta y comprime la salida |
 | `python scripts/swarmind.py test --changed` | Solo tests afectados por cambios locales |
 | `python scripts/validate_skills.py --strict` | Valida skills, registry y referencias |
-| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (20) |
+| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (21) |
 | `python scripts/publish.py` | Push + sync global OpenCode + verificación |
 
 ### Comandos slash de OpenCode

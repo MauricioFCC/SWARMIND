@@ -8,6 +8,16 @@ Metricas y estadisticas de proveedores (mixin de funciones).
 
 Retorna estadisticas completas de todos los proveedores.
 
+**Retorna:** Diccionario con metricas por proveedor, incluyendo estado,
+
+**Retorna:** latencias, costos, tasas de error y conteo de requests.
+
 ### `get\_provider\_stats(self, name: str) -> dict[str, Any] \| None`
 
 Retorna estadisticas detalladas de un proveedor especifico.
+
+**Parámetros:**
+
+- `name`: Nombre del proveedor.
+
+**Retorna:** Diccionario con metricas del proveedor o None si no existe.

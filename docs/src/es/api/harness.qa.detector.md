@@ -27,3 +27,13 @@ Ejecuta escaneo completo de anomalias sobre resultados.
 ### `scan\_trazas(trazas: list[str]) -> AnomalyReport`
 
 Analiza trazas de ejecucion en busca de patrones anomalos.
+
+**Parámetros:**
+
+- `trazas`: Lista de lineas de traza o log.
+
+**Retorna:** AnomalyReport con hallazgos sobre las trazas.
+
+**Lanza:**
+
+- `TypeError`: Si trazas no es una lista.

@@ -19,3 +19,10 @@ Reporte del probe anti-colision.
 ### `probe\_collisions(cases: list[CollisionCase], router\_fn: Callable[[str], str]) -> ProbeReport`
 
 Ejecuta el shadow test sobre los casos.
+
+**Parámetros:**
+
+- `cases`: Casos discriminantes.
+- `router\_fn`: (query) -> skill ruteado.
+
+**Retorna:** ProbeReport con misroutes (vacio = sin colision).

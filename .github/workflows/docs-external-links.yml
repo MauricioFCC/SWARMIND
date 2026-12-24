@@ -1,0 +1,26 @@
+name: External docs links
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  external-links:
+    name: Check external documentation links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Validate external URLs (weekly, non-blocking for PR)
+        run: |
+          python scripts/check_docs_links.py \
+            --external --external-timeout 10 --external-workers 8

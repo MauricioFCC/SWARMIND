@@ -12,6 +12,12 @@ Agrega UNA linea JSON al journal append-only (crea padres).
 
 Violaciones de monotonicidad/reversion en el journal (lista vacia = OK).
 
+**Parámetros:**
+
+- `log\_path`: Ruta del journal JSONL append-only.
+
+**Retorna:** Descripciones de violacion; vacio si el historial es monotono.
+
 ### `max\_seen\_version(log\_path: Path) -> tuple[int, ...]`
 
 Cota historica maxima (ADR-0010 max\_seen) derivada del journal.

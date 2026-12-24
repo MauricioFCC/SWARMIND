@@ -22,7 +22,7 @@ archivo es solo la referencia rápida del paquete `harness/`.
 - **Python 3.12+** y `uv` (o pip).
 - **RuscaDB** (motor nativo): la DLL se instala con `python scripts/install.py`
   o se compila con `cargo build -p ruscadb-ffi` (ver README raíz).
-- Los gates se ejecutan con `python scripts/xtask.py check` (20 gates).
+- Los gates se ejecutan con `python scripts/xtask.py check` (21 gates).
 
 ## Estructura (resumen)
 
@@ -47,7 +47,7 @@ python scripts/swarmind.py map "<consulta>"      # mapa de simbolos acotado
 python scripts/swarmind.py run -- <cmd>         # salida comprimida
 python scripts/swarmind.py test --changed       # solo tests afectados
 python scripts/swarmind.py test harness/tests/test_x.py
-python scripts/xtask.py check --skip tests      # 20 gates estaticos
+python scripts/xtask.py check --skip tests      # 21 gates estaticos
 python scripts/publish.py                       # push + sync global
 ```
 

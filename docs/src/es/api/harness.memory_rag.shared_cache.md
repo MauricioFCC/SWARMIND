@@ -20,14 +20,34 @@ Cache semantico compartido entre agentes con thread-safety.
 
 Busca un resultado en cache por similitud semantica.
 
+**Parámetros:**
+
+- `text`: Texto de consulta.
+- `agent\_id`: ID del agente que consulta (para metricas).
+
+**Retorna:** Resultado cacheado o None si no hay match.
+
 ### `set(text: str, result: str, model: str, agent\_id: str = '') -> str`
 
 Almacena un resultado en cache.
+
+**Parámetros:**
+
+- `text`: Texto de consulta.
+- `result`: Resultado a cachear.
+- `model`: Modelo que genero el resultado.
+- `agent\_id`: ID del agente que almacena.
+
+**Retorna:** Key de la entrada creada.
 
 ### `get\_stats() -> CacheStats`
 
 Retorna estadisticas del cache.
 
+**Retorna:** CacheStats con metricas actuales.
+
 ### `clear() -> int`
 
 Limpia todo el cache.
+
+**Retorna:** Numero de entradas eliminadas.

@@ -11,3 +11,5 @@ Resultado inmutable de la validacion de un skill.
 ### `summary() -> str`
 
 Devuelve una linea legible con el estado del skill.
+
+**Retorna:** Linea del estilo ``[valid] nombre (ruta) errors=N warnings=M``.

@@ -12,9 +12,21 @@ Adaptador para exportar agentes Swarmind a Cursor IDE.
 
 Exporta agentes Swarmind a .cursor/agents/.
 
+**Parámetros:**
+
+- `dry\_run`: Si es True, solo simula la operacion.
+
+**Retorna:** ExportResult con el resultado.
+
 ### `export\_skills(dry\_run: bool = False) -> ExportResult`
 
 Exporta skills Swarmind a .cursor/skills/.
+
+**Parámetros:**
+
+- `dry\_run`: Si es True, solo simula la operacion.
+
+**Retorna:** ExportResult con el resultado.
 
 ### `export\_config(dry\_run: bool = False) -> ExportResult`
 

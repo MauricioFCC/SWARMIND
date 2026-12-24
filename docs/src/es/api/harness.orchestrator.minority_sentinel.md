@@ -16,6 +16,18 @@ Meta-clasificador que revierte la mayoria hacia la minoria mas fuerte.
 
 Fraccion de apoyo del grupo mayoritario (mayoria exacta).
 
+**Parámetros:**
+
+- `answers`: Respuestas individuales. Vacio -> 0.0.
+
+**Retorna:** Fraccion en [0, 1] del grupo mayoritario.
+
 ### `review(majority\_answer: str, all\_answers: list[str], \*, override\_signal: bool \| None = None) -> SentinelVerdict`
 
 Revisa la mayoria y decide si revertirla hacia la minoria.
+
+**Retorna:** SentinelVerdict con reversion, minoria, razon y confianza.
+
+**Lanza:**
+
+- `ValueError`: Si los votos son invalidos (WHAT+WHY+WHERE).

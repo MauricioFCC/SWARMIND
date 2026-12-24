@@ -11,3 +11,9 @@ Agregado del replay offline.
 ### `dream\_replay(traces: list[dict[str, Any]]) -> ReplaySummary`
 
 Compara salidas viejas vs nuevas sin ejecutar modelos.
+
+**Parámetros:**
+
+- `traces`: Lista de {id, input, old\_output, new\_output}.
+
+**Retorna:** ReplaySummary con conteos.

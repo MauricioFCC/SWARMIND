@@ -11,3 +11,5 @@ A section of the context window.
 ### `truncate\_to\_budget() -> bool`
 
 Trunca contenido al presupuesto.
+
+**Retorna:** True si se trunco algo.

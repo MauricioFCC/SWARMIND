@@ -15,3 +15,7 @@ Familia a probar: cobertura primero, despues UCB (empate -> orden).
 ### `record(arm: str, won: bool) -> None`
 
 Registra el resultado binario de una tirada de ``arm``.
+
+**Lanza:**
+
+- `KeyError`: Si la familia no pertenece a la poblacion.

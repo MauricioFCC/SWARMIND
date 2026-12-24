@@ -97,7 +97,7 @@ python scripts/validate_skills.py --strict
 ```
 
 - `pytest harness/tests` ejecuta la suite local (~8.8k tests).
-- `xtask check --skip tests` ejecuta los 20 gates estáticos.
+- `xtask check --skip tests` ejecuta los 21 gates estáticos.
 - `swarmind doctor` resume salud de entorno, wiring y canary.
 
 ## 7. Comandos frecuentes

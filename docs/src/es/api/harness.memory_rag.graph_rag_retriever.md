@@ -11,3 +11,14 @@ Recuperador de doble nivel (local BM25 + expansion por grafo).
 ### `retrieve(query: str, top\_k: int = 5) -> list[dict[str, Any]]`
 
 Recupera documentos fusionando nivel local y expansion de grafo.
+
+**Parámetros:**
+
+- `query`: Consulta en lenguaje natural.
+- `top\_k`: Numero maximo de resultados.
+
+**Retorna:** Lista de ``{id, text, metadata, score, local\_rank, graph\_rank}``
+
+**Retorna:** ordenada por score RRF descendente. Los documentos solo locales
+
+**Retorna:** tienen ``graph\_rank = 0`` y viceversa.

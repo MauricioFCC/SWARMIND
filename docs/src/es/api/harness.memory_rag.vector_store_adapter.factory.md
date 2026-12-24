@@ -7,3 +7,14 @@ Factory de adaptadores para el paquete ``vector\_store\_adapter``.
 ### `create\_vector\_store(backend: str = 'lancedb', \*\*kwargs: Any) -> VectorStoreAdapter`
 
 Factory method para crear instancias de adaptadores vectoriales.
+
+**Parámetros:**
+
+- `backend`: Nombre del backend ('lancedb', 'chroma', 'qdrant').
+- `\*\*kwargs`: Argumentos especificos del adaptador (ej: db\_path, host, port).
+
+**Retorna:** Instancia de VectorStoreAdapter configurada.
+
+**Lanza:**
+
+- `ValueError`: Si el backend no es soportado.

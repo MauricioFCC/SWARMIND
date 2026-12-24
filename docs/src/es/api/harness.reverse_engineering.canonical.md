@@ -8,6 +8,16 @@ JSON canónico (RFC 8785 simplificado) y digests SHA-256.
 
 Serializa ``value`` a JSON canónico (claves ordenadas, sin espacios).
 
+**Parámetros:**
+
+- `value`: Valor JSON-compatible (dict, list, str, int, float, bool, None).
+
+**Retorna:** Texto JSON canónico.
+
+**Lanza:**
+
+- `ValueError`: Si el valor no es JSON-compatible o contiene NaN/Infinito.
+
 ### `sha256\_hex(data: bytes) -> str`
 
 Devuelve el SHA-256 en hexadecimal minúsculas de ``data``.

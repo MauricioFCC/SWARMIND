@@ -16,6 +16,14 @@ Ejecuta un ciclo completo del sandbox.
 
 Bucle autonomo completo hasta exito o escalacion.
 
+**Retorna:** Tupla (exito, ultimo resultado); True si los tests pasaron.
+
 ### `get\_status(task\_id: str) -> dict[str, Any]`
 
 Retorna el estado actual del sandbox para una tarea.
+
+**Parámetros:**
+
+- `task\_id`: ID de la tarea.
+
+**Retorna:** Dict con: error\_count, circuit\_breaker\_open, ultimo\_mensaje.

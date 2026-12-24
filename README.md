@@ -76,7 +76,7 @@ global propagation and troubleshooting.
 | `python scripts/swarmind.py map "<query>"` | Token-bounded repository symbol map |
 | `python scripts/swarmind.py run -- <cmd>` | Run a command and compress its output |
 | `python scripts/swarmind.py test --changed` | Run only tests affected by local changes |
-| `python scripts/xtask.py check --skip tests` | All static quality gates (20 gates) |
+| `python scripts/xtask.py check --skip tests` | All static quality gates (21 gates) |
 | `python scripts/publish.py` | Push + sync global OpenCode + verify no drift |
 
 Slash commands for OpenCode (`/frontera`, `/dispatch`, `/memoria`, `/map`,

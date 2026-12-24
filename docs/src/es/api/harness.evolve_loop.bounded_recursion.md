@@ -23,3 +23,9 @@ Controlador de recursion acotada con early-stopping.
 ### `run(initial: Any = None) -> dict[str, Any]`
 
 Ejecuta la recursion acotada.
+
+**Parámetros:**
+
+- `initial`: Estado inicial pasado a score\_fn en depth 0.
+
+**Retorna:** Dict con best\_score, best\_depth, history, stopped\_reason.

@@ -12,6 +12,10 @@ Ventana deslizante thread-safe con resumen por percentiles.
 
 Registra una muestra en milisegundos.
 
+**Parámetros:**
+
+- `ms`: Duracion medida en milisegundos.
+
 ### `count() -> int`
 
 Numero de muestras retenidas en la ventana.
@@ -19,3 +23,7 @@ Numero de muestras retenidas en la ventana.
 ### `stats() -> dict[str, float \| int]`
 
 Resumen de la ventana actual.
+
+**Retorna:** ``{count, mean, p50, p95, p99, max}``; latencias en milisegundos
+
+**Retorna:** y ceros cuando la ventana esta vacia.

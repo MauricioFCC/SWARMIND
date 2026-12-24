@@ -100,6 +100,10 @@ Reescribe la nota de handoff.
 
 Persiste ``state.json`` y los Markdown de forma atómica.
 
+**Parámetros:**
+
+- `project\_dir`: Raíz del proyecto; se crea ``investigation/`` dentro.
+
 ### `load(project\_dir: Path) -> Investigation`
 
 Carga ``state.json`` (investigación vacía si no existe).

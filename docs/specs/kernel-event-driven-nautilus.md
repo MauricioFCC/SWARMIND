@@ -89,7 +89,7 @@ el proceso. Para supervisión I/O se necesita `'unwind'` y para el kernel `'abor
 - [docs.nautilustrader.io/concepts/message_bus](https://nautilustrader.io/docs/latest/concepts/message_bus/)
 - [docs.nautilustrader.io/concepts/event_sourcing](https://nautilustrader.io/docs/latest/concepts/event_sourcing/)
 - [docs.nautilustrader.io/concepts/dst](https://nautilustrader.io/docs/latest/concepts/dst/)
-- [docs.rs/ractor-supervisor](https://docs.rs/ractor-supervisor/latest/ractor_supervisor/supervisor.rs.html)
+- [docs.rs/ractor-supervisor](https://docs.rs/ractor-supervisor/latest/ractor_supervisor/)
 - [docs.rs/kameo/supervision](https://docs.rs/kameo/latest/kameo/supervision/index.html)
 - [github.com/actix/actix master/src/mailbox.rs](https://raw.githubusercontent.com/actix/actix/master/actix/src/mailbox.rs)
 - [lambdaclass/spawned README](https://raw.githubusercontent.com/lambdaclass/spawned/main/README.md)

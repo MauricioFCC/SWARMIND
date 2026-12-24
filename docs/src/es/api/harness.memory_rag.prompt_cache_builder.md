@@ -20,9 +20,24 @@ Construye un prompt optimizado para cache de proveedores LLM.
 
 Build cache-optimized chat messages for chat-style APIs.
 
+**Parámetros:**
+
+- `system\_content`: System prompt content.
+- `messages`: List of {"role": ..., "content": ...} messages.
+- `cache\_system`: Whether to mark system message as cacheable.
+
+**Retorna:** Messages list with cache markers.
+
 ### `estimate\_cache\_savings(prompt: str, num\_calls: int = 100) -> dict[str, Any]`
 
 Estima el ahorro de tokens al usar prompt caching.
+
+**Parámetros:**
+
+- `prompt`: Prompt completo a analizar.
+- `num\_calls`: Numero de llamadas a simular.
+
+**Retorna:** Diccionario con las estimaciones de ahorro.
 
 ### `optimize\_for\_caching(prompt: str) -> str`
 

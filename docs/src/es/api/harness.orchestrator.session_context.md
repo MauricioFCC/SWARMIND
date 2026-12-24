@@ -20,6 +20,13 @@ Manages session state across user messages.
 
 Get existing session for this message or create a new one.
 
+**Parámetros:**
+
+- `message`: The user message.
+- `plan`: The TaskPlan (may be None for continuation messages).
+
+**Retorna:** SessionState for this session.
+
 ### `get\_session(session\_id: str) -> SessionState \| None`
 
 Get a session by ID.
@@ -31,6 +38,14 @@ Get the most recent active session.
 ### `mark\_subtask\_done(session: SessionState, subtask\_id: str, result: str = '') -> bool`
 
 Mark a subtask as completed with its result.
+
+**Parámetros:**
+
+- `session`: The session state.
+- `subtask\_id`: The subtask ID to mark done.
+- `result`: The result/artifact from the subtask.
+
+**Retorna:** True if the subtask was found and marked.
 
 ### `add\_message(session: SessionState, role: str, content: str) -> None`
 

@@ -12,9 +12,27 @@ Recolector de Golden Signals LLM.
 
 Registra una llamada LLM con sus métricas.
 
+**Parámetros:**
+
+- `latency\_ms`: latencia total de la llamada en ms.
+- `ttft\_ms`: time-to-first-token en ms.
+- `input\_tokens`: tokens de input enviados.
+- `output\_tokens`: tokens de output generados.
+- `cache\_read\_tokens`: tokens de input servidos desde cache (0 si no
+hay soporte o si el cache se invalidó silenciosamente).
+- `status`: "success" \| "error" \| "timeout" \| "rate\_limited".
+- `level`: nivel de orquestación (para desglose por nivel).
+- `agent`: nombre del agente (para desglose por agente).
+
 ### `percentiles(key: str = 'latency\_ms') -> dict`
 
 Calcula percentiles por nearest-rank para una métrica.
+
+**Parámetros:**
+
+- `key`: nombre del atributo a agregar ("latency\_ms" \| "ttft\_ms").
+
+**Retorna:** Dict con p50/p95/p99/max/mean/count. Ceros si no hay muestras.
 
 ### `total\_tokens() -> int`
 
@@ -51,3 +69,5 @@ Cantidad de requests no exitosas.
 ### `snapshot() -> dict`
 
 Export JSON-ready con todas las métricas agregadas.
+
+**Retorna:** Dict plano apto para dashboards (TelemetryTracker.export\_summary).

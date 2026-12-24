@@ -12,6 +12,10 @@ Adaptador vectorial portable con backend sqlite-vec o fallback Python puro.
 
 Inicializa la conexion SQLite y schema interno.
 
+**Lanza:**
+
+- `SQLiteVecError`: Si no se puede abrir la base de datos.
+
 ### `close() -> None`
 
 Cierra la conexion SQLite de forma segura.

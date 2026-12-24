@@ -11,3 +11,9 @@ Decomposes user messages into structured execution plans (DAG).
 ### `decompose(message: str) -> TaskPlan`
 
 Decompose a user message into a structured TaskPlan.
+
+**Parámetros:**
+
+- `message`: The user's request/message.
+
+**Retorna:** A TaskPlan with subtasks organized for DAG execution.

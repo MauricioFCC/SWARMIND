@@ -20,6 +20,12 @@ Vista serializable (para CLI/JSON).
 
 Construye el informe de capacidades.
 
+**Parámetros:**
+
+- `dll`: Mapa símbolo->disponible (DI/tests); ``None`` consulta la DLL real.
+
+**Retorna:** ``CapabilityReport`` con features y faltantes.
+
 ### `recommendations(report: CapabilityReport) -> list[str]`
 
 Recomendaciones legibles según los símbolos faltantes.

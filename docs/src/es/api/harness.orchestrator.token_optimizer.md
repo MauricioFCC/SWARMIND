@@ -12,6 +12,15 @@ Formatos de salida estructurada.
 
 Generar prompt con formato de salida estructurada.
 
+**Parámetros:**
+
+- `instruction`: Instruccion para el agente.
+- `schema`: Schema JSON para validacion de salida.
+- `format`: Formato de salida (JSON\_SCHEMA recomendado).
+- `max\_tokens`: Maximo de tokens de respuesta.
+
+**Retorna:** Prompt optimizado para ahorro de tokens.
+
 ## `PipelineTask`
 
 Tarea en un pipeline DAG.
@@ -24,9 +33,21 @@ Schedule de ejecucion paralela.
 
 Construir schedule de ejecucion paralela desde un DAG de tareas.
 
+**Parámetros:**
+
+- `tasks`: Lista de tareas con dependencias.
+
+**Retorna:** Schedule con niveles de ejecucion paralela.
+
 ### `estimate\_speedup(schedule: PipelineSchedule) -> float`
 
 Estimar speedup del schedule paralelo vs secuencial.
+
+**Parámetros:**
+
+- `schedule`: Schedule del pipeline.
+
+**Retorna:** Factor de speedup estimado.
 
 ## `AgentBudget`
 
@@ -40,9 +61,24 @@ Gestion de presupuesto de tokens por agente.
 
 Registrar agente con presupuesto proporcional a su peso.
 
+**Parámetros:**
+
+- `agent`: Nombre del agente.
+- `weight`: Peso relativo (1.0 = default).
+- `priority`: Prioridad.
+
+**Retorna:** AgentBudget creado.
+
 ### `spend(agent: str, tokens: int) -> bool`
 
 Gastar tokens de un agente.
+
+**Parámetros:**
+
+- `agent`: Nombre del agente.
+- `tokens`: Tokens a gastar.
+
+**Retorna:** True si hay presupuesto suficiente, False si no.
 
 ### `get\_stats() -> dict[str, Any]`
 

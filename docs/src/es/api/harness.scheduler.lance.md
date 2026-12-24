@@ -12,9 +12,21 @@ Job scheduler with YAML persistence and optional LanceDB logging.
 
 Add a new scheduled job.
 
+**Parámetros:**
+
+- `name`: Unique job name.
+- `trigger`: One of ``"cron"``, ``"interval"``, ``"once"``.
+- `trigger\_value`: Depends on \*trigger\* type.
+- `command`: The task to run.
+- `max\_retries`: Max retry attempts (default 5).
+
+**Retorna:** The newly created :class:`ScheduledJob`.
+
 ### `remove\_job(name: str) -> bool`
 
 Remove a job by name.
+
+**Retorna:** ``True`` if the job was found and removed.
 
 ### `list\_jobs() -> list[ScheduledJob]`
 

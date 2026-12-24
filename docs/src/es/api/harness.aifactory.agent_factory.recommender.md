@@ -11,3 +11,10 @@ Motor de recomendacion de plantillas por keywords (QueryAnalysis).
 ### `recommend(task: str, registry: AgentTemplateRegistry) -> AgentTemplate`
 
 Recomienda el template mas similar a la tarea.
+
+**Parámetros:**
+
+- `task`: Descripcion de la tarea del usuario.
+- `registry`: Catalogo de plantillas a consultar.
+
+**Retorna:** AgentTemplate recomendado (o fallback si no hay coincidencias).

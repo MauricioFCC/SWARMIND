@@ -1,3 +1,29 @@
+## [11.131] - 2026-12-23
+
+### Added
+- **`gen_docs_api.py --check`**: compara los `.md` esperados contra disco sin
+  escribir (falta/desactualizado/obsoleto); exit 0 sin drift, 1 con drift, 2
+  error; gate `docs-api` en `xtask` (21 gates). `--dry-run` valida el paquete
+  sin mutar. Render con parser Griffe automático: Args/Returns/Raises y
+  métodos de clase ya aparecen en la API generada.
+- **Enlaces externos en CI**: `check_docs_links.py --external` (HEAD→GET,
+  timeout, workers, fetcher inyectable; 4xx transitorios/bloqueos anti-bot y
+  timeouts no bloquean, 404/4xx definitivos sí). Workflow semanal
+  `.github/workflows/docs-external-links.yml` independiente de PR. Medición:
+  202 URLs, 0 fallidos, 7 no verificables.
+- **Sitio HTML mdBook**: `scripts/build_docs_site.py` (ES primario + EN con
+  `book.toml` temporal, landing `index.html`, `--dry-run`, `--json`,
+  `--mdbook-bin`); `.github/workflows/docs.yml` instala mdBook 0.5.4 y usa el
+  script. Build local real OK en `docs/book/{es,en}`.
+- **Históricos ordenados**: `roadmap/estado.md` conciso (66 líneas) y registro
+  completo en `roadmap/estado-historico.md`; índices `docs/specs/README.md`,
+  `docs/research/README.md` y `docs/src/es/reference/README.md` (nota legacy);
+  el gate de enlaces cubre también specs y research (872 docs, 0 rotos).
+- Tests nuevos: `test_docs_external_links.py`, `test_build_docs_site.py`;
+  `test_docs_api.py` ampliado (render, check, dry-run, CLI, PBT); mutación del
+  generador **62/79 (78.5 %)**.
+- Version `11.131.0`.
+
 ## [11.130] - 2026-12-23
 
 ### Added
@@ -8,7 +34,7 @@
 - CLI `gen_docs_api.py --dry-run` para validar sin escribir; `_cleanup_stale_docs`
   registra errores de lectura (sin `except` silencioso). Tests
   `harness/tests/test_docs_api.py` (recursion, limpieza, enlaces, dry-run, PBT);
-  mutacion scopeada del generador: 38/66 (57.6 %).
+  mutacion scopeada del generador: 62/79 (78.5 %) tras tests de render/CLI.
 - Research `docs/research/frontier-2026-12-23-auditoria-docs-api.md` y spec
   `docs/specs/docs-api-recursiva.md`.
 

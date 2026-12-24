@@ -16,17 +16,40 @@ Ejecuta una ronda de recursive harnessing (Harness2) y adopta el resultado.
 
 Run N rounds of improvement for a given skill.
 
+**Parámetros:**
+
+- `skill\_name`: The name of the skill to improve.
+- `rounds`: Number of improvement rounds to run (default 1).
+- `input\_text`: Optional base response to evaluate.  If omitted,
+a templated placeholder is used.
+
+**Retorna:** List of ``ImprovementRound`` records, one per round.
+
 ### `promote\_best\_snapshot(skill\_name: str) -> str \| None`
 
 Promote the best-performing snapshot for a skill.
+
+**Parámetros:**
+
+- `skill\_name`: The skill whose best snapshot should be promoted.
+
+**Retorna:** The snapshot ID, or ``None`` if no snapshot exists.
 
 ### `get\_status() -> list[SkillImprovementStatus]`
 
 Return current improvement status for all tracked skills.
 
+**Retorna:** List of ``SkillImprovementStatus`` dataclass instances.
+
 ### `get\_round\_history(skill\_name: str) -> list[ImprovementRound]`
 
 Get the full round history for a skill.
+
+**Parámetros:**
+
+- `skill\_name`: The skill name.
+
+**Retorna:** List of ``ImprovementRound`` records, or empty list.
 
 ### `has\_been\_promoted(skill\_name: str) -> bool`
 

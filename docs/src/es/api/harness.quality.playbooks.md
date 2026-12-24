@@ -12,6 +12,21 @@ Workflow mínimo para una intención.
 
 Elige el playbook por intención (determinista).
 
+**Parámetros:**
+
+- `task`: Texto de la tarea.
+
+**Retorna:** El playbook cuyo trigger aparece antes en el texto; si hay empate gana
+
+**Retorna:** el orden de ``PLAYBOOKS``; sin señal, ``feature``.
+
 ### `render\_plan(task: str, playbook: Playbook) -> str`
 
 Renderiza el plan verificable de una tarea.
+
+**Parámetros:**
+
+- `task`: Tarea original.
+- `playbook`: Playbook elegido.
+
+**Retorna:** Markdown determinista (sin fecha, host ni rutas).

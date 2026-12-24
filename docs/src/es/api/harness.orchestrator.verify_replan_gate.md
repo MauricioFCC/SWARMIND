@@ -19,3 +19,14 @@ Gate VMAO: STOP si el plan esta suficiente, REPLAN si no.
 ### `evaluate(completion: float, confidence: float) -> GateOutcome`
 
 Evalua completitud y confianza contra los umbrales VMAO.
+
+**Parámetros:**
+
+- `completion`: Fraccion del plan completada [0, 1].
+- `confidence`: Confianza en lo completado [0, 1].
+
+**Retorna:** GateOutcome con decision y motivo.
+
+**Lanza:**
+
+- `ValueError`: Si algun input esta fuera de [0, 1].

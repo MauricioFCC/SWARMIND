@@ -27,7 +27,11 @@ def _fake_harness(root: Path) -> None:
     (root / "pkg" / "__init__.py").write_text('"""Paquete."""\n', encoding="utf-8")
     (root / "pkg" / "_private.py").write_text('"""Privado."""\n', encoding="utf-8")
     (root / "pkg" / "core.py").write_text(
-        '"""Core."""\n\ndef f() -> int:\n    """Doc."""\n    return 1\n',
+        '"""Core."""\n\ndef f(x: int, y: str = "a") -> int:\n'
+        '    """Suma dos valores.\n\n'
+        '    Args:\n        x: Primer valor.\n        y: Segundo valor.\n\n'
+        '    Returns:\n        Resultado de la suma.\n\n'
+        '    Raises:\n        ValueError: Si x es negativo.\n    """\n    return x + len(y)\n',
         encoding="utf-8",
     )
     (root / "pkg" / "sub" / "__init__.py").write_text(
@@ -89,6 +93,61 @@ def test_limpia_documentos_generados_obsoletos(
     docs_api.generate("harness", out)
     assert not stale.exists()
     assert manual.exists()
+
+
+def test_render_documenta_params_returns_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Renderiza Args/Returns/Raises y metodos de clase publicos."""
+    root = tmp_path / "harness"
+    _fake_harness(root)
+    monkeypatch.setattr(docs_api, "_HARNESS_ROOT", root)
+    out = tmp_path / "out"
+    docs_api.generate("harness", out)
+    core = (out / "harness.pkg.core.md").read_text(encoding="utf-8")
+    for token in ("**Parámetros:**", "**Retorna:**", "**Lanza:**", "`x`", "Suma"):
+        assert token in core
+    leaf = (out / "harness.pkg.sub.leaf.md").read_text(encoding="utf-8")
+    assert "## `C`" in leaf and "### `m() -> int`" in leaf
+
+
+def test_check_detecta_drift_y_obsoletos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--check no escribe y reporta desactualizados y obsoletos generados."""
+    root = tmp_path / "harness"
+    _fake_harness(root)
+    monkeypatch.setattr(docs_api, "_HARNESS_ROOT", root)
+    out = tmp_path / "out"
+    docs_api.generate("harness", out)
+    assert docs_api.check_docs("harness", out) == []
+    core = out / "harness.pkg.core.md"
+    core.write_text("viejo\n", encoding="utf-8")
+    stale = out / "harness.viejo.md"
+    stale.write_text(f"{docs_api._HEADER}\n# viejo\n", encoding="utf-8")
+    issues = docs_api.check_docs("harness", out)
+    assert any("desactualizado" in item and core.name in item for item in issues)
+    assert any("obsoleto" in item and stale.name in item for item in issues)
+
+
+def test_cli_check_dry_run_y_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CLI soporta --check, --dry-run y error legible de paquete ausente."""
+    root = tmp_path / "harness"
+    _fake_harness(root)
+    monkeypatch.setattr(docs_api, "_HARNESS_ROOT", root)
+    out = tmp_path / "out"
+    assert docs_api.main(["--dry-run", "--output", str(out)]) == 0
+    assert not out.exists()
+    assert docs_api.main(["--check", "--output", str(out)]) == 1
+    assert docs_api.main(["--output", str(out)]) == 0
+    assert docs_api.main(["--check", "--output", str(out)]) == 0
+    assert docs_api.main(["--package", "no_existe", "--output", str(out)]) == 2
+    captured = capsys.readouterr()
+    assert "DRY-RUN" in captured.out and "sin drift" in captured.out
+    assert "ERROR" in captured.err
 
 
 def test_dry_run_no_escribe(

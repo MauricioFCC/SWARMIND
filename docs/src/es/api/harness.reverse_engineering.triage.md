@@ -16,9 +16,30 @@ Serializa el resultado para evidencia/JSON.
 
 Identifica un artefacto por sus bytes y calcula su SHA-256.
 
+**Parámetros:**
+
+- `path`: Ruta del archivo a inspeccionar.
+
+**Retorna:** ``ArtifactInfo`` con tipo, tamaño, digest y detalles.
+
+**Lanza:**
+
+- `FileNotFoundError`: Si la ruta no es un archivo legible.
+
 ### `inventory\_archive(path: Path, limit: int = 200) -> list[dict[str, Any]]`
 
 Lista entradas de un ZIP/TAR sin extraerlas.
+
+**Parámetros:**
+
+- `path`: Archivo comprimido.
+- `limit`: Máximo de entradas a listar (anti zip-bomb de metadatos).
+
+**Retorna:** Lista de ``{"name", "size"}``.
+
+**Lanza:**
+
+- `ValueError`: Si el archivo no es ZIP ni TAR.
 
 ### `triage\_evidence(path: Path, mode: Mode = Mode.CLEAN\_ROOM) -> Evidence`
 

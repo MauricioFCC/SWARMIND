@@ -8,6 +8,12 @@ compaction\_calibration.py — Compaction calibrada (AgeMem) (ADR-0074).
 
 Estima tokens de un texto con ratio chars/token ~4.
 
+**Parámetros:**
+
+- `text`: Texto a estimar (puede ser vacio).
+
+**Retorna:** Tokens estimados (>= 0).
+
 ## `CompactionPolicy`
 
 Politica de compaction calibrada.
@@ -15,3 +21,10 @@ Politica de compaction calibrada.
 ### `compact\_calibrated(session\_text: str, policy: CompactionPolicy \| None = None) -> str`
 
 Compacta la sesion segun la zona (ok/warn/critical) de la politica.
+
+**Parámetros:**
+
+- `session\_text`: Texto completo de la sesion (puede ser vacio).
+- `policy`: Politica calibrada (None -> defaults AgeMem).
+
+**Retorna:** Texto de sesion ajustado a la zona.

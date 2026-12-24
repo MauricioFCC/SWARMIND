@@ -103,6 +103,20 @@ class TestDocsHub:
         assert "docs/src/es/README.md" in text
         assert "docs/src/es/roadmap/estado.md" in text
 
+    def test_estado_conciso_e_indices_historicos(self) -> None:
+        """Roadmap vigente corto y archivos historicos/indexados presentes."""
+        estado = (ROOT / "docs" / "src" / "es" / "roadmap" / "estado.md").read_text(
+            encoding="utf-8"
+        )
+        assert len(estado.splitlines()) <= 150
+        for rel in (
+            "docs/src/es/roadmap/estado-historico.md",
+            "docs/specs/README.md",
+            "docs/research/README.md",
+            "docs/src/es/reference/README.md",
+        ):
+            assert (ROOT / rel).is_file(), rel
+
     def test_summary_sin_catalogos_manuales(self) -> None:
         """SUMMARY no enumera 20 agentes/34 skills: usa los índices."""
         text = (ROOT / "docs" / "src" / "es" / "SUMMARY.md").read_text(encoding="utf-8")

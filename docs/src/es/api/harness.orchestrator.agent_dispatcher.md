@@ -20,6 +20,12 @@ Reset dispatch counters.
 
 Version ASYNC de dispatch(). Ejecuta en PARALELO:
 
+**Parámetros:**
+
+- `plan\_context`: Optional dict with plan info (from TaskOrchestrator).
+         Includes: session\_id, plan\_summary, current\_level,
+         previous\_results, communication\_log.
+
 ### `dispatch\_batch(tasks: list[tuple[str, str]], vector\_store: Any \| None = None) -> list[dict[str, Any]]`
 
 Dispatch MULTIPLE tareas en PARALELO.

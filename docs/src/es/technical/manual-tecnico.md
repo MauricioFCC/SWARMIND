@@ -66,7 +66,7 @@ python scripts/swarmind.py plan "<tarea>"       # playbook + pasos
 python scripts/swarmind.py map "<consulta>"     # mapa de símbolos por tokens
 python scripts/swarmind.py run -- <cmd>         # ejecuta y comprime salida
 python scripts/swarmind.py test --changed       # tests afectados por git status
-python scripts/xtask.py check --skip tests      # 20 gates estáticos
+python scripts/xtask.py check --skip tests      # 21 gates estáticos
 python scripts/publish.py                       # push + sync global + verify
 ```
 
@@ -93,7 +93,7 @@ python scripts/check_docs_links.py              # valida docs públicos
 | Suite local (~8.8k tests) | `uv run python -m pytest harness/tests/ -q` |
 | Tests dirigidos | `uv run python -m pytest harness/tests/test_<modulo>.py -q` |
 | Tests afectados | `python scripts/swarmind.py test --changed` |
-| Gates estáticos (20) | `python scripts/xtask.py check --skip tests` |
+| Gates estáticos (21) | `python scripts/xtask.py check --skip tests` |
 | Docs | `python scripts/check_docs_links.py` · `python scripts/check_docs_consistency.py` |
 | Skills/agentes | `python scripts/validate_skills.py --strict` |
 | Mutación scopeada | `python scripts/mutation_population.py --packages harness/kernel --gate` |

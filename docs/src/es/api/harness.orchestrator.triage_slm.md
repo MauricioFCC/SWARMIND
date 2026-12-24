@@ -16,6 +16,22 @@ Triage con small model inyectado y fallback determinista.
 
 Clasifica ``text`` con el SLM y cae al fallback ante cualquier fallo.
 
+**Parámetros:**
+
+- `text`: Tarea del usuario.
+
+**Retorna:** ``TriageResult`` siempre valido (nunca lanza; ante fallo usa
+
+**Retorna:** meth:`fallback`).
+
 ### `fallback(text: str) -> TriageResult`
 
 Clasifica con ``DifficultyRouter`` (cascada determinista, no lanza).
+
+**Parámetros:**
+
+- `text`: Tarea del usuario (puede ser vacia).
+
+**Retorna:** ``TriageResult`` traducido desde ``ComplexityLevel`` a 1..5; si el
+
+**Retorna:** router falla, una complejidad de reserva valida.

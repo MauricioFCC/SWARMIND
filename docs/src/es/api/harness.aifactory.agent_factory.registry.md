@@ -12,10 +12,20 @@ Catalogo de plantillas de agentes cargado desde un archivo YAML.
 
 Retorna las plantillas en orden de registro.
 
+**Retorna:** Tupla inmutable de AgentTemplate.
+
 ### `get(template\_id: str) -> AgentTemplate \| None`
 
 Busca una plantilla por su identificador.
 
+**Parámetros:**
+
+- `template\_id`: Identificador unico del template.
+
+**Retorna:** AgentTemplate si existe, None si no.
+
 ### `domains() -> frozenset[str]`
 
 Retorna la union de todos los domain\_tags del catalogo.
+
+**Retorna:** frozenset con todos los dominios cubiertos.

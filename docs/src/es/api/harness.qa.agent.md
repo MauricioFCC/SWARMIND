@@ -32,6 +32,29 @@ Agente autonomo de ejecucion de tests con protocolo MCP.
 
 Envia un comando estructurado MCP al contexto del agente.
 
+**Parámetros:**
+
+- `command`: Comando MCP a enviar.
+
+**Retorna:** Respuesta del contexto MCP como diccionario.
+
+**Lanza:**
+
+- `TypeError`: Si command no es MCPCommand.
+
 ### `run(test\_files: list[str], parallel: bool = False, max\_workers: int \| None = None) -> AgentResult`
 
 Ejecuta una lista de archivos de test de forma autonoma.
+
+**Parámetros:**
+
+- `test\_files`: Lista de rutas a archivos de test.
+- `parallel`: Si True, ejecuta en paralelo (simulado).
+- `max\_workers`: Workers maximos (usa self.\_max\_workers si None).
+
+**Retorna:** AgentResult con el resumen completo de ejecucion.
+
+**Lanza:**
+
+- `ValueError`: Si test\_files esta vacio.
+- `TypeError`: Si test\_files no es una lista.

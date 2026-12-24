@@ -23,3 +23,17 @@ Cliente CLI opcional para el motor `craft-anything`.
 ### `call(tool\_id: str, params: dict[str, object] \| None = None, mode: Mode \| None = None) -> BridgeResult`
 
 Ejecuta ``tool\_id`` en el motor externo y devuelve la evidencia.
+
+**Parámetros:**
+
+- `tool\_id`: Id canónico (p. ej. ``native\_function\_pseudocode``).
+- `params`: Parámetros JSON de la herramienta.
+- `mode`: Modo para esta llamada (por defecto, el de la sesión).
+
+**Retorna:** ``BridgeResult`` con el JSON devuelto y el id de evidencia.
+
+**Lanza:**
+
+- `BridgeUnavailable`: Si no hay binario.
+- `PolicyViolation`: Si la herramienta es Deep-only en clean-room.
+- `BridgeCallError`: Si la llamada falla o la salida no es JSON.

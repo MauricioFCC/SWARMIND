@@ -12,9 +12,21 @@ Adaptador para exportar agentes Swarmind a Gemini CLI.
 
 Exporta agentes Swarmind a .gemini/agents/.
 
+**Parámetros:**
+
+- `dry\_run`: Si es True, solo simula la operacion.
+
+**Retorna:** ExportResult con el resultado.
+
 ### `export\_skills(dry\_run: bool = False) -> ExportResult`
 
 Exporta skills Swarmind a .gemini/skills/.
+
+**Parámetros:**
+
+- `dry\_run`: Si es True, solo simula la operacion.
+
+**Retorna:** ExportResult con el resultado.
 
 ### `export\_config(dry\_run: bool = False) -> ExportResult`
 

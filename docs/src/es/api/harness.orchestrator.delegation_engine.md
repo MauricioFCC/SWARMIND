@@ -12,9 +12,21 @@ Maps tasks and messages to the appropriate agent role.
 
 Assign a task to the most appropriate agent based on its content.
 
+**Parámetros:**
+
+- `task`: A Task object (or dict-like) with at least title and description.
+
+**Retorna:** The agent name (string) that the task was delegated to.
+
 ### `auto\_route(message: str) -> str`
 
 Auto-detecta el rol universal a partir del contenido del mensaje.
+
+**Parámetros:**
+
+- `message`: Mensaje del usuario.
+
+**Retorna:** Nombre del agente elegido (str).
 
 ### `route\_message(message: str) -> str`
 

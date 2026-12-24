@@ -12,6 +12,18 @@ Cron-based task scheduler with JSON persistence.
 
 Register a new scheduled job.
 
+**Parámetros:**
+
+- `name`: Unique identifier for the job.
+- `cron\_expr`: Cron expression (e.g. ``'0 \*/2 \* \* \*'`` for every 2 hours).
+- `task\_description`: Description of the task to execute.
+
+**Retorna:** The newly created :class:`ScheduledJob`.
+
+**Lanza:**
+
+- `ValueError`: If a job with the same \*name\* already exists.
+
 ### `remove\_job(name: str) -> bool`
 
 Remove a scheduled job by name.

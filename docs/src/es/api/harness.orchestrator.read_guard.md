@@ -16,6 +16,19 @@ Guard de lecturas con spill a artifacts.
 
 Lee con shunt: chico pasa, grande va a artifact.
 
+**Parámetros:**
+
+- `content`: Contenido a leer.
+
+**Retorna:** GuardedRead con inline y handle si trunco.
+
 ### `retrieve(handle: str, offset: int = 0) -> str`
 
 Recupera el contenido completo desde el handle.
+
+**Parámetros:**
+
+- `handle`: Handle del artifact.
+- `offset`: Linea inicial (0-based).
+
+**Retorna:** Contenido desde offset.

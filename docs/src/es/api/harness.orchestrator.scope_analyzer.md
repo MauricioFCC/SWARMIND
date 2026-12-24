@@ -16,6 +16,12 @@ Analiza el mensaje del usuario y determina cuantos agentes lanzar.
 
 Analiza el mensaje y retorna una estimacion del alcance.
 
+**Parámetros:**
+
+- `message`: Mensaje del usuario describiendo la tarea.
+
+**Retorna:** ScopeEstimate con numero de agentes necesarios.
+
 ### `get\_template\_name(scope: ScopeEstimate) -> str`
 
 Retorna nombre descriptivo del template segun scope.

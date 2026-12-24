@@ -44,6 +44,11 @@ Set agent confidence level. Affects spending eligibility.
 
 Registrar un fallo del agente y reducir presupuesto disponible.
 
+**Parámetros:**
+
+- `agent\_id`: Identificador del agente que falló.
+- `tokens\_used`: Cantidad de tokens consumidos en el intento fallido.
+
 ### `request(pool\_name: str, tokens: int) -> int`
 
 Request tokens from a specific pool.

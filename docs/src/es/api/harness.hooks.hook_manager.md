@@ -24,22 +24,63 @@ Orquestador central de hooks.
 
 Ejecuta todos los hooks PRE\_TOOL registrados.
 
+**Parámetros:**
+
+- `tool\_name`: Nombre de la herramienta a ejecutar.
+- `tool\_args`: Argumentos de la herramienta.
+
+**Retorna:** Lista de resultados de cada hook ejecutado.
+
 ### `execute\_post\_tool(tool\_name: str, tool\_result: Any = None, tool\_args: dict[str, Any] \| None = None) -> list[HookResult]`
 
 Ejecuta todos los hooks POST\_TOOL registrados.
+
+**Parámetros:**
+
+- `tool\_name`: Nombre de la herramienta ejecutada.
+- `tool\_result`: Resultado de la herramienta.
+- `tool\_args`: Argumentos originales de la herramienta.
+
+**Retorna:** Lista de resultados de cada hook ejecutado.
 
 ### `execute\_on\_edit(file\_path: str, metadata: dict[str, Any] \| None = None) -> list[HookResult]`
 
 Ejecuta todos los hooks ON\_EDIT registrados.
 
+**Parámetros:**
+
+- `file\_path`: Ruta del archivo modificado.
+- `metadata`: Metadatos adicionales del cambio.
+
+**Retorna:** Lista de resultados de cada hook ejecutado.
+
 ### `execute\_on\_notification(notification\_type: str, data: dict[str, Any] \| None = None) -> list[HookResult]`
 
 Ejecuta todos los hooks ON\_NOTIFICATION registrados.
+
+**Parámetros:**
+
+- `notification\_type`: Tipo de notificacion.
+- `data`: Datos de la notificacion.
+
+**Retorna:** Lista de resultados de cada hook ejecutado.
 
 ### `has\_blocked(results: list[HookResult]) -> bool`
 
 Verifica si algun hook bloqueo la operacion.
 
+**Parámetros:**
+
+- `results`: Lista de resultados de hooks.
+
+**Retorna:** True si al menos un hook BLOCKED la operacion.
+
 ### `has\_errors(results: list[HookResult]) -> bool`
 
 Verifica si algun hook tuvo errores.
+
+**Parámetros:**
+
+- `results`: Lista de resultados de hooks.
+
+**Retorna:** True si al menos un hook tuvo ERROR.

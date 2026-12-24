@@ -12,6 +12,16 @@ Roles de equipo según Belbin (arXiv:2607.25446 §3).
 
 Convierte string a BelbinRole, case-insensitive.
 
+**Parámetros:**
+
+- `value`: Nombre del rol (ej. ``"shaper"``, ``"IMPLEMENTER"``).
+
+**Retorna:** BelbinRole correspondiente.
+
+**Lanza:**
+
+- `ValueError`: Si el string no coincide con ningún rol.
+
 ## `MintzbergCoordination(str, Enum)`
 
 Mecanismos de coordinación de Mintzberg (arXiv:2607.25446 §3).
@@ -28,13 +38,25 @@ Matriz RACI para una tarea (arXiv:2607.25446 §3).
 
 Valida las restricciones de la matriz RACI.
 
+**Lanza:**
+
+- `ValueError`: Si alguna restricción se incumple.
+
 ### `to\_dict() -> dict[str, Any]`
 
 Convierte la matriz a diccionario serializable.
 
+**Retorna:** Dict con claves: responsible, accountable, consulted, informed.
+
 ### `from\_dict(data: dict[str, Any]) -> RACIMatrix`
 
 Construye RACIMatrix desde diccionario.
+
+**Parámetros:**
+
+- `data`: Diccionario con claves del RACI.
+
+**Retorna:** Nueva instancia de RACIMatrix.
 
 ## `TeamSpec`
 
@@ -43,3 +65,5 @@ Especificación completa de una organización IMACS.
 ### `validate() -> list[str]`
 
 Valida la especificación completa del equipo.
+
+**Retorna:** Lista de mensajes de error (vacía si es válida).

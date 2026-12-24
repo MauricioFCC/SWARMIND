@@ -24,6 +24,15 @@ Decodificador especulativo con drafter+verifier.
 
 Genera texto usando decodificacion especulativa.
 
+**Parámetros:**
+
+- `prompt`: Prompt de entrada.
+- `config`: Configuracion opcional.
+
+**Retorna:** SpeculativeResult con texto generado y metricas.
+
 ### `get\_stats() -> dict[str, Any]`
 
 Retora estadisticas del decodificador.
+
+**Retorna:** Dict con metricas acumuladas.

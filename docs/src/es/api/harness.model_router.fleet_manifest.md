@@ -12,6 +12,18 @@ Hechos medidos de un modelo de la flota local.
 
 Resuelve un nombre/tag de modelo a su entrada de flota.
 
+**Parámetros:**
+
+- `model`: Nombre/tag de Ollama (canonico o variante local).
+
+**Retorna:** La entrada de flota, o None si el modelo no pertenece a la flota.
+
 ### `tier\_entry(tier: str) -> FleetModel \| None`
 
 Entrada de flota para un tier de capacidad.
+
+**Parámetros:**
+
+- `tier`: Nombre del tier ("fast", "quality", ...).
+
+**Retorna:** La entrada del tier, o None si no existe.

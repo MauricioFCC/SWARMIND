@@ -12,6 +12,18 @@ Generador de embeddings estaticos (CPU, sin red).
 
 Genera un embedding para un texto.
 
+**Parámetros:**
+
+- `text`: Texto de entrada.
+
+**Retorna:** Vector de floats de longitud ``dim``.
+
 ### `embed\_batch(texts: list[str]) -> list[list[float]]`
 
 Genera embeddings para una lista de textos.
+
+**Parámetros:**
+
+- `texts`: Lista de textos.
+
+**Retorna:** Lista de vectores.

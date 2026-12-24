@@ -11,3 +11,9 @@ Modo Epico para tareas largas y estructuradas multi-paso.
 ### `run(topic: str) -> Compendium`
 
 Ejecutar workflow epico completo.
+
+**Parámetros:**
+
+- `topic`: Tema o tarea a completar.
+
+**Retorna:** Compendium con resumen del workflow epico.

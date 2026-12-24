@@ -8,6 +8,21 @@ ColBERT-style reranking (MaxSim) para SWARMIND.
 
 Score MaxSim simplificado: suma de max cosine por token de query.
 
+**Parámetros:**
+
+- `query`: Consulta.
+- `doc`: Documento.
+
+**Retorna:** Score (mayor = mas relevante).
+
 ### `rerank(query: str, candidates: list[dict[str, Any]], top\_k: int = 5) -> list[dict[str, Any]]`
 
 Rerankea candidatos por MaxSim.
+
+**Parámetros:**
+
+- `query`: Consulta.
+- `candidates`: Lista de dicts con 'text' o 'metadata'.
+- `top\_k`: Numero de resultados.
+
+**Retorna:** Lista rerankeada con campo 'rerank\_score'.

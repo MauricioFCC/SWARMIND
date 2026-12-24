@@ -151,6 +151,12 @@ POLICY: tuple[Gate, ...] = (
         "docs alineados con la SSOT (conteos, stack, sin claims legacy)",
     ),
     Gate(
+        "docs-api", "gate",
+        (PY, "scripts/gen_docs_api.py", "--check"),
+        True, 600,
+        "referencia API generada por Griffe sin drift",
+    ),
+    Gate(
         "workflows", "gate",
         (PY, "scripts/check_workflows.py"),
         True, 300,

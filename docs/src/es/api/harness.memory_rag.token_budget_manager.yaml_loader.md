@@ -7,3 +7,15 @@ Carga de YAML de configuracion: funcion ``load\_yaml``.
 ### `load\_yaml(path: str \| Path) -> dict[str, Any]`
 
 Carga un archivo YAML de configuracion como diccionario plano.
+
+**Parámetros:**
+
+- `path`: Ruta del archivo YAML.
+
+**Retorna:** Contenido del YAML como dict.
+
+**Lanza:**
+
+- `FileNotFoundError`: Si el archivo no existe.
+- `TypeError`: Si la raiz no es un mapping.
+- `ValueError`: Si el YAML esta mal formado.

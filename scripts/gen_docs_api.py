@@ -13,8 +13,9 @@ Uso:
     python scripts/gen_docs_api.py --package memory_rag     # solo un paquete
     python scripts/gen_docs_api.py --output docs/src/es/api # salida custom
     python scripts/gen_docs_api.py --dry-run                # simula sin escribir
+    python scripts/gen_docs_api.py --check                  # falla si hay drift
 
-Exit codes: 0 = exito, 1 = error de entrada, 2 = error de generacion.
+Exit: 0 = exito o sin drift; 1 = drift con --check; 2 = error de generacion.
 """
 
 from __future__ import annotations
@@ -87,17 +88,18 @@ def _render_function(func: griffe.Function) -> str:
     ]
     if func.docstring is not None:
         for section in func.docstring.parsed:
-            if section.kind.name == "PARAMETERS":
+            kind = section.kind.name.upper()
+            if kind == "PARAMETERS":
                 lines.append("**Parámetros:**")
                 lines.append("")
                 for item in getattr(section, "value", []):
                     lines.append(f"- `{_escape(str(item.name))}`: {_escape(str(item.description or ''))}")
                 lines.append("")
-            elif section.kind.name == "RETURNS":
+            elif kind == "RETURNS":
                 for item in getattr(section, "value", []):
                     lines.append(f"**Retorna:** {_escape(str(item.description or item.name or ''))}")
                     lines.append("")
-            elif section.kind.name == "RAISES":
+            elif kind == "RAISES":
                 lines.append("**Lanza:**")
                 lines.append("")
                 for item in getattr(section, "value", []):
@@ -192,20 +194,22 @@ def _iter_submodules(
     return found
 
 
-def _write_submodule_docs(
-    output: Path, modules: list[tuple[str, griffe.Module]]
-) -> set[Path]:
-    """Escribe un .md por submodulo y devuelve las rutas resueltas escritas."""
-    written: set[Path] = set()
-    for full_name, module in modules:
-        path = output / f"{full_name}.md"
-        path.write_text(_render_module(module, full_name), encoding="utf-8")
-        written.add(path.resolve())
-    return written
+def _expected_docs(
+    module: griffe.Module, full_name: str, output: Path
+) -> dict[Path, str]:
+    """Construye el contenido esperado de los .md generados (sin escribir)."""
+    docs = {
+        output / f"{name}.md": _render_module(sub, name)
+        for name, sub in _iter_submodules(module, full_name)
+    }
+    index_name = "README.md" if full_name == "harness" else f"{full_name}.md"
+    docs[output / index_name] = _render_module(module, full_name)
+    return docs
 
 
-def _cleanup_stale_docs(output: Path, prefix: str, expected: set[Path]) -> None:
-    """Borra .md generados por Griffe que ya no existen en el codigo actual."""
+def _stale_docs(output: Path, prefix: str, expected: set[Path]) -> list[Path]:
+    """Lista .md generados por Griffe que ya no existen en el codigo actual."""
+    stale: list[Path] = []
     for path in output.glob(f"{prefix}.*.md"):
         if not path.is_file() or path.resolve() in expected:
             continue
@@ -214,13 +218,20 @@ def _cleanup_stale_docs(output: Path, prefix: str, expected: set[Path]) -> None:
         except OSError as exc:
             logger.warning(
                 "gen_docs_api | WHAT=lectura_fallo | WHY=%s | "
-                "WHERE=_cleanup_stale_docs | path=%s",
+                "WHERE=_stale_docs | path=%s",
                 exc,
                 path,
             )
             continue
         if head == _HEADER:
-            path.unlink()
+            stale.append(path)
+    return stale
+
+
+def _cleanup_stale_docs(output: Path, prefix: str, expected: set[Path]) -> None:
+    """Borra .md generados por Griffe que ya no existen en el codigo actual."""
+    for path in _stale_docs(output, prefix, expected):
+        path.unlink()
 
 
 def _resolve_package(top: griffe.Module, package: str) -> griffe.Module:
@@ -233,10 +244,30 @@ def _resolve_package(top: griffe.Module, package: str) -> griffe.Module:
         if not isinstance(resolved, griffe.Module):
             raise FileNotFoundError(
                 f"WHAT: '{package}' no es un modulo | WHY: es alias o archivo | "
-                "WHERE: scripts/gen_docs_api.py -> generate()"
+                "WHERE: scripts/gen_docs_api.py -> _resolve_package()"
             )
         mod = resolved
     return mod
+
+
+def _load_module(package: str) -> tuple[str, str, griffe.Module]:
+    """Valida y carga el paquete Griffe indicado, con error legible."""
+    normalized = package.replace("\\", "/").replace(".", "/")
+    pkg_path = _HARNESS_ROOT if normalized == "harness" else _HARNESS_ROOT / normalized
+    if not pkg_path.exists() or (normalized != "harness" and pkg_path.suffix):
+        raise FileNotFoundError(
+            f"WHAT: paquete '{package}' no existe en harness/"
+            f"WHY: la ruta {pkg_path} no se encuentra"
+            "WHERE: scripts/gen_docs_api.py -> _load_module()"
+        )
+    full_name = "harness" if normalized == "harness" else f"harness.{normalized.replace('/', '.')}"
+    top = griffe.load(
+        str(_HARNESS_ROOT),
+        search_paths=[str(_HARNESS_ROOT.parent)],
+        docstring_parser=griffe.Parser.auto,
+    )
+    mod = top if normalized == "harness" else _resolve_package(top, normalized)
+    return normalized, full_name, mod
 
 
 def generate(package: str, output: Path, *, dry_run: bool = False) -> Path:
@@ -253,40 +284,75 @@ def generate(package: str, output: Path, *, dry_run: bool = False) -> Path:
     Raises:
         FileNotFoundError: Si el paquete no existe en harness/.
     """
-    normalized = package.replace("\\", "/").replace(".", "/")
-    pkg_path = _HARNESS_ROOT if normalized == "harness" else _HARNESS_ROOT / normalized
-    if not pkg_path.exists() or (normalized != "harness" and pkg_path.suffix):
-        raise FileNotFoundError(
-            f"WHAT: paquete '{package}' no existe en harness/"
-            f"WHY: la ruta {pkg_path} no se encuentra"
-            "WHERE: scripts/gen_docs_api.py -> generate()"
-        )
-    full_name = "harness" if normalized == "harness" else f"harness.{normalized.replace('/', '.')}"
+    normalized, full_name, mod = _load_module(package)
     index = output / ("README.md" if normalized == "harness" else f"{full_name}.md")
+    docs = _expected_docs(mod, full_name, output)
+    expected = {path.resolve() for path in docs}
+    stale = _stale_docs(output, full_name, expected)
     if dry_run:
         return index
     output.mkdir(parents=True, exist_ok=True)
-    top = griffe.load(str(_HARNESS_ROOT), search_paths=[str(_HARNESS_ROOT.parent)])
-    mod = top if normalized == "harness" else _resolve_package(top, normalized)
-    modules = _iter_submodules(mod, full_name)
-    written = _write_submodule_docs(output, modules)
-    index.write_text(_render_module(mod, full_name), encoding="utf-8")
-    written.add(index.resolve())
-    _cleanup_stale_docs(output, full_name, written)
+    for path, text in docs.items():
+        path.write_text(text, encoding="utf-8")
+    for path in stale:
+        path.unlink()
     return index
 
 
-def main() -> int:
-    """Punto de entrada CLI: genera la referencia API y reporta el resultado.
+def check_docs(package: str, output: Path) -> list[str]:
+    """Compara los docs generados en disco con el codigo actual (sin escribir).
+
+    Args:
+        package: Paquete dentro de harness/ (``harness`` o ruta ``a/b``).
+        output: Directorio con los .md generados a comparar.
 
     Returns:
-        0 si todo es correcto; 2 si la generacion falla.
+        Lista de incidencias (falta/desactualizado/obsoleto); vacia si no hay drift.
+    """
+    _normalized, full_name, mod = _load_module(package)
+    docs = _expected_docs(mod, full_name, output)
+    expected = {path.resolve() for path in docs}
+    issues: list[str] = []
+    for path, text in docs.items():
+        if not path.is_file():
+            issues.append(f"falta {path.name}")
+        elif path.read_text(encoding="utf-8", errors="replace") != text:
+            issues.append(f"desactualizado {path.name}")
+    issues.extend(
+        f"obsoleto {stale.name}"
+        for stale in _stale_docs(output, full_name, expected)
+    )
+    return issues
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Punto de entrada CLI: genera o verifica la referencia API y reporta.
+
+    Args:
+        argv: Argumentos CLI (None usa sys.argv).
+
+    Returns:
+        0 OK, 1 drift con --check, 2 error de generacion/paquete ausente.
     """
     parser = argparse.ArgumentParser(description="Genera API docs con Griffe")
     parser.add_argument("--package", default=_DEFAULT_PACKAGE, help="Paquete a documentar")
     parser.add_argument("--output", type=Path, default=_DEFAULT_OUTPUT, help="Directorio de salida")
     parser.add_argument("--dry-run", action="store_true", help="Simula sin escribir archivos")
-    args = parser.parse_args()
+    parser.add_argument("--check", action="store_true", help="Compara sin escribir; exit 1 si hay drift")
+    args = parser.parse_args(argv)
+    if args.check:
+        try:
+            issues = check_docs(args.package, args.output)
+        except FileNotFoundError as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 2
+        if issues:
+            for issue in issues:
+                print(f"DRIFT: {issue}")
+            print(f"API docs: {len(issues)} hallazgo(s) de drift")
+            return 1
+        print("API docs: sin drift")
+        return 0
     try:
         index = generate(args.package, args.output, dry_run=args.dry_run)
     except FileNotFoundError as error:

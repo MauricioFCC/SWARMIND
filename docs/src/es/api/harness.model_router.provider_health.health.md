@@ -8,6 +8,12 @@ Health checks periodicos y bajo demanda (mixin de funciones).
 
 Ejecuta health check sobre uno o todos los proveedores.
 
+**Parámetros:**
+
+- `provider`: Nombre del proveedor. Si es None, verifica todos.
+
+**Retorna:** True si el/los proveedor(es) estan disponibles.
+
 ### `stop\_health\_checks(self) -> None`
 
 Detiene el hilo de health checks periodicos.

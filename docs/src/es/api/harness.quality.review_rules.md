@@ -20,10 +20,31 @@ Hallazgo de una regla en un archivo.
 
 Escanea un texto con las reglas (determinista, sin I/O).
 
+**Parámetros:**
+
+- `path`: Ruta usada en el hallazgo.
+- `text`: Contenido a escanear.
+- `rules`: Reglas a aplicar (DI/tests).
+
+**Retorna:** Hallazgos ordenados por ruta, línea y regla.
+
 ### `scan\_paths(roots: Iterable[Path \| str], rules: Sequence[ReviewRule] = DEFAULT\_RULES) -> list[Finding]`
 
 Escanea archivos/directorios y devuelve los hallazgos.
 
+**Parámetros:**
+
+- `roots`: Rutas de archivos o directorios.
+- `rules`: Reglas a aplicar.
+
+**Retorna:** Hallazgos ordenados.
+
 ### `render\_findings(findings: Sequence[Finding]) -> str`
 
 Renderiza los hallazgos como líneas ``path:line [ID] mensaje``.
+
+**Parámetros:**
+
+- `findings`: Hallazgos a renderizar.
+
+**Retorna:** Texto (vacío si no hay hallazgos).

@@ -16,6 +16,18 @@ _Sin docstring._
 
 Ejecuta la recursion con limites de recursos (Spec recursive-harness).
 
+**Parámetros:**
+
+- `task\_id`: Identificador de la tarea.
+- `base\_harness`: Harness base.
+- `executor`: Ejecutor de probes.
+- `score\_fn`: Funcion de score (depth, state) -> float.
+- `max\_depth`: Profundidad maxima.
+- `max\_tokens`: Tokens maximos.
+- `timeout\_sec`: Timeout en segundos.
+
+**Retorna:** Resultado de BoundedRecursion.run().
+
 ### `adopt(harness\_id: str, tree: HarnessTree, \*, lesson: str = '') -> None`
 
 _Sin docstring._

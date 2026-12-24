@@ -20,22 +20,41 @@ Registro de consumo real y router basado en mediciones.
 
 Registra un evento de consumo.
 
+**Parámetros:**
+
+- `event`: Consumo observado.
+
 ### `totals() -> ModelUsage`
 
 Agregado de todos los eventos.
+
+**Retorna:** ``ModelUsage`` global.
 
 ### `per\_model() -> dict[str, ModelUsage]`
 
 Agregado por clave ``provider/model``.
 
+**Retorna:** Dict ordenado clave -> ``ModelUsage``.
+
 ### `calibration\_ratio() -> float`
 
 Relación tokens reales / estimados.
+
+**Retorna:** Ratio redondeado; 0.0 si no hay estimaciones.
 
 ### `route(candidates: Sequence[str], \*, budget\_tokens: int) -> str \| None`
 
 Elige modelo por consumo medido y presupuesto.
 
+**Parámetros:**
+
+- `candidates`: Claves ``provider/model``.
+- `budget\_tokens`: Presupuesto de tokens por llamada (>=0).
+
+**Retorna:** Clave elegida o ``None``.
+
 ### `report() -> dict[str, object]`
 
 Resumen serializable del medidor.
+
+**Retorna:** Dict con totales, modelos y ratio de calibración.

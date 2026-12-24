@@ -11,3 +11,9 @@ Error de comunicacion o ciclo de vida con llama-swap.
 ### `resolve\_config() -> BackendConfig`
 
 Resuelve la config del backend desde el entorno (SSOT backend\_config).
+
+**Retorna:** BackendConfig con base\_url/launcher/timeouts/retry efectivos.
+
+**Lanza:**
+
+- `ValueError`: Si una combinacion de entorno viola las invariantes.

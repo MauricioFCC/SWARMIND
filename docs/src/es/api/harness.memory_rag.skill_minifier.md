@@ -12,9 +12,22 @@ Comprime SKILL.md files para reducir tokens.
 
 Comprime un SKILL.md completo.
 
+**Parámetros:**
+
+- `content`: Contenido original del SKILL.md.
+
+**Retorna:** Version comprimida del skill.
+
 ### `minify\_file(src\_path: str, dst\_path: str \| None = None) -> tuple[str, str]`
 
 Comprime un archivo SKILL.md y opcionalmente lo guarda.
+
+**Parámetros:**
+
+- `src\_path`: Ruta al SKILL.md original.
+- `dst\_path`: Ruta de salida (default: src\_path reemplazando .md por .min.md).
+
+**Retorna:** (ruta\_origen, ruta\_destino)
 
 ### `get\_compression\_ratio(content: str) -> float`
 
@@ -27,3 +40,10 @@ Return minifier statistics.
 ### `minify\_all\_skills(skills\_dir: str = '.opencode/skills', dry\_run: bool = True) -> dict[str, Any]`
 
 Minifica todos los SKILL.md en un directorio de skills.
+
+**Parámetros:**
+
+- `skills\_dir`: Directorio base de skills.
+- `dry\_run`: Si True, solo reporta sin escribir.
+
+**Retorna:** Dict con estadisticas de compresion por skill.

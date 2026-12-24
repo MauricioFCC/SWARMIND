@@ -8,6 +8,13 @@ DreamingConsolidator — Dreaming-lite (ADR-0034).
 
 Similitud de Jaccard entre dos textos (conjunto de palabras).
 
+**Parámetros:**
+
+- `a`: primer texto.
+- `b`: segundo texto.
+
+**Retorna:** Fracción de palabras compartidas sobre la unión (0..1).
+
 ## `ConsolidationResult`
 
 Resultado de una consolidación.
@@ -20,6 +27,25 @@ Consolida entradas de memoria (dedup + stale + compactación).
 
 Consolida una lista de entradas sin mutar el input.
 
+**Parámetros:**
+
+- `entries`: lista de dicts con claves key, content, reference\_count,
+age\_days, updated\_at (fecha ISO).
+
+**Retorna:** ConsolidationResult con las entradas consolidadas.
+
 ### `consolidate\_dir(source: str \| Path, dest: str \| Path \| None = None) -> ConsolidationResult`
 
 Consolida todos los JSON de un directorio y escribe el resultado.
+
+**Parámetros:**
+
+- `source`: directorio con archivos \*.json de entradas.
+- `dest`: directorio destino (se crea si no existe). Si es None, se
+escribe en source/consolidated/.
+
+**Retorna:** ConsolidationResult con el resultado.
+
+**Lanza:**
+
+- `FileNotFoundError`: si el directorio source no existe.

@@ -15,3 +15,10 @@ Ejecuta una campana con cache (ver ``CampaignOutcome``).
 ### `tests\_hash(root: Path, tests: Sequence[str]) -> str`
 
 Calcula un hash estable del contenido de los tests seleccionados.
+
+**Parámetros:**
+
+- `root`: Raiz del repo.
+- `tests`: Rutas de tests relativas a ``root``.
+
+**Retorna:** SHA-256 hexadecimal del nombre y contenido de cada test (ordenado).

@@ -11,3 +11,5 @@ Health Checker multi-nivel para sistemas de agentes.
 ### `get\_hardware\_info() -> dict`
 
 Info de hardware de aceleracion (GPU/CPU) para observabilidad.
+
+**Retorna:** Dict con la informacion del dispositivo.

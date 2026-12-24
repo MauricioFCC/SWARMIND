@@ -16,6 +16,15 @@ Selecciona los agentes necesarios para una tarea.
 
 Selecciona agentes basado en el mensaje y evidencia si la hay.
 
+**Parámetros:**
+
+- `message`: Tarea del usuario.
+- `skill`: Skill para el re-rank de competencia (default "general").
+- `abstain`: Si True, fuera de dominio devuelve `[]`; si False fuerza
+`builder` por retrocompatibilidad.
+
+**Retorna:** Lista de agentes a activar (vacia si abstention).
+
 ### `estimate\_tokens\_saved(message: str) -> dict[str, int]`
 
 Estima tokens ahorrados vs SWARM completo.

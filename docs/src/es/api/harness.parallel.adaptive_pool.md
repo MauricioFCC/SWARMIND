@@ -16,10 +16,28 @@ Pool de workers con auto-escalado por carga del sistema.
 
 Envía una tarea al pool.
 
+**Parámetros:**
+
+- `fn`: Funcion a ejecutar.
+- `args`: Argumentos posicionales.
+- `kwargs`: Argumentos nominales.
+
+**Retorna:** Future para obtener el resultado.
+
+**Lanza:**
+
+- `RuntimeError`: Si el pool esta cerrado.
+
 ### `get\_metrics() -> PoolMetrics`
 
 Retorna metricas actuales del pool.
 
+**Retorna:** PoolMetrics con el estado actual.
+
 ### `shutdown(wait: bool = True) -> None`
 
 Cierra el pool y libera recursos.
+
+**Parámetros:**
+
+- `wait`: Esperar a que las tareas pendientes terminen.

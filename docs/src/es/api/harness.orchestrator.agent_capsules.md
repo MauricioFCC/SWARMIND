@@ -24,6 +24,17 @@ Capsula de fusion de agentes con control de calidad.
 
 Ejecutar llamadas de agentes con fusion optima.
 
+**Parámetros:**
+
+- `calls`: Lista de llamadas a agentes.
+- `strategy`: Estrategia de fusion. Si None, selecciona automaticamente.
+
+**Retorna:** CapsuleResult con resultados y metricas de ahorro.
+
+**Lanza:**
+
+- `ValueError`: Si strategy es invalido o calls contiene datos invalidos.
+
 ### `clear\_cache() -> None`
 
 Limpiar cache interna de prompts.

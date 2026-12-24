@@ -24,6 +24,12 @@ Elimina una seccion por nombre.
 
 Render sections as a formatted prompt string.
 
+**Parámetros:**
+
+- `format`: 'compact' = single block, 'labeled' = with headers.
+
+**Retorna:** Formatted prompt string.
+
 ### `to\_dict() -> dict[str, Any]`
 
 Serializa la ventana a diccionario (sin contenido completo).

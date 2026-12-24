@@ -16,9 +16,25 @@ Genetic Evolutionary Prompt Algorithm mutator.
 
 Generate N mutated variants of a prompt.
 
+**Parámetros:**
+
+- `source\_agent`: Agent name (e.g. "software-engineer").
+- `original\_prompt`: The full system prompt text.
+- `num\_mutants`: How many variants to generate.
+- `strategies`: Subset of strategies to use (default: all).
+
+**Retorna:** List of MutantPrompt, one per variant.
+
 ### `score\_and\_promote(mutants: list[MutantPrompt], test\_scores: dict[str, float]) -> tuple[MutantPrompt, float]`
 
 Score mutants and return the winner.
+
+**Parámetros:**
+
+- `mutants`: List of MutantPrompt to evaluate.
+- `test\_scores`: Dict mapping mutant\_id -> float score.
+
+**Retorna:** (winning mutant, winning score) tuple.
 
 ### `get\_mutation\_log() -> list[dict[str, Any]]`
 

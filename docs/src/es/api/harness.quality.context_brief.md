@@ -16,10 +16,24 @@ Contexto acotado de una tarea.
 
 Serializa el brief.
 
+**Retorna:** Dict con listas (apto para JSON).
+
 ### `build\_brief(spec\_md: str, diff: str = '', \*, max\_chars: int = DEFAULT\_MAX\_CHARS) -> Brief`
 
 Construye el contexto acotado.
 
+**Parámetros:**
+
+- `spec\_md`: Spec.
+- `diff`: Diff.
+- `max\_chars`: Presupuesto (>= MIN\_BUDGET).
+
 ### `render\_brief(brief: Brief) -> str`
 
 Renderiza el brief final.
+
+**Parámetros:**
+
+- `brief`: Brief construido.
+
+**Retorna:** Markdown acotado.

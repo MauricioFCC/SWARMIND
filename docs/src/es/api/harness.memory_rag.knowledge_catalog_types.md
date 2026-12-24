@@ -24,6 +24,13 @@ Entrada del catálogo (inmutable y validada al construir).
 
 Normaliza una referencia a un ID canónico e idempotente.
 
+**Parámetros:**
+
+- `kind`: Tipo de entrada (enum o su valor).
+- `ref`: URL, DOI, ``arXiv:...`` o un ID ya canónico.
+
+**Retorna:** ID canónico estable ``<kind>:<slug>`` (nunca vacío).
+
 ### `catalog\_text(entry: CatalogEntry) -> str`
 
 Construye el texto indexable (título, resumen, tags y conceptos).

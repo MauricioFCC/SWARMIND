@@ -36,6 +36,20 @@ Resultado determinista de ``search\_mcts``.
 
 Mutacion segment-local (QuantaAlpha): reescribe SOLO el paso fallido.
 
+**Parámetros:**
+
+- `traj`: Trayectoria original (intacta: frozen).
+- `reflect\_hook`: Reflexion que reescribe el ultimo segmento.
+
+**Retorna:** Trayectoria con el ultimo payload reescrito; el resto es idéntico.
+
 ### `crossover(better: Trajectory, worse: Trajectory) -> Trajectory`
 
 Crossover de segmentos (QuantaAlpha): hipotesis del mejor + formula del otro.
+
+**Parámetros:**
+
+- `better`: Padre de mayor recompensa (aporta la hipotesis).
+- `worse`: Padre de menor recompensa (aporta la formula).
+
+**Retorna:** Descendiente con segmentos recombinados y reward 0 (sin evaluar).

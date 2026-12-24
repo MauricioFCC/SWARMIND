@@ -36,9 +36,29 @@ Ejecuta git SIN shell; code=127 si el binario falta (0 shell injection).
 
 Version semver del repo: pyproject.toml > git describe --tags.
 
+**Parámetros:**
+
+- `repo`: Raiz del repositorio local.
+- `run\_git`: Runner DI (default: git real via subprocess).
+
+**Retorna:** Tupla numerica comparable, p. ej. (0, 2, 0).
+
+**Lanza:**
+
+- `UpdateError`: sin pyproject.version y git describe sin tag util.
+
 ### `check\_remote(repo: Path, remote: str = 'origin', branch: str \| None = None, run\_git: RunGit \| None = None) -> UpdateCheck`
 
 Fetch solo-lectura del remoto y clasificacion de estado (sin excepcion).
+
+**Parámetros:**
+
+- `repo`: Raiz del repositorio local.
+- `remote`: Nombre del remote git (default origin).
+- `branch`: Rama objetivo (default: rama actual del repo).
+- `run\_git`: Runner DI para tests sin red.
+
+**Retorna:** UpdateCheck con estado, contadores behind/ahead y versiones.
 
 ### `apply\_update(check: UpdateCheck, \*, repo: Path, log\_path: Path, run\_git: RunGit \| None = None, allow\_downgrade: bool = False, downgrade\_justification: str = '') -> UpdateResult`
 

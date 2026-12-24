@@ -15,3 +15,10 @@ Cuenta tokens reales usando el tokenizador configurado.
 ### `truncate\_to\_token\_limit(text: str, max\_tokens: int) -> str`
 
 Trunca texto para que no exceda max\_tokens.
+
+**Parámetros:**
+
+- `text`: Texto a truncar.
+- `max\_tokens`: Maximo de tokens permitidos (min 1).
+
+**Retorna:** Texto truncado que cumple con el limite.

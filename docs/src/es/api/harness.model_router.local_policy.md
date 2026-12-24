@@ -11,3 +11,9 @@ Politica local-first (inmutable).
 ### `load\_local\_policy(yaml\_path: str \| Path) -> LocalPolicy`
 
 Carga la politica desde YAML + entorno (sin hardcode).
+
+**Parámetros:**
+
+- `yaml\_path`: Ruta del YAML (si no existe, solo defaults+env).
+
+**Retorna:** LocalPolicy validada.

@@ -23,3 +23,13 @@ Especificación de un tier: modelo Ollama, keep\_alive y auto\_pull.
 ### `is\_frontier\_only(task: str) -> bool`
 
 Detecta si una tarea requiere modelo frontier (no delegar a local).
+
+**Parámetros:**
+
+- `task`: Descripcion de la tarea (case-insensitive).
+
+**Retorna:** True si la tarea matchea FRONTIER\_ONLY (diseño/arquitectura/planning/
+
+**Retorna:** síntesis/razonamiento/security audit/code review). "debugging" NO
+
+**Retorna:** matchea (ADR-0069: debug va a CODING local).

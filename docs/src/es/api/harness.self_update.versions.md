@@ -11,3 +11,9 @@ Formatea (0, 2, 0) -> '0.2.0' para logs legibles.
 ### `parse\_semver(texto: str) -> tuple[int, ...] \| None`
 
 Convierte 'v1.2.3-rc1' -> (1, 2, 3); None si no hay digitos utiles.
+
+**Parámetros:**
+
+- `texto`: Version cruda (pyproject, git describe o entrada de log).
+
+**Retorna:** Tupla a 3+ componentes normalizada, o None si es ilegible.

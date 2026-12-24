@@ -12,6 +12,8 @@ Carga progresiva de skills en 3 niveles.
 
 Build the context string for all currently active (loaded) skills.
 
+**Retorna:** Formatted string for LLM context.
+
 ### `get\_loaded\_skill\_names(tier: int \| None = None) -> list[str]`
 
 Get names of loaded skills, optionally filtered by tier.
@@ -19,6 +21,12 @@ Get names of loaded skills, optionally filtered by tier.
 ### `detect\_domains(message: str) -> list[str]`
 
 Detect which domains are relevant to a message.
+
+**Parámetros:**
+
+- `message`: The user message or task description.
+
+**Retorna:** List of domain names ranked by relevance score.
 
 ### `record\_hit(skill\_name: str) -> None`
 

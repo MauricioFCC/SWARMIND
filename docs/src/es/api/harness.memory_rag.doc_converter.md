@@ -16,6 +16,16 @@ Contrato de conversion de documentos binarios a texto Markdown.
 
 Convierte el archivo en \*path\* a Markdown.
 
+**Parámetros:**
+
+- `path`: Ruta absoluta del documento binario.
+
+**Retorna:** Texto Markdown resultante de la conversion.
+
+**Lanza:**
+
+- `DocumentConversionError`: Si la conversion falla por cualquier motivo.
+
 ## `AnyDocConverter`
 
 Implementacion real basada en ``firecrawl-anydoc`` (import lazy).
@@ -24,6 +34,18 @@ Implementacion real basada en ``firecrawl-anydoc`` (import lazy).
 
 Indica si el modulo ``anydoc`` esta instalado en el entorno.
 
+**Retorna:** True si ``import anydoc`` resuelve, False en caso contrario.
+
 ### `convert(path: Path) -> str`
 
 Convierte un documento binario a Markdown con ``anydoc.to\_markdown``.
+
+**Parámetros:**
+
+- `path`: Ruta del documento binario a convertir.
+
+**Retorna:** Texto Markdown resultante.
+
+**Lanza:**
+
+- `DocumentConversionError`: Si falla la importacion o la conversion.

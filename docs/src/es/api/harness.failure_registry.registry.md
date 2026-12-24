@@ -36,30 +36,76 @@ Registry persistente de fallos para aprendizaje autónomo.
 
 Registra un nuevo fallo (append-only, inmutable).
 
+**Parámetros:**
+
+- `task`: Descripción de la tarea que falló.
+- `failure\_type`: Categoría del fallo.
+- `error\_msg`: Mensaje de error original.
+- `root\_cause`: Causa raíz identificada.
+- `resolution`: Cómo se resolvió.
+- `skill\_derived`: Nombre del skill derivado.
+- `severity`: Nivel de severidad.
+- `cause\_class`: Causa de sistema (hardware/software/people/ai-code).
+- `file\_path`: Archivo donde ocurrió.
+- `function\_name`: Función donde ocurrió.
+- `tags`: Tags adicionales.
+
+**Retorna:** El FailureRecord creado.
+
+**Lanza:**
+
+- `ValueError`: Si la causa no es conocida (WHAT/WHY/WHERE).
+
 ### `get\_recent(n: int = 10) -> list[FailureRecord]`
 
 Retorna los N fallos más recientes.
+
+**Parámetros:**
+
+- `n`: Número de registros a retornar.
+
+**Retorna:** Lista de FailureRecord ordenados por timestamp descendente.
 
 ### `get\_all() -> list[FailureRecord]`
 
 Retorna todos los fallos registrados (copia defensiva).
 
+**Retorna:** Lista de FailureRecord en orden de inserción (append-only).
+
 ### `get\_by\_type(failure\_type: FailureType \| str) -> list[FailureRecord]`
 
 Retorna fallos de un tipo específico.
+
+**Parámetros:**
+
+- `failure\_type`: Tipo de fallo a filtrar.
+
+**Retorna:** Lista de FailureRecord del tipo indicado.
 
 ### `get\_by\_severity(severity: Severity \| str) -> list[FailureRecord]`
 
 Retorna fallos de una severidad específica.
 
+**Parámetros:**
+
+- `severity`: Severidad a filtrar.
+
+**Retorna:** Lista de FailureRecord de la severidad indicada.
+
 ### `get\_unresolved() -> list[FailureRecord]`
 
 Retorna fallos aún no resueltos (resolution == 'pending').
+
+**Retorna:** Lista de FailureRecord sin resolver.
 
 ### `get\_skills\_derived() -> list[str]`
 
 Retorna nombres de skills derivados de fallos (deduplicados).
 
+**Retorna:** Lista ordenada de nombres de skills únicos.
+
 ### `stats() -> dict[str, Any]`
 
 Estadísticas del registry para dashboards y evolve loop.
+
+**Retorna:** Dict con conteos por tipo, severidad, skills derivados, etc.

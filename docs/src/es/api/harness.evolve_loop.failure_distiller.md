@@ -12,6 +12,18 @@ Destila fallos resueltos del registry en skills reutilizables.
 
 Genera skills de avoidance a partir de fallos resueltos.
 
+**Parámetros:**
+
+- `max\_skills`: Maximo de skills a generar por corrida.
+
+**Retorna:** Lista de los ``ProceduralSkill`` NUEVOS creados (no los ya existentes).
+
 ### `preview(\*, max\_skills: int = 10) -> list[FailureRecord]`
 
 Proyecta que fallos se destilarian SIN persistir nada en memoria.
+
+**Parámetros:**
+
+- `max\_skills`: Maximo de fallos destilables a proyectar.
+
+**Retorna:** Lista de ``FailureRecord`` que originarian skills nuevos.

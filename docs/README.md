@@ -53,7 +53,12 @@ We follow [Diátaxis](https://diataxis.fr/): four needs, four forms.
 - **Propagation:** repository changes are committed here; `scripts/publish.py`
   pushes and propagates only `.opencode/` (agents, skills, core, commands,
   MCP) to `~/.config/opencode`. Project docs stay versioned in this repo.
-- **Checks:** `scripts/check_docs_links.py` validates internal links and
-  `scripts/check_docs_consistency.py` checks counts against `.opencode/`.
+- **Checks:** `scripts/check_docs_links.py` validates internal links (all
+  public docs, specs and research); `--external` validates http(s) URLs in the
+  weekly CI workflow; `scripts/check_docs_consistency.py` checks counts against
+  `.opencode/`; `scripts/gen_docs_api.py --check` detects API doc drift.
+- **Site:** `python scripts/build_docs_site.py` builds mdBook ES (primary) and
+  EN into `docs/book/{es,en}` plus a landing `docs/book/index.html`.
 - **Specs** describe *how* and *why* a capability exists; the roadmap tracks
-  status and honest gaps; research records papers, sources and measurements.
+  status and honest gaps; research records papers, sources and measurements
+  (both are chronological archives, not rewritten retroactively).

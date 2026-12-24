@@ -12,10 +12,31 @@ Memoria episodica de reflexiones sobre RuscaDB.
 
 Persiste una reflexion.
 
+**Parámetros:**
+
+- `reflection`: Texto de la reflexion.
+- `context`: Metadata adicional (task\_id, score, etc.).
+
+**Retorna:** Id logico del registro (cadena vacia si fallo).
+
 ### `retrieve(query: str, top\_k: int = 5) -> list[dict[str, Any]]`
 
 Recupera reflexiones relevantes via FTS.
 
+**Parámetros:**
+
+- `query`: Consulta.
+- `top\_k`: Numero de resultados.
+
+**Retorna:** Lista de registros con metadata.
+
 ### `compact\_context(query: str, top\_k: int = 5) -> str`
 
 Genera contexto compacto con las reflexiones relevantes.
+
+**Parámetros:**
+
+- `query`: Consulta.
+- `top\_k`: Numero de reflexiones.
+
+**Retorna:** Texto compacto (una linea por reflexion).

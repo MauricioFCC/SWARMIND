@@ -24,6 +24,31 @@ Ejecutor en cascada small -> frontier con gate de confianza.
 
 Ejecuta la cascada sobre la tarea.
 
+**Parámetros:**
+
+- `task`: Texto de la tarea (no vacio).
+- `execute\_fn`: (tier, task) -> (confidence, in\_tokens, out\_tokens).
+- `force\_tier`: Si se indica, ejecuta solo ese tier (escape hatch).
+
+**Retorna:** CascadeResult con ruta final, intentos y costo total.
+
+**Lanza:**
+
+- `ValueError`: Si task esta vacio o el tier es desconocido.
+
 ### `plan\_cost\_aware\_escalation(input\_tokens: int, output\_tokens: int, first\_tier: str = 'small', threshold: float = COST\_ESCALATION\_THRESHOLD\_USD) -> tuple[str, ...]`
 
 Plan de escalera consciente de costo (ADR fr-0001, mejora 1).
+
+**Parámetros:**
+
+- `input\_tokens`: Tokens de entrada estimados de la tarea.
+- `output\_tokens`: Tokens de salida estimados de la tarea.
+- `first\_tier`: Tier inicial de la escalera (default ``small``).
+- `threshold`: Umbral USD de escalada cara.
+
+**Retorna:** Tupla ordenada de tiers a intentar.
+
+**Lanza:**
+
+- `ValueError`: Si ``first\_tier`` no esta en la tabla de precios.

@@ -19,3 +19,13 @@ Pipeline draft-local + review-cloud con router de complejidad.
 ### `run(task: str) -> DraftOutcome`
 
 Ejecuta el pipeline sobre la tarea.
+
+**Parámetros:**
+
+- `task`: Descripcion de la tarea (no vacia).
+
+**Retorna:** DraftOutcome con output, path y tokens cloud.
+
+**Lanza:**
+
+- `ValueError`: Si la tarea esta vacia (WHAT+WHY+WHERE).

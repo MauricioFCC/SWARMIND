@@ -7,3 +7,5 @@ routing\_mutation\_mutate.py — Mutacion determinista de 1-2 genes del genoma.
 ### `mutate(genome: RoutingGenome, \*, neighbors: Mapping[str, Sequence[str]], rng: random.Random) -> RoutingGenome`
 
 Muta 1-2 genes del genoma de forma determinista con ``rng``.
+
+**Retorna:** Genoma mutado (distinto del original).

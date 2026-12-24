@@ -7,3 +7,11 @@ compaction\_pipeline.py — Compactacion en 2 fases: prune luego summarize (ADR-
 ### `prune\_then\_summarize(session\_text: str, budget\_ratio: float = 0.6, store: ArtifactStore \| None = None) -> str`
 
 Evicta tool-results grandes a artifacts y compacta el resto.
+
+**Parámetros:**
+
+- `session\_text`: Texto completo de la sesion (puede ser vacio).
+- `budget\_ratio`: Fraccion a mantener en la fase 2.
+- `store`: ArtifactStore inyectable (default: uno nuevo en memoria).
+
+**Retorna:** Texto compactado con previews+handles en lugar de outputs crudos.

@@ -11,3 +11,9 @@ Resultado de un intento de ejecucion local.
 ### `is\_closed\_task(task: str) -> bool`
 
 Detecta si la tarea es cerrada (segura para ejecucion local).
+
+**Parámetros:**
+
+- `task`: Descripcion de la tarea (case-insensitive).
+
+**Retorna:** True si matchea la allowlist de tareas cerradas sin contexto financiero.

@@ -23,3 +23,7 @@ Reserva el presupuesto del intento y devuelve los episodios otorgados.
 ### `consume(cost: int) -> None`
 
 Gasta ``cost`` episodios del grant actual.
+
+**Lanza:**
+
+- `ValueError`: Si el costo es negativo o excede el grant restante.

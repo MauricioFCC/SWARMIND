@@ -15,3 +15,9 @@ Elimina agentes que no funcionan.
 ### `run\_agent\_evolution(dry\_run: bool = False) -> dict[str, Any]`
 
 Ejecuta el ciclo completo de evolucion de agentes:
+
+**Parámetros:**
+
+- `dry\_run`: Si True, no hace cambios.
+
+**Retorna:** Dict con estadisticas de build y prune.

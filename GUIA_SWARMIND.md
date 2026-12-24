@@ -52,7 +52,7 @@ inyecta. El detalle de delegación y ejemplos está en
 | `python scripts/swarmind.py map "<consulta>"` | Mapa de símbolos acotado por tokens |
 | `python scripts/swarmind.py run -- <cmd>` | Ejecuta y comprime la salida |
 | `python scripts/swarmind.py test --changed` | Solo tests afectados por `git status` |
-| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (20) |
+| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (21) |
 | `python scripts/publish.py` | Push + sync global OpenCode + verificación |
 
 ### Comandos slash de OpenCode

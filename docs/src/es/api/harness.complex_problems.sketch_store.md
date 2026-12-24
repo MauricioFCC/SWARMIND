@@ -16,6 +16,10 @@ Poblacion de sketches con resultados binarios verificados.
 
 Agrega un sketch; los IDs duplicados se rechazan sin pisar.
 
+**Lanza:**
+
+- `ValueError`: Si el sketch\_id es la cadena vacia.
+
 ### `get(sketch\_id: str) -> Sketch`
 
 Devuelve el sketch; KeyError si el ID no existe.
@@ -23,6 +27,11 @@ Devuelve el sketch; KeyError si el ID no existe.
 ### `record\_result(winner\_id: str, loser\_id: str) -> None`
 
 Actualiza Elo con una partida binaria (ganador verifica, perdedor no).
+
+**Lanza:**
+
+- `ValueError`: Si es self-play (mismo sketch).
+- `KeyError`: Si algun ID no existe.
 
 ### `top(k: int) -> tuple[Sketch, ...]`
 

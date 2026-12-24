@@ -11,3 +11,11 @@ Resultado de ``audit\_parity``.
 ### `audit\_parity(db\_path: str \| Path) -> ParityReport`
 
 Audita la paridad caches-vs-valor de la memoria central.
+
+**Parámetros:**
+
+- `db\_path`: Directorio ``data/lancedb`` de la memoria central.
+
+**Retorna:** ParityReport con metricas y bandera de desbalance; report vacio si
+
+**Retorna:** ``db\_path`` no existe.

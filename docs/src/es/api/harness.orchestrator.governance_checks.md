@@ -7,3 +7,5 @@ governance\_checks.py — 4 tests de governance bajo presion (ADR-0089).
 ### `governance\_checklist() -> tuple[tuple[str, str], ...]`
 
 Retorna los 4 tests con su pregunta accionable.
+
+**Retorna:** Tupla (nombre, pregunta) en orden.

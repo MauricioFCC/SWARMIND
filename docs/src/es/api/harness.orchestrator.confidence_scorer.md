@@ -20,6 +20,21 @@ Evaluates confidence of agent outputs using multiple heuristic signals.
 
 Score a single agent completion using heuristic signals.
 
+**Parámetros:**
+
+- `task`: The original task description.
+- `result`: The agent's output/result.
+- `agent`: Agent name (for potential agent-specific tuning).
+- `duration\_ms`: Execution duration in milliseconds.
+
+**Retorna:** ConfidenceScore with aggregated score and reasoning.
+
 ### `score\_debate\_agreement(outputs: dict[str, str]) -> ConfidenceScore`
 
 Score agreement across multiple agent outputs on the same topic.
+
+**Parámetros:**
+
+- `outputs`: Mapping of agent\_name -> output\_text.
+
+**Retorna:** ConfidenceScore based on inter-agent agreement.

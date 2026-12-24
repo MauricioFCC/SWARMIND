@@ -15,3 +15,13 @@ Filtro de output bash con proxy rtk opt-in y metrica de ahorro.
 ### `run(cmd: list[str]) -> FilteredOutput`
 
 Ejecuta el comando con reescritura rtk si aplica (1 sola ejecucion).
+
+**Parámetros:**
+
+- `cmd`: Comando y argumentos (lista; no vacio).
+
+**Retorna:** FilteredOutput con la salida y el flag de reescritura.
+
+**Lanza:**
+
+- `ValueError`: Si el comando esta vacio (WHAT+WHY+WHERE).

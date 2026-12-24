@@ -16,14 +16,26 @@ Acumulador de items para I/O batch fusionado.
 
 Agrega un item al buffer. Dispara flush si se alcanza el limite.
 
+**Parámetros:**
+
+- `item`: Item a agregar al batch.
+
+**Retorna:** True si se agrego, False si el buffer esta lleno (backpressure).
+
 ### `flush() -> int`
 
 Forza un flush del buffer actual.
+
+**Retorna:** Numero de items descargados.
 
 ### `close() -> int`
 
 Cierra el acumulador, forzando flush final.
 
+**Retorna:** Numero de items descargados en flush final.
+
 ### `stats() -> BatchStats`
 
 Retorna estadisticas actuales del acumulador.
+
+**Retorna:** BatchStats con metricas acumuladas.

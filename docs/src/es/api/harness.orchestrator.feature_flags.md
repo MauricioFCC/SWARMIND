@@ -12,10 +12,30 @@ Snapshot inmutable de feature flags.
 
 Construye flags desde el entorno (`SWARMIND\_FF\_<NAME>=1`).
 
+**Retorna:** FeatureFlags con los overrides activos (nombre en minusculas,
+
+**Retorna:** guiones bajos convertidos a guiones).
+
 ### `is\_enabled(name: str) -> bool`
 
 Evalua un flag (default seguro: off).
 
+**Parámetros:**
+
+- `name`: Nombre del flag (no vacio).
+
+**Retorna:** True solo si esta explicitamente encendido.
+
+**Lanza:**
+
+- `ValueError`: Si el nombre esta vacio (WHAT+WHY+WHERE).
+
 ### `is\_enabled(name: str) -> bool`
 
 Atajo: evalua contra flags por defecto (todo off) + entorno.
+
+**Parámetros:**
+
+- `name`: Nombre del flag.
+
+**Retorna:** True si `SWARMIND\_FF\_<NAME>=1` esta activo.

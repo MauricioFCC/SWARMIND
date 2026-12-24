@@ -12,9 +12,22 @@ Caché LRU con TTL para respuestas de agentes.
 
 Recupera un valor del caché si existe y no ha expirado.
 
+**Parámetros:**
+
+- `key`: Clave a buscar en el caché.
+
+**Retorna:** El valor asociado a la clave si existe y es vigente,
+
+**Retorna:** None en caso contrario.
+
 ### `set(key: str, value: Any) -> None`
 
 Almacena un valor en el caché.
+
+**Parámetros:**
+
+- `key`: Clave bajo la cual almacenar el valor.
+- `value`: Valor a almacenar.
 
 ### `clear() -> None`
 
@@ -23,3 +36,9 @@ Limpia todas las entradas del caché y resetea estadísticas.
 ### `invalidate(key: str) -> bool`
 
 Invalida una entrada específica del caché.
+
+**Parámetros:**
+
+- `key`: Clave a invalidar.
+
+**Retorna:** True si la clave existía y fue eliminada, False en caso contrario.

@@ -12,10 +12,25 @@ Error devuelto por el C-ABI de RuscaDB.
 
 Carga la biblioteca del C-ABI y enlaza sus firmas.
 
+**Parámetros:**
+
+- `path`: Ruta explicita de la biblioteca; si es None se busca en
+``RUSCADB\_FFI\_LIB`` y en ``target/{debug,release}``.
+
+**Retorna:** La biblioteca cargada con ``argtypes``/``restype`` configurados.
+
+**Lanza:**
+
+- `FileNotFoundError`: si no se encuentra la biblioteca.
+
 ### `last\_error() -> str`
 
 Devuelve el ultimo mensaje de error del hilo actual.
 
+**Retorna:** El mensaje en UTF-8 (vacio si no hay error registrado).
+
 ### `capabilities() -> dict[str, bool]`
 
 Devuelve que funciones extendidas expone la DLL cargada.
+
+**Retorna:** Mapa ``nombre -> disponible`` para las capacidades extendidas.

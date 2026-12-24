@@ -12,6 +12,14 @@ Wrapper async que delega en un store sincrono.
 
 Construye el store RuscaDB y lo envuelve en async.
 
+**Parámetros:**
+
+- `db\_path`: Ruta de la base (``None`` usa el default de MemoryConfig).
+- `write\_actor`: Activa el actor de escritura.
+- `\*\*kwargs`: Argumentos extra para ``RuscaDBStore`` (p. ej. ``readonly``).
+
+**Retorna:** Instancia async lista para usarse.
+
 ### `search(collection: str, query\_vector: Any, top\_k: int = 5, \*\*kwargs: Any) -> list[dict[str, Any]]`
 
 Busqueda densa asincrona (KNN).

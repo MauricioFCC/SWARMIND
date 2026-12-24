@@ -16,17 +16,31 @@ _Sin docstring._
 
 Hook de carga: notifica la activacion del plugin.
 
+**Parámetros:**
+
+- `ctx`: Contexto compartido (EventBus/config). Puede ser None.
+
 ### `on\_unload(ctx: Any) -> None`
 
 Hook de descarga: notifica la desactivacion del plugin.
+
+**Parámetros:**
+
+- `ctx`: Contexto compartido. Puede ser None.
 
 ### `events() -> tuple[str, ...]`
 
 Eventos a los que suscribirse (se activa con tool/loaded).
 
+**Retorna:** Tupla con el evento "tool/loaded".
+
 ### `on\_tool\_loaded(event: Any) -> None`
 
 Handler del evento tool/loaded: notifica la llegada del evento.
+
+**Parámetros:**
+
+- `event`: Evento del bus (harness.orchestrator.event\_bus.Event).
 
 ## `EchoTool(PluginBase)`
 

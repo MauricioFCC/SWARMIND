@@ -24,6 +24,20 @@ Gate deny-by-default de capacidades con journal de auditoría.
 
 Evalúa una acción, la audita y devuelve la decisión.
 
+**Parámetros:**
+
+- `action`: Acción a evaluar.
+
+**Retorna:** ``CapabilityDecision`` registrada en el journal.
+
 ### `enforce(action: Action) -> None`
 
 Deniega con ``PermissionError`` si la acción no está permitida.
+
+**Parámetros:**
+
+- `action`: Acción a ejecutar.
+
+**Lanza:**
+
+- `PermissionError`: Si la capacidad no cubre la acción.

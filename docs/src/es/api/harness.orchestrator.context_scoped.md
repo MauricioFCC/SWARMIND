@@ -12,9 +12,23 @@ Contexto aislado con herencia jerarquica.
 
 Crear un contexto hijo que hereda del padre.
 
+**Parámetros:**
+
+- `name`: Nombre del nuevo contexto.
+
+**Retorna:** Nuevo ScopedContext con este como padre.
+
 ### `get(key: str, default: Any = None, inherit: bool = False) -> Any`
 
 Obtener valor de una clave.
+
+**Parámetros:**
+
+- `key`: Clave a buscar.
+- `default`: Valor por defecto.
+- `inherit`: Si True, busca tambien en padres.
+
+**Retorna:** Valor de la clave o default si no existe.
 
 ### `set(key: str, value: Any) -> None`
 

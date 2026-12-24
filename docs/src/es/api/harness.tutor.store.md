@@ -8,6 +8,12 @@ Persistencia JSON atómica del estado del modo tutor.
 
 Ruta del estado del tutor (env > MEMORY\_ROOT > Documents portable).
 
+**Retorna:** ``TUTOR\_STATE\_PATH`` si está definido; si no,
+
+**Retorna:** ``<MEMORY\_ROOT>/data/tutor/sessions.json``; si no,
+
+**Retorna:** ``Path.home()/Documents/Memory\_Proyects/data/tutor/sessions.json``.
+
 ## `TutorStore`
 
 Almacén JSON de sesiones de tutoría (escritura atómica).

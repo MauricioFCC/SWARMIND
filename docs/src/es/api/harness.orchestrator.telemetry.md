@@ -36,6 +36,8 @@ Añade un subtask record y actualiza estadísticas.
 
 Flat list of all subtask entries, compatible with CognitiveState format.
 
+**Retorna:** List of dicts with keys: subtask\_id, agent, description, timestamp.
+
 ### `record\_error() -> None`
 
 Incrementa el contador de errores (delegado desde CognitiveState).
@@ -71,6 +73,13 @@ Tracker de telemetría.
 ### `enable\_golden\_signals(\*\*kwargs) -> GoldenSignals`
 
 Habilita Golden Signals LLM en este tracker (Composition Root).
+
+**Parámetros:**
+
+- `\*\*kwargs`: argumentos para GoldenSignals (cost\_input\_per\_1k,
+cost\_output\_per\_1k, cache\_read\_discount).
+
+**Retorna:** La instancia de GoldenSignals creada.
 
 ### `start\_session(session\_id: str, task: str, project: str = '') -> SessionTelemetry`
 

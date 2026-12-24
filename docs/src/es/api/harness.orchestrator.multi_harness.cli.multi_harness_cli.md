@@ -16,6 +16,12 @@ Muestra el estado de todos los runtimes en el proyecto.
 
 Detecta y muestra el runtime activo.
 
+**Parámetros:**
+
+- `project\_root`: Raiz del proyecto.
+
+**Retorna:** RuntimeInfo del runtime detectado.
+
 ### `cmd\_validate(project\_root: Path \| None = None) -> bool`
 
 Valida la estructura del proyecto para todos los runtimes.

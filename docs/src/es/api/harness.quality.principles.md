@@ -12,14 +12,30 @@ Principio con nombre y sus códigos N1.
 
 Principios sin ningún código N1.
 
+**Retorna:** Nombres sin mapeo (vacío si todos están cubiertos).
+
 ### `principles\_for(code: str) -> tuple[Principle, ...]`
 
 Principios que gobiernan un código N1.
+
+**Parámetros:**
+
+- `code`: Código N1 (p. ej. ``GATE``).
+
+**Retorna:** Principios que citan ese código.
 
 ### `principle(name: str) -> Principle \| None`
 
 Busca un principio por nombre.
 
+**Parámetros:**
+
+- `name`: Nombre kebab-case.
+
+**Retorna:** El principio o ``None``.
+
 ### `render\_table() -> str`
 
 Renderiza el mapa principio → códigos como markdown.
+
+**Retorna:** Tabla determinista (sin fecha ni rutas).

@@ -8,10 +8,28 @@ Formateo de estados y metricas del panel de salud (SP-19).
 
 Traduce un booleano opcional de gate a ``pass``/``fail``/``unknown``.
 
+**Parámetros:**
+
+- `ok`: Resultado del gate, o ``None`` si no hay datos.
+
+**Retorna:** ``"unknown"`` con ``None``; ``"pass"`` o ``"fail"`` en otro caso.
+
 ### `fmt\_rate(value: float \| None) -> str`
 
 Formatea una tasa opcional con 2 decimales o ``unknown``.
 
+**Parámetros:**
+
+- `value`: Tasa en ``[0, 1]`` o ``None`` sin datos.
+
+**Retorna:** Cadena formateada (``"unknown"`` si no hay datos).
+
 ### `fmt\_field(value: object \| None) -> str`
 
 Formatea un campo escalar opcional o ``unknown`` si no hay datos.
+
+**Parámetros:**
+
+- `value`: Valor escalar o ``None``.
+
+**Retorna:** Cadena del valor o ``"unknown"``.

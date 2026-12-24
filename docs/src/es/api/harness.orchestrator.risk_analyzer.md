@@ -24,10 +24,23 @@ Analizador de riesgos emergentes multi-dominio con registro y consulta.
 
 Obtiene riesgos filtrados opcionalmente por dominio y nivel minimo.
 
+**Parámetros:**
+
+- `domain`: Filtro por dominio de riesgo. Si es None, incluye todos.
+- `min\_level`: Nivel minimo de riesgo (inclusivo). Si es None, incluye todos.
+
+**Retorna:** Lista de riesgos que cumplen los filtros aplicados.
+
 ### `add\_risk(risk: Risk) -> None`
 
 Agrega un nuevo riesgo al analizador.
 
+**Parámetros:**
+
+- `risk`: Instancia de Risk a registrar.
+
 ### `get\_summary() -> dict[str, Any]`
 
 Retorna un resumen estadistico de los riesgos registrados.
+
+**Retorna:** Diccionario con total de riesgos, conteo por dominio y por nivel.

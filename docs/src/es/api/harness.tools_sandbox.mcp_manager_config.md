@@ -15,3 +15,5 @@ Configuración de un servidor MCP con transporte dual (http/stdio).
 ### `is\_stdio() -> bool`
 
 Indica si el servidor usa transporte stdio (subproceso).
+
+**Retorna:** True si ``transport == "stdio"``; False si es http.

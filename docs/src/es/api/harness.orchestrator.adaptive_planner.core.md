@@ -27,3 +27,10 @@ Determina si se debe re-planificar basado en feedback.
 ### `estimate\_levels(task: str, strategy: PlanStrategy) -> int`
 
 Estima el número óptimo de niveles para una tarea.
+
+**Parámetros:**
+
+- `task`: Mensaje de la tarea.
+- `strategy`: Estrategia elegida.
+
+**Retorna:** Número de niveles recomendados.

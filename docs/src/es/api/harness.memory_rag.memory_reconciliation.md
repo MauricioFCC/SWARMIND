@@ -19,3 +19,11 @@ Indica si toca reconciliar en este paso.
 ### `reconcile\_collection(store: Any, collection: str, now: dt.datetime \| None = None) -> ReconciliationReport`
 
 Reconcilia una coleccion (injection, tamper y duplicados).
+
+**Parámetros:**
+
+- `store`: Store con ``entries`` y ``update\_records``.
+- `collection`: Coleccion a reconciliar.
+- `now`: Instante de referencia (default UTC actual).
+
+**Retorna:** ``ReconciliationReport`` con los conteos de la pasada.

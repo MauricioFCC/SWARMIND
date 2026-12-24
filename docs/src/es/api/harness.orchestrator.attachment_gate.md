@@ -12,6 +12,24 @@ Registro de admision de un attachment.
 
 Admite un archivo registrando su digest (fail si no existe).
 
+**Parámetros:**
+
+- `path`: Archivo a admitir.
+
+**Retorna:** AttachmentRecord con digest y tamano.
+
+**Lanza:**
+
+- `FileNotFoundError`: Si no existe (WHAT+WHY+WHERE).
+
 ### `verify\_attachment(record: AttachmentRecord) -> bool`
 
 Verifica que el archivo no cambio desde admit (fail-closed).
+
+**Parámetros:**
+
+- `record`: Registro de admision.
+
+**Retorna:** True si digest y tamano coinciden; False en cualquier cambio
+
+**Retorna:** (swap, append, truncate) o si desaparecio.

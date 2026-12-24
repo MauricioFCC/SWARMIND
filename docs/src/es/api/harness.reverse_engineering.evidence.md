@@ -72,6 +72,16 @@ Registro append-only de evidencias, indexado por id.
 
 Añade (o reutiliza) una evidencia y devuelve su id.
 
+**Parámetros:**
+
+- `evidence`: Registro a añadir; si no tiene id se sella.
+
+**Retorna:** Id ``ev\_...`` de la evidencia.
+
+**Lanza:**
+
+- `EvidenceTampered`: Si el id no corresponde al contenido.
+
 ### `get(evidence\_id: str) -> Evidence \| None`
 
 Devuelve la evidencia por id o ``None``.

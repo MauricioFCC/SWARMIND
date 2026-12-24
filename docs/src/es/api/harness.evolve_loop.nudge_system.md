@@ -12,6 +12,12 @@ Sistema de nudges automaticos para persistir contexto valioso.
 
 Evalua si es momento de generar un nudge.
 
+**Parámetros:**
+
+- `force`: Si True, fuerza el nudge aunque no haya pasado el intervalo.
+
+**Retorna:** Dict con info del nudge creado, o None si no se creo nada.
+
 ### `force\_nudge() -> dict[str, Any] \| None`
 
 Force a nudge regardless of interval.

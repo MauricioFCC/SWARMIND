@@ -16,6 +16,18 @@ Registro ordenado por ``seq`` de los envelopes despachados.
 
 Añade un envelope al log y lo devuelve (``seq`` asignada o explícita).
 
+**Parámetros:**
+
+- `kind`: Tipo de mensaje.
+- `payload`: Datos del mensaje.
+- `trace\_id`: Correlación req/resp.
+- `source`: Origen lógico.
+- `seq`: Secuencia explícita (replay); por defecto la siguiente.
+
+**Lanza:**
+
+- `EventLogFullError`: Si está lleno y ``overflow="raise"``.
+
 ### `entries() -> tuple[MessageEnvelope, ...]`
 
 Copia inmutable de los envelopes en orden de ``seq``.

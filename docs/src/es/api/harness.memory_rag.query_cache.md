@@ -16,6 +16,13 @@ Genera la clave de cache para una query.
 
 Devuelve el resultado cacheado o None si expiro/no existe.
 
+**Parámetros:**
+
+- `sql`: Consulta RQL usada como clave.
+- `params`: Parametros que completan la clave.
+
+**Retorna:** El valor cacheado vigente, o ``None`` en miss/expiracion.
+
 ### `set(sql: str, value: Any, params: tuple[Any, ...] = (), collection: str \| None = None) -> None`
 
 Almacena un resultado en cache.
@@ -31,3 +38,9 @@ Vacia toda la cache.
 ### `stats() -> dict[str, int]`
 
 Estadisticas de uso de la cache.
+
+**Retorna:** ``entries`` y ``collections`` vigentes, mas los contadores
+
+**Retorna:** acumulados ``hits``/``misses``/``expired`` (``expired`` es un
+
+**Retorna:** subconjunto de ``misses``).

@@ -44,6 +44,10 @@ Sube como máximo un nivel, con tope ``PARTIAL``.
 
 Revela la solución SOLO con confirmación explícita.
 
+**Lanza:**
+
+- `ValueError`: Si ``confirm`` es False (petición no explícita).
+
 ### `repeat(session: TutorSession) -> TutorSession`
 
 Reinicia la escalera a ``QUESTION`` (repaso sin bajar intentos).

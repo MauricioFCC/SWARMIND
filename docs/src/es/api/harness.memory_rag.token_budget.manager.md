@@ -8,6 +8,8 @@ Budget manager a nivel de sesion: ``BudgetManager`` y singleton.
 
 Retorna el TokenBudgetManager global (singleton perezoso).
 
+**Retorna:** Instancia unica de ``TokenBudgetManager``.
+
 ## `BudgetManager`
 
 Manages token budgets across all agents in a session.
@@ -15,6 +17,13 @@ Manages token budgets across all agents in a session.
 ### `register\_agent(agent\_id: str, budget: int \| None = None, priority: int = PRIORITY\_NORMAL, session\_id: str \| None = None) -> TokenBudget`
 
 Registra un agente con su presupuesto de tokens.
+
+**Parámetros:**
+
+- `agent\_id`: Identificador del agente.
+- `budget`: Presupuesto explicito opcional.
+- `priority`: Prioridad del agente.
+- `session\_id`: Sesion padre opcional.
 
 ### `get\_budget(agent\_id: str) -> TokenBudget \| None`
 
@@ -27,6 +36,8 @@ Get existing budget or create one.
 ### `redistribute\_idle() -> dict[str, int]`
 
 Redistribuye presupuesto ocioso de agentes inactivos a activos.
+
+**Retorna:** Dict {agent\_id: tokens\_received}.
 
 ### `session\_snapshot(session\_id: str) -> dict[str, Any]`
 

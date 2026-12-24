@@ -16,14 +16,39 @@ Hallazgo del contrato de CLI.
 
 Audita el texto de un script.
 
+**Parámetros:**
+
+- `path`: Ruta usada en el hallazgo.
+- `text`: Contenido del script.
+
+**Retorna:** Hallazgos en orden estable.
+
 ### `audit\_paths(paths: Iterable[Path \| str]) -> list[CliIssue]`
 
 Audita archivos/directorios.
+
+**Parámetros:**
+
+- `paths`: Rutas a auditar.
+
+**Retorna:** Hallazgos ordenados.
 
 ### `has\_errors(issues: Sequence[CliIssue]) -> bool`
 
 Indica si hay hallazgos ``ERROR``.
 
+**Parámetros:**
+
+- `issues`: Hallazgos.
+
+**Retorna:** True si alguno es ERROR.
+
 ### `render(issues: Sequence[CliIssue]) -> str`
 
 Renderiza los hallazgos como líneas legibles.
+
+**Parámetros:**
+
+- `issues`: Hallazgos.
+
+**Retorna:** Texto (vacío si no hay).

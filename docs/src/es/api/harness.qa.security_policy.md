@@ -16,6 +16,8 @@ Escanea un repositorio y reporta violaciones de la politica.
 
 Escanea todos los archivos del repositorio.
 
+**Retorna:** Lista de SecurityFinding ordenada por archivo y linea.
+
 ### `has\_violations(findings: list[SecurityFinding] \| None = None) -> bool`
 
 True si hay violaciones (por defecto escanea el repo).
@@ -23,3 +25,9 @@ True si hay violaciones (por defecto escanea el repo).
 ### `print\_report(findings: list[SecurityFinding] \| None = None) -> str`
 
 Genera un reporte legible de violaciones.
+
+**Parámetros:**
+
+- `findings`: lista de hallazgos (por defecto escanea el repo).
+
+**Retorna:** Texto del reporte listo para imprimir.

@@ -20,6 +20,12 @@ Retorna la ruta absoluta a la raíz del proyecto.
 
 Parsea un mensaje extrayendo @rol: y !comandos.
 
+**Parámetros:**
+
+- `task`: Texto de entrada (e.g., "@builder: haz X", "!iteration end", o "implementa una API en Rust")
+
+**Retorna:** Tuple de (rol detectado o None para !comandos, texto limpio)
+
 ### `format\_task\_with\_role(role: str, task: str) -> str`
 
 Formatea tarea con @rol: prefix.
@@ -27,6 +33,17 @@ Formatea tarea con @rol: prefix.
 ### `load\_vector\_store(db\_path: str \| None = None) -> Any`
 
 Carga el vector store LanceDB, con manejo de errores claro.
+
+**Parámetros:**
+
+- `db\_path`: Ruta opcional a la base de datos
+
+**Retorna:** Instancia de LanceVectorStore
+
+**Lanza:**
+
+- `ImportError`: Si LanceDB no está instalado
+- `RuntimeError`: Si no se puede conectar
 
 ### `check\_first\_run(harness\_root: Path) -> bool`
 

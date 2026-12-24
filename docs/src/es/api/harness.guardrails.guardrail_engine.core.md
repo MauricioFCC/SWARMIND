@@ -11,3 +11,5 @@ Motor de guardrails multi-capa para Swarmind.
 ### `summary() -> str`
 
 Retorna un resumen legible del estado del motor.
+
+**Retorna:** String multilinea con el resumen.

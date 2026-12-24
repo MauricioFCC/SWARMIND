@@ -12,6 +12,13 @@ Matriz allowlist origen→destinos (deny-by-default).
 
 Indica si origin tiene permiso de delegar hacia target.
 
+**Parámetros:**
+
+- `origin`: Proyecto solicitante.
+- `target`: Proyecto destino.
+
+**Retorna:** True solo si existe la entrada explícita en la allowlist.
+
 ## `AuditEntry`
 
 Registro inmutable de una decisión/envío federado.
@@ -27,3 +34,16 @@ Bus de delegación entre proyectos con gobernanza y auditoría.
 ### `send\_task(task: FederatedTask) -> SendResult`
 
 Ejecuta una tarea federada en el proyecto destino.
+
+**Parámetros:**
+
+- `task`: Tarea en estado SUBMITTED registrada previamente en el
+store del bus.
+
+**Retorna:** SendResult con la tarea en estado terminal.
+
+**Lanza:**
+
+- `PermissionError`: si la gobernanza deniega el par origen→destino.
+- `ValueError`: si la tarea no está en SUBMITTED o la skill no está
+declarada en la card destino.

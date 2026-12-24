@@ -80,6 +80,17 @@ Is active.
 
 Factory function to create the appropriate gateway.
 
+**Parámetros:**
+
+- `gateway\_type`: One of "cli", "slack", "telegram".
+- `config`: Optional dict with keys like ``token``, ``channel``, ``chat\_id``.
+
+**Retorna:** A ``MessageGateway`` instance.
+
+**Lanza:**
+
+- `ValueError`: If the gateway type is unknown.
+
 ### `load\_gateway\_config() -> dict[str, Any]`
 
 Load gateway configuration from gateway\_config.yaml.

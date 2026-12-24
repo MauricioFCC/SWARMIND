@@ -32,6 +32,30 @@ Generador de casos de prueba con guardrails anti-alucinacion.
 
 Ejecuta todos los guardrails activos sobre un caso.
 
+**Parámetros:**
+
+- `caso`: Caso de prueba a validar.
+- `especificacion`: Texto de especificacion original.
+
+**Retorna:** GuardrailResult compuesto acumulando todas las violaciones.
+
+**Lanza:**
+
+- `TypeError`: Si caso no es instancia de TestCase.
+
 ### `generate(especificacion: str, lenguaje: str = 'python', framework: str = 'pytest', cantidad: int = 1) -> TestSuite`
 
 Genera una suite de casos de prueba validados.
+
+**Parámetros:**
+
+- `especificacion`: Descripcion textual del componente a testear.
+- `lenguaje`: Lenguaje de programacion destino.
+- `framework`: Framework de testing.
+- `cantidad`: Numero de casos a generar (default 1).
+
+**Retorna:** TestSuite con los casos generados y validados.
+
+**Lanza:**
+
+- `ValueError`: Si cantidad < 1 o especificacion vacia.

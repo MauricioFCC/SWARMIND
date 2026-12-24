@@ -1,0 +1,26 @@
+# Specs (SDD)
+
+Registro cronológico de especificaciones de SWARMIND. Cada archivo documenta
+un contrato funcional de su fecha; el estado vigente del sistema se consulta
+en [`docs/src/es/roadmap/estado.md`](../src/es/roadmap/estado.md) y el detalle
+de cambios en [`CHANGELOG.md`](../../CHANGELOG.md). Las specs históricas no se
+reescriben retroactivamente: si un contrato cambia se crea/actualiza una spec
+nueva o se deja nota de su estado.
+
+## Specs de referencia reciente
+
+- [`docs-api-recursiva.md`](docs-api-recursiva.md) — API recursiva, `--check`, `--dry-run` y barrido CRUD.
+- [`docs-site-enlaces-externos.md`](docs-site-enlaces-externos.md) — sitio mdBook, enlaces externos y archivado de históricos.
+- [`docs-ssot-drift.md`](docs-ssot-drift.md) — consistencia de docs contra `.opencode/`.
+- [`repo-image-docs-2026-11-06.md`](repo-image-docs-2026-11-06.md) — fachada README/hubs/índices.
+- [`frontier-cycle.md`](frontier-cycle.md) — procedimiento del ciclo frontera.
+- [`tdd-mutation-gate.md`](tdd-mutation-gate.md) — umbrales de mutación por paquete.
+
+## Convenciones
+
+- Una spec debe tener objetivo, ACs testeables, diseño, límites honestos y
+  enlaces a tests/evidencia.
+- Las specs viven versionadas; los ADR de gobierno son locales y no se
+  enlazan desde documentación pública.
+- `python scripts/check_docs_links.py` valida también los enlaces internos de
+  `docs/specs/` y `docs/research/`.

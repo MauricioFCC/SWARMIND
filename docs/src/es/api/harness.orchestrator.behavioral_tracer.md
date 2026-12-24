@@ -28,6 +28,11 @@ Trazabilidad de decisiones de agentes.
 
 Context manager para trazar una tarea.
 
+**Parámetros:**
+
+- `agent`: Nombre del agente.
+- `task\_id`: ID unico de la tarea.
+
 ### `get\_report(task\_id: str) -> dict[str, Any] \| None`
 
 Obtiene el reporte de trazabilidad de una tarea.
@@ -35,3 +40,5 @@ Obtiene el reporte de trazabilidad de una tarea.
 ### `get\_agent\_behavior\_summary(agent: str) -> dict[str, Any]`
 
 Resumen del comportamiento historico de un agente.
+
+**Retorna:** Dict con fingerprint mas comun, decisiones frecuentes, etc.

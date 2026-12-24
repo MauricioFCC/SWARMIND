@@ -39,3 +39,11 @@ Retorna la lista de guardrails predefinidos.
 ### `check\_all(source: str, filename: str = '<string>', guardrails: list[GuardrailFn] \| None = None) -> GuardrailResult`
 
 Ejecuta todos los guardrails sobre el codigo.
+
+**Parámetros:**
+
+- `source`: Codigo fuente a validar.
+- `filename`: Nombre del archivo (opcional).
+- `guardrails`: Lista de funciones guardrail. Default: builtin\_guardrails().
+
+**Retorna:** GuardrailResult con todas las violaciones encontradas.

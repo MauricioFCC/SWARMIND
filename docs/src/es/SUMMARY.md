@@ -22,7 +22,6 @@
 # Agentes (26)
 
 - [Índice generado de agentes](agents/INDEX.md)
-- [Guía de agentes y skills](guide/agentes-y-skills.md)
 
 # Skills (50)
 
@@ -46,6 +45,7 @@
 
 # Referencia
 
+- [Índice de referencia](reference/README.md)
 - [Glosario de Términos](reference/glosario.md)
 - [Investigación Aplicada 2026](reference/investigacion-aplicada.md)
 - [Comparativa Harness 2026](reference/comparativa-harness-2026.md)
@@ -56,3 +56,4 @@
 # Roadmap
 
 - [Estado del Proyecto](roadmap/estado.md)
+- [Histórico de ciclos](roadmap/estado-historico.md)

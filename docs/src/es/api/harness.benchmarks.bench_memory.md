@@ -7,3 +7,5 @@ Benchmark: Memoria y RAG.
 ### `bench\_memory() -> dict[str, Any]`
 
 Ejecuta el benchmark de inserción y búsqueda vectorial en memoria.
+
+**Retorna:** Dict con métricas de tiempos, throughput y QPS.

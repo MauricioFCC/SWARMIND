@@ -24,6 +24,12 @@ Router de dificultad que clasifica una tarea y determina el pipeline.
 
 Clasifica una tarea y devuelve la decisión de ruteo.
 
+**Parámetros:**
+
+- `message`: La tarea del usuario.
+
+**Retorna:** RoutingDecision con nivel de complejidad, pipeline, y features.
+
 ### `estimate\_subtasks(message: str) -> int`
 
 Estima cuántas subtasks generará esta tarea.
@@ -32,9 +38,24 @@ Estima cuántas subtasks generará esta tarea.
 
 Numero de agentes (fan-out) para ``message``, respetando el cap.
 
+**Parámetros:**
+
+- `message`: Tarea del usuario.
+- `decider`: Decisor inyectable; si es ``None`` usa ``ScaleDecider()``
+(lee el cap del env o ``MAX\_FANOUT\_DEFAULT``).
+
+**Retorna:** Entero ``>= 1`` y ``<= max\_fanout`` (nunca mayor que el cap).
+
 ### `route\_slm(message: str, task\_type: str = 'classification') -> dict[str, Any]`
 
 Recomienda la ruta de ejecución SLM-first (ADR-0034).
+
+**Parámetros:**
+
+- `message`: La tarea del usuario.
+- `task\_type`: tipo de tarea para SlmRouter (ver SLM\_FRIENDLY\_TASKS).
+
+**Retorna:** Dict con decision (slm/frontier), pipeline, y score.
 
 ### `classify\_batch(messages: list[str]) -> dict[str, RoutingDecision]`
 

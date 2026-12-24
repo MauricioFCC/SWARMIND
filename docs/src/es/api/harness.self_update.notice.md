@@ -19,3 +19,14 @@ Lee el state ({} si falta o esta corrupto; nunca lanza).
 ### `update\_notice(repo: Path, \*, state\_path: Path \| None = None, cooldown\_hours: float = DEFAULT\_COOLDOWN\_HOURS, run\_git: RunGit \| None = None) -> UpdateNotice \| None`
 
 Aviso de update con rate-limit (spec SU-01..SU-05).
+
+**Parámetros:**
+
+- `repo`: Raiz del repositorio local.
+- `state\_path`: Ruta del state (default ``<repo>/.swarmind/notice.json``).
+- `cooldown\_hours`: Horas entre fetches (``0`` anula el rate-limit).
+- `run\_git`: Runner DI para tests sin red.
+
+**Retorna:** ``UpdateNotice`` si toca avisar; ``None`` si esta en cooldown, es
+
+**Retorna:** degradado (SU-03) o falla algo (SU-05: nunca lanza).

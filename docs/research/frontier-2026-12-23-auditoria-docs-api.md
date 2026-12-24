@@ -39,8 +39,23 @@ Criterios de evaluacion: exactitud del enlace (validos/total), cobertura de modu
 3. **CRUD documental:** crear docs API faltantes; actualizar indices/manual; borrar paginas duplicadas de agentes/skills y stubs tecnicos obsoletos; conservar `agents/INDEX.md`, `skills/INDEX.md`, `registry.md`, `tiers.md`, `otras.md` (actualizado a 50 skills) y los 4 cuadrantes Diataxis.
 4. **Gate de enlaces ampliado:** validar todos los `.md` de `docs/src/` y docs raiz para que la regresion no vuelva.
 
-## 4. Lo no aplicado
+## 4. Lo no aplicado (ciclo 11.130)
 
 - No se reescriben los 1428 lineas de `roadmap/estado.md` ni el historial de `docs/specs/`/`docs/research/`: son registros cronologicos y su valor es la trazabilidad.
 - No se valida la red en CI para enlaces externos (flaky); solo enlaces internos.
 - No se genera sitio HTML ni se publica mdBook en este ciclo.
+
+## 5. Seguimiento 11.131 - Cierre de pendientes
+
+- **`gen_docs_api.py --check`** (gate `docs-api`, 21 gates) y `--dry-run`;
+  parser Griffe automatico renderiza Args/Returns/Raises y metodos; tests +
+  PBT; mutacion del generador **62/79 (78.5 %)**.
+- **Enlaces externos**: `check_docs_links.py --external` con HEAD->GET,
+  timeout/workers y fetcher inyectable; 404/4xx definitivos bloquean, 403/429/
+  timeouts/5xx se reportan como no verificables; workflow semanal
+  `docs-external-links.yml`; medicion real: 202 URLs, 0 fallidos, 7 no
+  verificables.
+- **Sitio HTML**: `build_docs_site.py` (mdBook 0.5.4, ES primario + EN,
+  landing) + `docs.yml`; build local real en `docs/book/{es,en}`.
+- **Historicos**: `estado.md` conciso (66 lineas) + `estado-historico.md`;
+  indices de specs/research/reference; gate de enlaces sobre 872 docs (0 rotos).

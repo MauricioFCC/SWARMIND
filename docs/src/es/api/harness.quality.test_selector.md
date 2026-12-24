@@ -8,6 +8,21 @@ Seleccion incremental de tests por imports (alternativa sin deps a testmon).
 
 Devuelve los tests afectados por ``changed`` segun imports AST.
 
+**Parámetros:**
+
+- `root`: Raiz del repo.
+- `changed`: Rutas relativas de archivos cambiados.
+
+**Retorna:** Lista ordenada de tests relativos a ``root``; vacia si no hay impacto
+
+**Retorna:** o ningun archivo cambiado mapea a un test.
+
 ### `parse\_porcelain(output: str) -> list[str]`
 
 Extrae rutas cambiadas de ``git status --porcelain``.
+
+**Parámetros:**
+
+- `output`: Salida del comando git.
+
+**Retorna:** Lista ordenada de rutas relativas unicas.

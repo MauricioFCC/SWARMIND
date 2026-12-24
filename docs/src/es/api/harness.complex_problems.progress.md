@@ -12,6 +12,19 @@ Ledger monotono id->evidencia con journal JSONL append-only.
 
 Registra un problema resuelto con su evidencia (idempotente).
 
+**Parámetros:**
+
+- `problem\_id`: Identificador estable del problema.
+- `evidence`: Prueba/programa formal que lo resolvio.
+
+**Retorna:** True si es la primera vez; False si ya estaba resuelto (la
+
+**Retorna:** evidencia original se preserva, nunca se pisa).
+
+**Lanza:**
+
+- `ValueError`: Si el ID o la evidencia estan vacios.
+
 ### `is\_solved(problem\_id: str) -> bool`
 
 True si el problema ya fue resuelto (monotonía).

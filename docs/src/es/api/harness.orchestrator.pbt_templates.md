@@ -12,6 +12,12 @@ Template de property-based testing con holes rellenables.
 
 Rellena los holes del template con kwargs.
 
+**Parámetros:**
+
+- `\*\*kwargs`: Valores para cada hole {nombre\_hole}.
+
+**Retorna:** Codigo del test con holes reemplazados.
+
 ### `required\_holes() -> list[str]`
 
 Extrae los nombres de holes requeridos del template.
@@ -23,6 +29,12 @@ Obtiene un template por nombre.
 ### `suggest\_templates(description: str) -> list[PBTTemplate]`
 
 Sugiere templates relevantes basado en palabras clave de la descripcion.
+
+**Parámetros:**
+
+- `description`: Descripcion de la funcion a testear.
+
+**Retorna:** Lista de templates relevantes ordenados por pertinencia.
 
 ### `templates\_by\_tag(tag: str) -> list[PBTTemplate]`
 

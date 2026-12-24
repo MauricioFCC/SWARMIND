@@ -12,6 +12,13 @@ Mesa de Trabajo — Debate multi-agente sobre calidad de software.
 
 Componer agentes dinamicamente usando SkillBundler (SIGMA pattern).
 
+**Parámetros:**
+
+- `topic`: Tema del debate.
+- `available\_agents`: Agentes disponibles para componer.
+
+**Retorna:** Lista de perfiles de agente compuestos.
+
 ### `debate(topic: str, agents: list[str] \| None = None, rounds: int = 3, use\_bundler: bool = False, creative\_mode: bool = False) -> Compendium`
 
 Ejecutar un debate completo sobre un tema.
@@ -19,6 +26,8 @@ Ejecutar un debate completo sobre un tema.
 ### `get\_log() -> list[dict[str, Any]]`
 
 Obtener el log completo del debate.
+
+**Retorna:** Copia del log interno para evitar mutacion externa.
 
 ### `get\_positions() -> dict[str, AgentPosition]`
 

@@ -24,6 +24,15 @@ Pool acotado con shed + watchdog por tarea.
 
 Snapshot de metricas (ejecutadas, shed, timeouts).
 
+**Retorna:** Dict con contadores (thread-safe).
+
 ### `map(tasks: list[Callable[[], str]], timeout\_s: float = 30.0) -> BatchOutcome`
 
 Ejecuta tareas con cotas, shed y watchdog.
+
+**Parámetros:**
+
+- `tasks`: Callables sin args (workers).
+- `timeout\_s`: Deadline por tarea (watchdog, > 0).
+
+**Retorna:** BatchOutcome con resultados, shed y timeouts.

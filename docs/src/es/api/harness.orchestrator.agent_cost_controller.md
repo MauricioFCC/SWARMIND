@@ -16,10 +16,30 @@ Controlador de costos de agentes.
 
 Registra una llamada de agente y verifica limites de costo.
 
+**Parámetros:**
+
+- `agent`: Nombre del agente que realiza la llamada.
+- `prompt`: Texto del prompt enviado al agente.
+- `tokens`: Cantidad de tokens consumidos en la llamada.
+- `session\_id`: Identificador de sesion. Por defecto 'default'.
+
+**Retorna:** True si la llamada esta dentro de los limites,
+
+**Retorna:** False si debe detenerse por costo excesivo o loop detectado.
+
 ### `get\_stats() -> dict[str, Any]`
 
 Retorna estadisticas de uso de todos los agentes registrados.
 
+**Retorna:** Diccionario con agente como clave y dict con 'tokens',
+
+**Retorna:** 'calls' y 'loops' como valores.
+
 ### `reset(agent: str \| None = None) -> None`
 
 Reinicia los registros de costo.
+
+**Parámetros:**
+
+- `agent`: Si se especifica, reinicia solo ese agente.
+Si es None, reinicia todos los registros.

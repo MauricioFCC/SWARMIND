@@ -16,13 +16,27 @@ _Sin docstring._
 
 Hook de ciclo de vida invocado al cargar el plugin.
 
+**Parámetros:**
+
+- `ctx`: Contexto compartido (EventBus, config, etc.). Puede ser None.
+
+**Retorna:** None. No-op por defecto para compatibilidad con plugins existentes.
+
 ### `on\_unload(ctx: Any) -> None`
 
 Hook de ciclo de vida invocado al descargar el plugin.
 
+**Parámetros:**
+
+- `ctx`: Contexto compartido. Puede ser None.
+
+**Retorna:** None. No-op por defecto para compatibilidad con plugins existentes.
+
 ### `events() -> tuple[str, ...]`
 
 Eventos del EventBus a los que el plugin desea suscribirse.
+
+**Retorna:** Tupla de nombres de evento (p. ej. ("tool/run",)). Default ().
 
 ## `ToolRegistry`
 
@@ -44,9 +58,21 @@ Auto-discover tools by importing all .py files.
 
 Instancia y activa todos los plugins descubiertos.
 
+**Parámetros:**
+
+- `ctx`: Contexto compartido para on\_load. Puede ser None.
+
+**Retorna:** Numero de plugins cargados en esta llamada.
+
 ### `unload\_all(ctx: Any = None) -> int`
 
 Descarga todos los plugins vivos.
+
+**Parámetros:**
+
+- `ctx`: Contexto compartido para on\_unload. Puede ser None.
+
+**Retorna:** Numero de plugins descargados en esta llamada.
 
 ### `list\_tools() -> list[dict[str, Any]]`
 

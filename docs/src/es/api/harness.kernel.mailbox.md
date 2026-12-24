@@ -16,6 +16,14 @@ Buzón FIFO acotado y thread-safe.
 
 Encola un mensaje o falla con ``MailboxFullError``.
 
+**Parámetros:**
+
+- `envelope`: Mensaje a encolar.
+
+**Lanza:**
+
+- `MailboxFullError`: Si no hay capacidad disponible.
+
 ### `get() -> MessageEnvelope \| None`
 
 Extrae el mensaje más antiguo (FIFO) o ``None`` si está vacío.

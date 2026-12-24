@@ -12,9 +12,13 @@ Orquestador del pipeline AI Factory de 7 capas.
 
 Retorna el estado actual del pipeline.
 
+**Retorna:** FactoryStatus actual del orquestador.
+
 ### `get\_metrics() -> dict[str, Any]`
 
 Retorna las metricas acumuladas de todas las ejecuciones.
+
+**Retorna:** Diccionario con metricas del factory.
 
 ### `reset() -> None`
 

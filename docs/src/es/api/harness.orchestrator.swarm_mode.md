@@ -20,6 +20,26 @@ Orquestador de ejecucion paralela de agentes en flota (swarm).
 
 Ejecuta una lista de tareas en paralelo usando un pool de hilos.
 
+**Parámetros:**
+
+- `tasks`: Lista de SwarmTask a ejecutar.
+
+**Retorna:** List[SwarmResult]: Resultados ordenados por prioridad descendente.
+
+**Lanza:**
+
+- `ValueError`: Si la lista de tareas es None.
+
 ### `consolidate(results: list[SwarmResult]) -> str`
 
 Consolida los resultados del swarm en un reporte legible.
+
+**Parámetros:**
+
+- `results`: Lista de SwarmResult a consolidar.
+
+**Retorna:** Reporte formateado con resumen de exitos y fallos.
+
+**Lanza:**
+
+- `ValueError`: Si la lista de resultados es None.
