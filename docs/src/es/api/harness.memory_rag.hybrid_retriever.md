@@ -12,6 +12,10 @@ Resultado fusionado de la busqueda hibrida.
 
 Retriever hibrido que fusiona vector denso y BM25 disperso con RRF.
 
-### `retrieve(query: str, top\_k: int = 5) -> list[HybridResult]`
+### `retrieve(query: str, top\_k: int = 5, rerank: bool = False) -> list[HybridResult]`
 
 Recupera documentos fusionando rankings denso y disperso (RRF).
+
+### `aretrieve(query: str, top\_k: int = 5, rerank: bool = False) -> list[HybridResult]`
+
+Version asincrona de :meth:`retrieve` (Spec ruscadb-async-io).

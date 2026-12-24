@@ -4,6 +4,14 @@
 
 Memoria compartida gobernada (PatchBoard/MemClaw/MAPLE-Guard, ADR-0039 #7).
 
+### `load\_schemas(path: str \| Path) -> dict[str, dict[str, type]]`
+
+Carga esquemas declarativos desde un JSON.
+
+### `guard\_from\_env(env: dict[str, str] \| None = None) -> MemoryGuard \| None`
+
+Construye el write gate opt-in desde el entorno.
+
 ## `MemoryGuard`
 
 Guarda de escritura/lectura sobre memoria compartida por agentes.

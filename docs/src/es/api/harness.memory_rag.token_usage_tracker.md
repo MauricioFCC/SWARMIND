@@ -4,26 +4,6 @@
 
 TokenUsageTracker — Medicion de tokens por agente/llamada (ADR-0041 H2).
 
-## `UsageRecord`
-
-Registro de una llamada LLM con desglose de tokens.
-
-### `total() -> int`
-
-Total de tokens de la llamada (input+output+cache\_read+cache\_write).
-
-### `summary() -> str`
-
-Resumen legible del registro para logs/diagnostico.
-
-## `AgentUsageSummary`
-
-Agregacion de uso de tokens para un agente.
-
-### `summary() -> str`
-
-Resumen legible del agregado para logs/diagnostico.
-
 ## `TokenUsageTracker`
 
 Medidor de tokens por agente con agregacion, alertas y export.
@@ -51,6 +31,18 @@ Retorna los top N agentes por total de tokens (descendente).
 ### `cache\_hit\_ratio(agent: str \| None = None) -> float`
 
 Ratio de cache: cache\_read / (input + cache\_read) en [0, 1].
+
+### `cache\_health(min\_input\_tokens: int = CACHE\_HEALTH\_MIN\_INPUT) -> tuple[CacheHealth, ...]`
+
+Diagnostica la salud de cache de prompt por agente.
+
+### `pressure(budget\_tokens: int) -> float`
+
+Presion de contexto: tokens usados / presupuesto (determinista).
+
+### `model\_efficiency\_report() -> tuple[ModelEfficiencyEntry, ...]`
+
+Eficiencia por modelo: tokens promedio por llamada (desc).
 
 ### `alerts(budgets: dict[str, int]) -> tuple[str, ...]`
 

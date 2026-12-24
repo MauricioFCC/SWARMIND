@@ -1,8 +1,8 @@
 # Guía de Testing — Swarmind Harness
 
-> **Última actualización:** Agosto 2026  
+> **Última actualización:** Diciembre 2026  
 > **Framework:** pytest 8+ con plugins oficiales  
-> **Total:** 2900+ tests · 92 archivos de test · 96 archivos en suite
+> **Total:** 8.8k+ tests en `harness/tests/`
 
 ---
 
@@ -14,7 +14,7 @@ Todos los tests residen en `harness/tests/` y siguen la convención `test_<modul
 harness/tests/
 ├── __init__.py
 ├── conftest.py                  # Fixtures compartidas (session-scoped)
-├── mock_vector_store.py         # Mock de LanceDB en memoria
+├── mock_vector_store.py         # Mock del vector store en memoria
 ├── bench_gpu_speedup.py         # Benchmark de aceleración GPU
 ├── test_adaptive_planner.py
 ├── test_agent_benchmark.py      # Benchmark de agentes
@@ -115,7 +115,7 @@ harness/tests/
 | Suite | Archivos | Propósito |
 |-------|----------|-----------|
 | Evolve Loop | `test_agent_builder.py`, `test_cognition_sync.py`, `test_evaluator.py`, `test_gepa_mutator.py`, `test_procedural_memory.py`, `test_self_improver.py` | Pruebas del ciclo ASI-Evolve |
-| Vector Store Adapter | `test_vector_store_adapter.py` | Abstracción multi-DB (LanceDB, Chroma, Qdrant) |
+| Vector Store Adapter | `test_vector_store_adapter.py` | Adaptador vectorial (RuscaDB; import legacy) |
 | OpenTelemetry | `test_opentelemetry_agent.py` | Trazabilidad distribuida y métricas |
 | Benchmarks | `test_agent_benchmark.py`, `bench_gpu_speedup.py` | Evaluación de agentes y aceleración GPU |
 | Governance | `test_governance_agent.py` | Políticas de gobernanza y compliance |
@@ -171,7 +171,7 @@ pytest --cov=harness --cov-report=html
 pytest -m "not slow"
 ```
 
-Este es el comando que se ejecuta en cada commit — evita los tests de integración que requieren LanceDB real.
+Este es el comando que se ejecuta en cada commit — evita los tests de integración que requieren motores reales (RuscaDB).
 
 ### Tests paralelos (experimental)
 
@@ -198,7 +198,7 @@ pytest harness/tests/test_async_agent_bus.py::TestAsyncAgentBus::test_post_and_c
 
 ```bash
 pytest -m "unit"          # Tests unitarios puros
-pytest -m "integration"   # Tests con LanceDB real
+pytest -m "integration"   # Tests con RuscaDB real
 pytest -m "slow"          # Tests lentos (>1s)
 ```
 
@@ -221,8 +221,8 @@ pytest -p no:cacheprovider
 | Marcador      | Descripción                                        | Tiempo   |
 |---------------|----------------------------------------------------|----------|
 | `unit`        | Tests unitarios puros (default). Sin dependencias externas. | < 1s     |
-| `slow`        | Tests lentos que requieren integración real (LanceDB, red, etc.) | > 1s |
-| `integration` | Tests con LanceDB real, MCP servers, u otros servicios externos | variable |
+| `slow`        | Tests lentos que requieren integración real (RuscaDB, red, etc.) | > 1s |
+| `integration` | Tests con RuscaDB real, MCP servers, u otros servicios externos | variable |
 | `asyncio`     | Tests asíncronos (requieren `pytest-asyncio`)       | < 1s     |
 | `xfail`       | Tests esperados como fallidos por flakiness conocida | N/A      |
 
@@ -308,7 +308,7 @@ Las fixtures disponibles globalmente incluyen:
 | `governance_agent`   | function | GovernanceAgent para tests de gobernanza       |
 | `agent_benchmark`    | function | AgentBenchmark para tests de evaluación         |
 
-### 4.3 Mocking de LanceDB con MockVectorStore
+### 4.3 Mocking del vector store con MockVectorStore
 
 `MockVectorStore` es una implementación falsa de `LanceVectorStore` que almacena datos en memoria (dicts + lists). No requiere LanceDB instalado y permite paralelismo real.
 
@@ -678,10 +678,10 @@ class TestRefinementTypes:
 
 | Metric               | Valor  |
 |----------------------|--------|
-| Cobertura total      | 71.56%   |
-| fail_under actual    | 62     |
-| Objetivo             | 80%    |
-| Última actualización | Jul 2026 |
+| Cobertura total      | 86.93% (medida 2026-12-22) |
+| fail_under actual    | 80 |
+| Objetivo             | 80% |
+| Última actualización | Diciembre 2026 |
 
 La configuración de cobertura está en `pyproject.toml`:
 
@@ -691,10 +691,7 @@ source = ["harness"]
 omit = ["harness/tests/*", "harness/scripts/*"]
 
 [tool.coverage.report]
-fail_under = 62
-# Proximo PR: fail_under = 70
-# Siguiente:   fail_under = 80
-# Objetivo:    fail_under = 80
+fail_under = 80
 ```
 
 ### Ver cobertura local
@@ -812,18 +809,11 @@ cd <PROJECT_ROOT>
 pytest
 ```
 
-### LanceDB no instalado
+### RuscaDB no disponible
 
-**Síntoma:** `ImportError: No module named 'lancedb'`
+**Síntoma:** error al cargar la DLL/so de RuscaDB o backend real no disponible.
 
-**Solución:** Usar `MockVectorStore` como reemplazo (es el comportamiento por defecto en los tests). No es necesario tener LanceDB instalado para la mayoría de los tests.
-
-Si se necesita probar con LanceDB real:
-
-```bash
-pip install lancedb
-pytest -m "integration"
-```
+**Solución:** los tests usan `MockVectorStore`/backend `memory` por defecto; no requieren el binario. Para probar con RuscaDB real ejecuta `python scripts/install.py` (o compila `ruscadb-ffi`) y corre `pytest -m "integration"`.
 
 ### Tests asíncronos no se ejecutan
 
@@ -920,7 +910,7 @@ log_cli_level = "WARNING"
 | `list_tables`       | Lista todas las colecciones                    |
 | `clear`             | Limpia todas las colecciones                   |
 
-### Alias de compatibilidad con LanceVectorStore
+### Alias de compatibilidad con el adaptador vectorial legacy
 
 | Método              | Delega en       |
 |---------------------|-----------------|

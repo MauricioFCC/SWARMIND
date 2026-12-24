@@ -556,44 +556,32 @@ compendio = wt.debate("Disenar una API innovadora", creative_mode=True)
 
 ---
 
-## Command Reference
+## Referencia de comandos
 
-```bash
-# Gestion de agentes
-harness agent list                          # Listar agentes disponibles
-harness agent show <nombre>                 # Mostrar detalle de agente
-harness agent compile                       # Compilar agentes (minificacion)
+### CLI y scripts
 
-# Gestion de skills
-harness skill list                          # Listar skills disponibles
-harness skill show <nombre>                 # Mostrar detalle de skill
-harness skill compile                       # Compilar skills (minificacion)
+| Comando | Para qué |
+|---|---|
+| `python -m harness` | Menú interactivo |
+| `python harness/run.py "@builder: <tarea>"` | Delegación directa a un agente |
+| `python scripts/swarmind.py doctor` | Salud del entorno en un comando |
+| `python scripts/swarmind.py plan "<tarea>"` | Playbook, agentes y pasos sugeridos |
+| `python scripts/swarmind.py map "<consulta>"` | Mapa de símbolos acotado por tokens |
+| `python scripts/swarmind.py run -- <cmd>` | Ejecuta y comprime la salida |
+| `python scripts/swarmind.py test --changed` | Solo tests afectados por cambios locales |
+| `python scripts/validate_skills.py --strict` | Valida skills, registry y referencias |
+| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (20) |
+| `python scripts/publish.py` | Push + sync global OpenCode + verificación |
 
-# Multi-harness
-harness multi detect                        # Detectar runtime activo
-harness multi convert <origen> <destino>    # Convertir entre formatos de harness
+### Comandos slash de OpenCode
 
-# Hooks
-harness hooks list                          # Listar hooks registrados
-harness hooks test                          # Ejecutar test de hooks
+`/frontera`, `/dispatch`, `/memoria`, `/map`, `/run`, `/mcp`, `/ver`, `/re`,
+`/patch-free`. La tabla de uso está en [Cómo usar Swarmind](como-usar.md).
 
-# Memoria federada
-harness memory federated export             # Exportar conocimiento local
-harness memory federated import             # Importar conocimiento federado
+### Comandos de consola del harness
 
-# Auto-mejora (Evolve)
-!evolve run --mode research --domain <dominio>
-!evolve run --mode engineer --candidate <id>
-!evolve run --mode analyze --experiment <id>
-
-# Zero Trust
-harness security identity list              # Listar identidades de agentes
-harness security identity create <agent>    # Crear identidad para agente
-
-# Debate
-harness debate <topic>                      # Ejecutar debate critico
-harness debate <topic> --creative           # Ejecutar debate creativo
-```
+`!health`, `!metrics`, `!skill list`, `!session`, `!reset`, `!help`
+(ejecutados con `python harness/run.py "!..."`).
 
 ---
 

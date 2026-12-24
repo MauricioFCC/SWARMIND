@@ -2,7 +2,7 @@
 
 # API — `harness.memory_rag.fts_search`
 
-FTS Search â€” Full-text search sobre memoria (inspirado en FTS5 de Hermes Agent).
+FTS Search — Full-text search sobre memoria (inspirado en SQLite FTS5).
 
 ## `FTSSearch`
 

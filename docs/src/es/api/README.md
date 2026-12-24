@@ -2,23 +2,30 @@
 
 # API — `harness`
 
-Harness — Multi-agent orchestration engine with LanceDB memory.
+Harness — Motor de orquestacion multi-agente con memoria RuscaDB.
 
 ## Submódulos
 
 - [`harness.aifactory`](harness.aifactory.md)
+- [`harness.alpha_mining`](harness.alpha_mining.md)
 - [`harness.benchmarks`](harness.benchmarks.md)
 - [`harness.cli_common`](harness.cli_common.md)
 - [`harness.common`](harness.common.md)
+- [`harness.complex_problems`](harness.complex_problems.md)
 - [`harness.db`](harness.db.md)
 - [`harness.delegate`](harness.delegate.md)
+- [`harness.domain`](harness.domain.md)
 - [`harness.evals`](harness.evals.md)
 - [`harness.evolve_loop`](harness.evolve_loop.md)
+- [`harness.failure_registry`](harness.failure_registry.md)
+- [`harness.federation`](harness.federation.md)
 - [`harness.gateway`](harness.gateway.md)
 - [`harness.gpu_accel`](harness.gpu_accel.md)
 - [`harness.gpu_optimize`](harness.gpu_optimize.md)
 - [`harness.guardrails`](harness.guardrails.md)
+- [`harness.harness2`](harness.harness2.md)
 - [`harness.hooks`](harness.hooks.md)
+- [`harness.kernel`](harness.kernel.md)
 - [`harness.memory_rag`](harness.memory_rag.md)
 - [`harness.model_router`](harness.model_router.md)
 - [`harness.observability`](harness.observability.md)
@@ -26,11 +33,17 @@ Harness — Multi-agent orchestration engine with LanceDB memory.
 - [`harness.parallel`](harness.parallel.md)
 - [`harness.plugins`](harness.plugins.md)
 - [`harness.qa`](harness.qa.md)
+- [`harness.quality`](harness.quality.md)
 - [`harness.reset_state`](harness.reset_state.md)
+- [`harness.reverse_engineering`](harness.reverse_engineering.md)
 - [`harness.run`](harness.run.md)
 - [`harness.run_commands`](harness.run_commands.md)
+- [`harness.run_flows`](harness.run_flows.md)
 - [`harness.run_support`](harness.run_support.md)
 - [`harness.scheduler`](harness.scheduler.md)
 - [`harness.security`](harness.security.md)
+- [`harness.self_update`](harness.self_update.md)
+- [`harness.semantic`](harness.semantic.md)
 - [`harness.tools_sandbox`](harness.tools_sandbox.md)
+- [`harness.tutor`](harness.tutor.md)
 - [`harness.vulture_whitelist`](harness.vulture_whitelist.md)

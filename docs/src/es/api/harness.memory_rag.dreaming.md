@@ -16,7 +16,7 @@ Resultado de una consolidación.
 
 Consolida entradas de memoria (dedup + stale + compactación).
 
-### `consolidate(entries: list[dict]) -> ConsolidationResult`
+### `consolidate(entries: list[dict[str, Any]]) -> ConsolidationResult`
 
 Consolida una lista de entradas sin mutar el input.
 

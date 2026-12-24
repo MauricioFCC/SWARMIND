@@ -16,7 +16,7 @@ Swarmind's architecture is built on the **Swiss Watch Pattern**: each component 
 
 ![Agents Hierarchy](/assets/diagrams/agents-hierarchy.svg)
 
-The coordinator delegates to 5 specialist agents, each of which can spawn sub-agents for complex tasks.
+The coordinator delegates to 26 specialist agents (5 core roles + support), each of which can spawn sub-agents for complex tasks.
 
 ## Multi-Harness
 

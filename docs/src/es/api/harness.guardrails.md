@@ -11,3 +11,4 @@ Modulo de Guardrails Multi-Capa para Swarmind.
 - [`harness.guardrails.guardrail_engine`](harness.guardrails.guardrail_engine.md)
 - [`harness.guardrails.guardrail_tool`](harness.guardrails.guardrail_tool.md)
 - [`harness.guardrails.guardrail_types`](harness.guardrails.guardrail_types.md)
+- [`harness.guardrails.pipeline_guard`](harness.guardrails.pipeline_guard.md)

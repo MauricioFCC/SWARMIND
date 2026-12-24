@@ -14,7 +14,7 @@ Construye prompts optimizados para cache de LLM providers.
 
 ### `build(\*, system\_identity: str = '', system\_rules: str = '', system\_guardrails: str = '', tool\_definitions: str = '', output\_schema: str = '', skill\_catalog: str = '', user\_message: str = '', rag\_context: str = '', conversation\_history: str = '', loaded\_skills: str = '', session\_context: str = '', tool\_outputs: str = '', \*\*extra\_sections: str) -> str`
 
-Build a cache-optimized prompt.
+Construye un prompt optimizado para cache de proveedores LLM.
 
 ### `build\_chat\_messages(system\_content: str, messages: list[dict[str, str]], cache\_system: bool = True) -> list[dict[str, Any]]`
 
@@ -22,7 +22,7 @@ Build cache-optimized chat messages for chat-style APIs.
 
 ### `estimate\_cache\_savings(prompt: str, num\_calls: int = 100) -> dict[str, Any]`
 
-Estimate token savings from prompt caching.
+Estima el ahorro de tokens al usar prompt caching.
 
 ### `optimize\_for\_caching(prompt: str) -> str`
 

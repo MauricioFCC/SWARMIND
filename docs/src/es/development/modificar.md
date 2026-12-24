@@ -26,7 +26,7 @@ Todo el código fuente vive dentro de `harness/`, dividido en dominios:
 | BusinessContext | `orchestrator/business_context.py` | Glosario de términos de negocio, contexto semántico compartido entre agentes |
 | AgentBenchmark | `orchestrator/agent_benchmark.py` | Evaluación de agentes: accuracy, latencia, uso de tokens, tasa de éxito |
 | OpenTelemetryAgent | `observability/opentelemetry_agent.py` | Trazabilidad distribuida, spans por operación, métricas, exportación OTLP |
-| VectorStoreAdapter | `memory_rag/vector_store_adapter.py` | Abstracción multi-DB: LanceDB, Chroma, Qdrant con conmutación en caliente |
+| VectorStoreAdapter | `memory_rag/vector_store_adapter.py` | Adaptador vectorial RuscaDB (backend unico; adaptadores legacy para importacion) |
 
 **Regla <900LC:** Ningún archivo supera 900 líneas. Si un módulo crece, se divide.
 
@@ -34,15 +34,15 @@ Todo el código fuente vive dentro de `harness/`, dividido en dominios:
 
 ## 1b. Estructura `.opencode/` — CEREBRO SSOT (Opción A)
 
-> **NUEVO (2026-08):** `.opencode/` es el cerebro del sistema (23 agents,
-> 35 skills, core, registry). Se sincroniza automáticamente al global
+> **SSOT:** `.opencode/` es el cerebro del sistema (26 agentes, 50 skills,
+> core, registry). Se sincroniza automáticamente al global
 > `~/.config/opencode/` en cada commit (pre-commit hook) y se propaga como
 > mirror local a todos los proyectos de <workspace>.
 
 | Ruta | Contenido | Sync |
 |------|-----------|------|
-| `.opencode/agents/` | 23 perfiles (`*.md` + `*.agent.min.md`) + `auto/` | Global + mirrors |
-| `.opencode/skills/` | 35 skills (`SKILL.md` + `SKILL.min.md`) + `skills_registry.yaml` | Global + mirrors |
+| `.opencode/agents/` | 26 perfiles (`*.md` + `*.agent.min.md`) + `auto/` | Global + mirrors |
+| `.opencode/skills/` | 50 skills (`SKILL.md` + `SKILL.min.md`) + `skills_registry.yaml` | Global + mirrors |
 | `.opencode/core/` | base_principles, registry, prompt_optimizer, base_skill_template | Global + mirrors |
 | `.opencode/config/` | **Config propia del proyecto** (NO se sobrescribe en deploy) | Solo local |
 | `.opencode/federated/` | Memoria federada entre proyectos | Solo local (preservada) |
@@ -89,7 +89,7 @@ implementados; **GraphRAG** y **agentic** cubiertos por modulos existentes;
 
 | Componente | Archivo | Rol |
 |------------|---------|-----|
-| `HybridRetriever` | `memory_rag/hybrid_retriever.py` | Fusion RRF (k=60) de vector denso (LanceDB) + BM25 disperso (FTS5); `HybridResult` frozen (doc_id, score, dense_rank, sparse_rank, metadata); DI sobre `FTSSearch.search(query, top_k, domain_filter)` + `LanceVectorStore.search(collection, query_vector, top_k, filters)` |
+| `HybridRetriever` | `memory_rag/hybrid_retriever.py` | Fusion RRF (k=60) de vector denso (RuscaDB) + BM25 disperso (FTS5); `HybridResult` frozen (doc_id, score, dense_rank, sparse_rank, metadata); DI sobre `FTSSearch.search(query, top_k, domain_filter)` + adaptador vectorial RuscaDB (`search(collection, query_vector, top_k, filters)`) |
 | `CorrectiveRetriever` | `memory_rag/corrective_retriever.py` | CRAG: evalua calidad de recuperacion pre-generacion (umbral 0.30, score medio + cobertura de terminos); si pobre → query rewrite (expansion de keywords) o fallback a fuente alternativa; expone `CorrectiveResult` (items, action, quality_score, corrected_query) |
 | `RetrievalSource` (Protocol) | `memory_rag/corrective_retriever.py` | Contrato de fuente recuperable: `retrieve(query, top_k) -> list[dict]` |
 
@@ -151,7 +151,7 @@ pytest harness/tests/test_agent_bus.py -v   # Archivo específico
 pytest -n auto -m "not slow"    # Paralelo (experimental)
 ```
 
-Marcadores: `unit` (default), `slow` (>1s), `integration` (LanceDB real).
+Marcadores: `unit` (default), `slow` (>1s), `integration` (motores reales RuscaDB).
 
 Fixtures globales en `conftest.py`: mock_store (session), vector_store, agent_bus, delegation_engine, context_assembler, hermes_bridge, cognition_sync, semantic_cache, agent_discovery, trajectory_compressor, context_injector, governance_agent, agent_benchmark.
 
@@ -176,9 +176,9 @@ pre-commit run --all-files  # Hooks: compile-check, secret-scan, ruff-lint
 
 ---
 
-## 4. Skills del Sistema (35)
+## 4. Skills del Sistema (50)
 
-`.opencode/skills/` contiene 35 skills en formato `SKILL.md` + `SKILL.min.md` (cobertura 100%):
+`.opencode/skills/` contiene 50 skills en formato `SKILL.md` + `SKILL.min.md` (cobertura 100%):
 
 **Core:** evolve, hedgefund, architecture, rust-lang  
 **Cuantitativo:** quant-trading, alpha-research, risk-execution, risk-intelligence, math-doc  

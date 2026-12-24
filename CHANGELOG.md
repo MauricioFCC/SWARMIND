@@ -1,3 +1,27 @@
+## [11.130] - 2026-12-23
+
+### Added
+- **API recursiva**: `scripts/gen_docs_api.py` recorre submodulos anidados
+  (`_iter_submodules`), omite privados y `tests`, limpia `.md` obsoletos con
+  cabecera generada y resuelve paquetes por ruta (`a/b`); regenera
+  `docs/src/es/api/` con **694 modulos publicos** y 695 archivos.
+- CLI `gen_docs_api.py --dry-run` para validar sin escribir; `_cleanup_stale_docs`
+  registra errores de lectura (sin `except` silencioso). Tests
+  `harness/tests/test_docs_api.py` (recursion, limpieza, enlaces, dry-run, PBT);
+  mutacion scopeada del generador: 38/66 (57.6 %).
+- Research `docs/research/frontier-2026-12-23-auditoria-docs-api.md` y spec
+  `docs/specs/docs-api-recursiva.md`.
+
+### Changed
+- **Barrido CRUD de docs**: eliminadas 69 paginas duplicadas/obsoletas
+  (`agents/*.md` salvo INDEX; `skills/*.md` salvo INDEX/registry/tiers/otras;
+  stubs `technical/*.md`); `technical/manual-tecnico.md` pasa de 1825 a ~140
+  lineas; `registry.md`, `tiers.md` y `otras.md` actualizados a 50 skills;
+  referencias y guias alineadas con RuscaDB y conteos reales.
+- **Gate de enlaces**: `check_docs_links.py` valida todos los `.md` publicos
+  (743 archivos, 0 rotos) ademas de los documentos raiz.
+- Version `11.130.0`.
+
 ## [11.129] - 2026-12-23
 
 ### Changed

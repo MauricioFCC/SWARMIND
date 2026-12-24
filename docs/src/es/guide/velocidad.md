@@ -11,9 +11,11 @@ El sistema detecta y utiliza **GPU NVIDIA RTX 4060** (u otra disponible) para ac
 | Operación | CPU | GPU | Speedup |
 |-----------|-----|-----|---------|
 | Embeddings (búsqueda semántica) | 45ms | 8ms | 5.6x |
-| Búsqueda vectorial (LanceDB) | 120ms | 20ms | 6.0x |
+| Búsqueda vectorial (RuscaDB) | 120ms | 20ms | 6.0x |
 | Batch inference (clasificación) | 350ms | 55ms | 6.4x |
 | Compresión de contexto | 200ms | 40ms | 5.0x |
+
+> Nota: la tabla conserva cifras de referencia histórica; el benchmark vigente de búsqueda está en `scripts/bench_ruscadb_search.py` y `CHANGELOG.md`.
 
 **Activación automática** vía `harness/gpu_accel.py`. Si hay GPU disponible, se usa; si no, fallback a CPU con cola de prioridad.
 

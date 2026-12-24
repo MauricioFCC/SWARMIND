@@ -8,7 +8,7 @@ Memoria de confiabilidad online (Sigma-Mem, ADR-0039 #6, arXiv 2607.27958).
 
 Memoria de confiabilidad online por agente con persistencia JSON atomica.
 
-### `record\_outcome(agent: str, task\_type: str, success: bool, meta: dict \| None = None) -> None`
+### `record\_outcome(agent: str, task\_type: str, success: bool, meta: dict[str, Any] \| None = None) -> None`
 
 Registra una evidencia de competencia (exito o fallo) para un agente.
 

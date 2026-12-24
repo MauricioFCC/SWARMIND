@@ -1,5 +1,7 @@
 # Investigación Aplicada — Swarmind 2026
 
+> Nota de vigencia (2026-12-23): resumen de tecnicas aplicadas; metricas y backend actualizados al estado vigente.
+
 Técnicas frontera 2026 investigadas e implementadas en el sistema multi-agente.
 
 ## Creative AI (ReDNA pipeline)
@@ -210,25 +212,23 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 
 | Backend | Estado |
 |---------|--------|
-| LanceDB | Producción (implementación completa) |
-| Chroma | Soporte experimental |
-| Qdrant | Soporte experimental |
+| RuscaDB | Producción local-first (backend unico del runtime) |
+| SQLite-vec | Soporte edge/offline |
+| Adaptador legacy | Importacion/migracion de formato antiguo |
 
-**API unificada:** create_collection, add, search, delete, list_tables, clear — independientemente del backend subyacente.
+**API unificada:** create_collection, add, search, delete, list_tables, clear sobre RuscaDB.
 
 ## Metricas del Sistema
 
 | Componente | Test | Estado |
 |-----------|------|--------|
-| Tests totales | 3,350+ | ✅ |
-| Skills | 30 (100% SKILL.md + SKILL.min.md) | ✅ |
-| Agentes | 20 (100% perfiles) | ✅ |
-| Proyectos | 6 activos | ✅ |
-| Modulos Orchestrator | 142 | ✅ |
-| Modulos Memory/RAG | 109 | ✅ |
-| GPU | RTX 4060 8GB (6x search, 3.2x embedding) | ✅ |
+| Tests totales | 8.8k+ en la suite local | ✅ |
+| Skills | 50 (100% SKILL.md + SKILL.min.md) | ✅ |
+| Agentes | 26 (100% perfiles) | ✅ |
+| Modulos publicos documentados | 694 (API generada) | ✅ |
+| GPU | NVIDIA CUDA opcional | ✅ |
 | Token savings | -51% capsulas, -40% structured output | ✅ |
-| Vector stores | 3 (LanceDB, Chroma, Qdrant) | ✅ |
+| Memoria | RuscaDB local-first + SQLite-vec + federacion | ✅ |
 | Observabilidad | OpenTelemetry (trazas, metricas, OTLP) | ✅ |
 | Benchmarks | AgentBenchmark (4 metricas) | ✅ |
 | Papers implementados | 15 (Gap Analysis 2026) | ✅ |

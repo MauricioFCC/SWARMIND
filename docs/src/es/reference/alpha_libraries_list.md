@@ -1,5 +1,7 @@
 # Lista Completa de Librerias Cuantitativas — Contexto para Busqueda de Alpha
 
+> Lista exploratoria de librerias alpha. Decisiones vigentes en el roadmap/specs: RuscaDB es el backend local-first; LanceDB quedo como referencia/import legacy.
+
 # ===== ALPHA GENERATION (senales predictivas) =====
 QuantConnect(20.6k stars, C#/Python, event-driven backtesting + 100+ indicadores integrados),
 Qlib-Microsoft(46.3k stars, AI-oriented quant platform, 20+ SOTA modelos ML),
@@ -55,7 +57,7 @@ RAPIDS(cuDF, cuML para GPU-accelerated pipelines),
 Ray(compute distribuido),
 Polars(DataFrame ultra-rapido en Rust),
 DuckDB(OLAP query engine embebido),
-LanceDB(vector store para memoria de agentes),
+LanceDB(referencia historica; retirado del runtime),
 Dask(paralelismo en Python),
 
 # ===== PIPELINES / ML-OPS / FEATURE STORE =====

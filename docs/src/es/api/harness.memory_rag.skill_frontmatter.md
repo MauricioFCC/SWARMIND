@@ -4,15 +4,7 @@
 
 Validador de skills al estandar agentskills.io (progressive disclosure L1).
 
-## `SkillReport`
-
-Resultado inmutable de la validacion de un skill.
-
-### `summary() -> str`
-
-Devuelve una linea legible con el estado del skill.
-
-## `SkillFrontmatterValidator`
+## `SkillFrontmatterValidator(\_SkillFrontmatterReportMixin)`
 
 Valida archivos y directorios de skills contra agentskills.io L1.
 

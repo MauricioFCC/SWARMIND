@@ -2,7 +2,7 @@
 
 # API — `harness.memory_rag.trajectory_compressor`
 
-Trajectory Compressor — Hermes-inspired conversation compression + SelfCompact.
+Trajectory Compressor — conversation compression + SelfCompact.
 
 ## `TrajectoryCompressor`
 

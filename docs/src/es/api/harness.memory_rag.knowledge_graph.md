@@ -2,7 +2,7 @@
 
 # API — `harness.memory_rag.knowledge_graph`
 
-Knowledge Graph â€” Grafo de conocimiento local-first para Swarmind.
+Knowledge Graph — Grafo de conocimiento local-first para Swarmind.
 
 ## `KnowledgeGraph`
 
@@ -19,6 +19,10 @@ Conectar dos nodos con una relacion.
 ### `query(node: str, relation: str \| None = None, node\_type: str \| None = None, max\_depth: int = 1, reverse: bool = False) -> list[dict[str, Any]]`
 
 Consultar el grafo desde un nodo.
+
+### `neighbors(node\_id: str, \*, reverse: bool = False) -> list[str]`
+
+IDs de vecinos directos de un nodo (salientes o entrantes).
 
 ### `find\_path(source: str, target: str, max\_length: int = 5) -> list[list[dict[str, Any]]]`
 

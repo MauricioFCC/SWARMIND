@@ -2,7 +2,11 @@
 
 # API — `harness.memory_rag.skill_router`
 
-skill\_router.py — Router semantico de skills via LanceDB.
+skill\_router.py â€” Router semantico de skills via LanceDB.
+
+### `load\_skill\_registry(registry\_path: str \| Path \| None = None) -> list[dict[str, Any]]`
+
+Carga (con cache) el registry de skills desde el SSOT YAML.
 
 ## `SkillRouter`
 

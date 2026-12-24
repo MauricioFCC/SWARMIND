@@ -45,7 +45,7 @@ Tres doctrinas que gobiernan cada operacion:
 | **No Reimplementar** | Si un skill o solucion ya existe en el cognition store, se recicla. No se reinventa la rueda. |
 | **ShapedCache** | Cache semantico con LRU+TTL que aprende que resultados son reutilizables. Hit rate >60% en ciclos evolutivos. |
 
-El **cognition store** (LanceDB vector store) almacena todo: decisiones, fragmentos de codigo, patrones, experimentos fallidos. Cada busqueda empieza preguntando "¿esto ya se resolvio?".
+El **cognition store** (RuscaDB) almacena todo: decisiones, fragmentos de codigo, patrones, experimentos fallidos. Cada busqueda empieza preguntando "¿esto ya se resolvio?".
 
 ## 5. Token Economics
 

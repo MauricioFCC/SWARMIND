@@ -1,16 +1,17 @@
 # Analisis de Arquitectura: Python vs Rust, Monolith vs Microservicios
 
+> Analisis actualizado 2026-12-23 en metricas de estado; el analisis conceptual se conserva.
+
 ## Estado Actual de Swarmind
 
 | Metrica | Valor |
 |---------|-------|
-| Lenguaje | Python 3.11 |
+| Lenguaje | Python 3.12+ (probado en 3.14) |
 | Arquitectura | Monolitho Modular |
-| Lineas de codigo | ~55,000 |
-| Tests | 2,583 |
-| Modulos | 74 (35 orchestrator + 25 memory_rag + 4 tools_sandbox + 10 evolve) |
-| Dependencias externas | LanceDB, PyTorch CUDA, NetworkX, OpenAI API |
-| GPU | RTX 4060 |
+| Modulos publicos documentados | 694 (API generada) |
+| Tests | 8.8k+ en la suite local |
+| Dependencias externas | RuscaDB, PyTorch CUDA (opcional), NetworkX, proveedor LLM |
+| GPU | NVIDIA CUDA opcional |
 
 ## Donde se va el tiempo (Perfil de Ejecucion)
 
@@ -28,7 +29,7 @@
 |--------|-------|-------------|----------|---------------|
 | fallback_embedding | 30 | 28x via PyO3 | Bajo | ✅ Solo este modulo merece Rust |
 | cosine_similarity | 20 | 50x via PyO3 | Bajo | ✅ Ya en GPU (6x), Rust daria 50x mas |
-| lance_vector_store | 674 | 10x | Alto | ❌ Ya optimizado con GPU |
+| ruscadb_store / adaptador vectorial | - | n/a | Alto | RuscaDB nativo; adaptador legacy para importacion |
 | semantic_cache | 824 | 5x | Alto | ❌ Cache en memoria, bottleneck no es CPU |
 | agent_bus | 576 | Minimo | Muy Alto | ❌ Logica de mensajeria, no computo |
 | task_orchestrator | 863 | Minimo | Extremo | ❌ Logica de orquestacion, no computo |
@@ -40,7 +41,7 @@
 | Servicio | Dependencias | Beneficio Neto | Esfuerzo | Recomendacion |
 |----------|-------------|---------------|----------|---------------|
 | API Gateway | Pocas | Overhead de red | Alto | ❌ No necesario |
-| Vector Search | LanceDB | Aislamiento | Alto | ❌ Ya es modulo separado |
+| Vector Search | RuscaDB | Aislamiento | Alto | ❌ Ya es modulo separado |
 | Agent Execution | Todas | Negativo | Extremo | ❌ Destruiria cohesión |
 | LLM Proxy | OpenAI API | Minimo | Medio | ⏳ Podria ser util |
 

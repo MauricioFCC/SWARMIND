@@ -25,14 +25,18 @@ DEFAULT_FILES = (
     "GUIA_SWARMIND.md",
     "SETUP.md",
     "docs/README.md",
-    "docs/src/es/README.md",
-    "docs/src/es/SUMMARY.md",
-    "docs/src/en/README.md",
-    "docs/src/en/SUMMARY.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
     "harness/README.md",
     ".opencode/README.md",
+)
+
+#: Directorios de documentacion publica cubiertos por el gate de enlaces.
+DEFAULT_DIRS = (
+    "docs/src",
+    "docs/knowledge",
+    "docs/skills",
+    "docs/fdd",
 )
 
 
@@ -95,8 +99,11 @@ def check_files(paths: list[Path]) -> list[BrokenLink]:
 
 
 def default_paths() -> list[Path]:
-    """Ficheros de fachada que el gate valida por defecto."""
-    return [ROOT / name for name in DEFAULT_FILES]
+    """Ficheros publicos (raiz y docs) que el gate valida por defecto."""
+    paths = [ROOT / name for name in DEFAULT_FILES]
+    for directory in DEFAULT_DIRS:
+        paths.extend(sorted((ROOT / directory).rglob("*.md")))
+    return paths
 
 
 def main(argv: list[str] | None = None) -> int:

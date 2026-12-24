@@ -2,7 +2,7 @@
 
 # API — `harness.memory_rag.embedding_service`
 
-embedding\_service.py â€” Servicio de embeddings con batching inteligente.
+embedding\_service.py — Servicio de embeddings con batching inteligente.
 
 ## `BatchedEmbeddingService`
 
@@ -23,3 +23,7 @@ Embed una lista de textos en batch (modo sync).
 ### `get\_stats() -> dict[str, Any]`
 
 Return service statistics.
+
+### `stop() -> None`
+
+Detiene el loop de batching y cancela los futuros pendientes.

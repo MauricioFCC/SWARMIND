@@ -7,6 +7,17 @@
 
 ## Estado Actual (2026-12-22)
 
+### Estado 2026-12-23 (Ciclo 11.130 — API recursiva y barrido CRUD de docs)
+
+- **Generador API recursivo**: `gen_docs_api.py` documenta 694 modulos publicos
+  anidados, omite privados/tests y limpia `.md` obsoletos; `docs/src/es/api/`
+  regenerado (695 archivos).
+- **CRUD documental**: 69 paginas duplicadas/obsoletas eliminadas; manual
+  tecnico reescrito (1825 -> ~140 lineas); registry/tiers/otras y referencias
+  alineadas a 50 skills y RuscaDB.
+- **Gate de enlaces**: cubre todos los docs publicos (743 archivos, 0 rotos);
+  tests `test_docs_api.py` + PBT y mutantes 38/66 (57.6 %) del generador.
+
 ### Estado 2026-12-23 (Ciclo 11.129 — Documentacion navegable y propagada)
 
 - **README y hub de docs**: enlaces rapidos, tabla de comandos, conteos reales
