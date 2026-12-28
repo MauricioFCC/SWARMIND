@@ -8,6 +8,7 @@ posteriores. El estado vigente y los pendientes viven en
 
 ## Documentos recientes
 
+- [`frontier-2026-12-28-frontera-adaptativa.md`](frontier-2026-12-28-frontera-adaptativa.md) — `/frontera` adaptativo por stack, lenguaje y situación.
 - [`frontier-2026-12-23-auditoria-docs-api.md`](frontier-2026-12-23-auditoria-docs-api.md) — API recursiva, CRUD documental y enlaces.
 - [`frontier-2026-12-23-docs-navegacion.md`](frontier-2026-12-23-docs-navegacion.md) — navegación README/hubs y patrones de repos similares.
 - [`frontier-2026-12-23-tools-tokens.md`](frontier-2026-12-23-tools-tokens.md) — compresión shell, RepoMap, MCP y testmon.

@@ -62,10 +62,26 @@ reformules los 24 principios: viven en `harness/quality/principles.py`.
 |---|---|---|---|
 | 1 | **Load** | Manifest de activos cargados (skills, agentes, specs, memoria relevante) | listar archivos; no reimplementar (IDP) si ya existe |
 | 2 | **Research SOTA** | `docs/research/frontier-<fecha>-<tema>.md` con paper trail (URLs **verificadas**; `[UNVERIFIED]` si no) | ≥3 hipótesis evaluadas con criterios (accuracy, latency, scalability, robustness, reproducibility) |
-| 3 | **Design** | arquitectura + trade-offs + pseudocódigo con complejidad `O(·)` y fórmulas LaTeX | justificar `O(n²)→O(n)`/`O(n log n)`; invariantes y contratos |
-| 4 | **Spec / SDD** | spec nueva en `docs/specs/` o **diff + rationale** si ya existe | ACs testeables; interfaces y ADR si aplica |
-| 5 | **TDD adversarial** | tests rojo→verde (unit/integration/PBT) + mutantes | coverage ≥ piso vigente; mutación ≥ umbral del paquete; sin `except` silenciosos |
-| 6 | **Docs** | CHANGELOG + roadmap + MEJORAS + README/ADR afectados | `publish.py` (push + sync + verify) y árbol limpio |
+| 3 | **Design** | arquitectura + trade-offs + invariantes; pseudocódigo, `O(·)` y fórmulas solo si el problema es algorítmico/numérico | justificar `O(n²)→O(n)`/`O(n log n)` cuando aplique; contratos |
+| 4 | **Spec / SDD** | spec nueva o diff + rationale en la convención real del proyecto (spec/ADR/FDD/docs) | ACs testeables; interfaces y decisión si aplica |
+| 5 | **TDD adversarial** | tests y gates del stack detectado; rojo→verde (unit/integration/PBT) + mutantes si aplica | gates del stack y de `AGENTS.md`/CI verdes; sin `except` silenciosos |
+| 6 | **Docs** | documentación real del proyecto; CHANGELOG/roadmap/MEJORAS/ADR solo si existen o son convención | `publish.py`/CI/push si aplica y árbol limpio |
+
+## Adaptación al proyecto (obligatoria)
+
+Antes de ejecutar gates, detecta lenguaje/stack, tooling y convenciones leyendo
+`AGENTS.md`, README/docs, CI y manifiestos. Aplica la matriz de
+[`reference/project-adaptation.md`](reference/project-adaptation.md):
+
+- No ejecutes gates de un lenguaje ausente (p. ej. `ruff`/`pytest` en Rust o Go).
+- Usa los gates reales del stack y del CI/AGENTS; si falta tooling, documenta
+  `no aplicado` con motivo y aporta evidencia mínima reproducible.
+- Respeta la convención documental del repo; no inventes `docs/specs/` ni
+  `CHANGELOG.md` donde no existan.
+- `O(·)`/fórmulas solo cuando el problema sea algorítmico o numérico; no fuerces
+  reescrituras en tareas CRUD, UI, configuración o documentación.
+- En/docs-only o legacy sin tests, el ciclo sigue siendo frontera + docs +
+  evidencia; declara los gates de código como no aplicables.
 
 ## Reglas de ejecución
 
@@ -79,9 +95,11 @@ reformules los 24 principios: viven en `harness/quality/principles.py`.
    (`Δquality > 0 ∧ Δcost < 0`); registrar por qué.
 6. **Alcance honesto**: técnicas no aplicables se documentan con motivo
    (regla de decisión), no se fuerzan.
-7. **Cierre**: gates verdes (`ruff`, `vulture`, arquitectura+ratchet,
-   complejidad, ruff-ratchet, preview, pep649, skills) + suite completa +
-   commit convencional en español + `publish.py`.
+7. **Cierre**: gates verdes **del stack detectado** (p. ej. Python:
+   `ruff`/`vulture`/gates del repo; Rust: `cargo fmt`/`clippy`/`test`;
+   JS/TS: lint/test/typecheck; Go: `gofmt`/`vet`/`test`; otros: su tooling/CI)
+   + suite/evidencia local + commit convencional si el repo lo usa +
+   `publish.py`/CI/push si existe. Lo no aplicable se declara con motivo.
 
 ## Constraints
 
@@ -104,12 +122,13 @@ reformules los 24 principios: viven en `harness/quality/principles.py`.
 ## Checklist
 
 - [ ] Tarea explícita confirmada y acotada.
-- [ ] Activ os cargados listados; no duplicado (IDP).
+- [ ] Stack/lenguaje y convenciones del proyecto detectados (`AGENTS.md`, CI, docs, manifiestos).
+- [ ] Activos cargados listados; no duplicado (IDP).
 - [ ] Investigación con URLs verificadas y ≥3 hipótesis comparadas.
-- [ ] Complejidad antes→después justificada y medida.
-- [ ] Spec nueva o diff con rationale.
-- [ ] TDD adversarial + mutantes + gates verdes.
-- [ ] Docs (CHANGELOG/roadmap/MEJORAS/ADR) y `publish.py`.
+- [ ] Complejidad antes→después justificada **solo si aplica**.
+- [ ] Spec/decisión en la convención real del proyecto o diff con rationale.
+- [ ] TDD adversarial + mutantes/gates del stack (o no aplicable con motivo).
+- [ ] Docs reales actualizadas + cierre (`publish.py`/CI/push si existe).
 - [ ] Sin datos privados ni rutas personales en el diff.
 
 ## Ejemplo

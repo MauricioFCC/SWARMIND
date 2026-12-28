@@ -1,6 +1,6 @@
 # Estado del Proyecto
 
-> Estado vigente a 2026-12-23. El registro cronológico completo de ciclos
+> Estado vigente a 2026-12-28. El registro cronológico completo de ciclos
 > anteriores vive en [`estado-historico.md`](estado-historico.md) y el detalle
 > incremental en [`CHANGELOG.md`](../../../../CHANGELOG.md) y
 > [`docs/.MEJORAS_SWARMIND.md`](../../../.MEJORAS_SWARMIND.md).
@@ -20,7 +20,22 @@
 
 ## Ciclos recientes
 
-### Ciclo 11.131 — Check de API, enlaces externos y sitio mdBook
+### Ciclo 11.132 - `/frontera` adaptativo por stack, lenguaje y situación
+
+- Plantilla `/frontera` (≤1200 chars) y skill `frontier-engineering`
+  actualizadas: detectan stack/lenguaje, gates y docs reales desde `AGENTS.md`,
+  README/docs, CI y manifiestos; delegan la matriz en
+  `reference/project-adaptation.md`.
+- Matriz de adaptación: Python, Rust, JS/TS, Go, Java/Kotlin/C#, Ruby/PHP/C/C++,
+  Shell/IaC/SQL y docs-only; monorepo, legacy sin tests, tareas no
+  algorítmicas y SWARMIND vs otro proyecto; anti-patrones y principios
+  universales preservados.
+- Tests contractuales nuevos (`test_frontier_command_adaptation.py`) y spec
+  `docs/specs/frontier-command-adaptativo.md`; research con fuentes
+  verificadas (OpenCode Commands, AGENTS.md, Anthropic Skills, SkillRouter,
+  Diátaxis, Conventional Commits).
+
+### Ciclo 11.131 - Check de API, enlaces externos y sitio mdBook
 
 - `gen_docs_api.py --check`: compara sin escribir y devuelve exit 1 si hay
   drift (gate `docs-api` en `xtask`); `--dry-run` valida sin mutar el árbol.

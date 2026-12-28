@@ -1,3 +1,25 @@
+## [11.132] - 2026-12-28
+
+### Changed
+- **`/frontera` adaptativo**: plantilla ≤1200 chars que detecta stack/lenguaje,
+  gates y docs reales desde `AGENTS.md`, README/docs, CI y manifiestos; ya no
+  exige gates fijos de Python ni ceremonia documental de SWARMIND en proyectos
+  que no la usan. Mantiene 6 fases, `$ARGUMENTS`, esencia frontera, memoria,
+  `publish.py`/push condicional y principios universales.
+- **Skill `frontier-engineering`**: `SKILL.md` y `SKILL.min.md` enlazan
+  `reference/project-adaptation.md`; cierre/TDD con gates del stack detectado,
+  `O(·)` y fórmulas solo si aplican, docs/spec/ADR/commit condicionales a la
+  convención real.
+- **Guía de adaptación** (`reference/project-adaptation.md`): matriz Python,
+  Rust, JS/TS, Go, Java/Kotlin/C#, Ruby/PHP/C/C++, Shell/IaC/SQL y docs-only;
+  situaciones monorepo, legacy sin tests, no algorítmica, docs-only y
+  SWARMIND vs otro proyecto; anti-patrones y principios RSF/FRS, IDP, VER, SMP.
+- Tests `harness/tests/test_frontier_command_adaptation.py`; research
+  `docs/research/frontier-2026-12-28-frontera-adaptativa.md`; spec
+  `docs/specs/frontier-command-adaptativo.md`; guía y `.opencode/README`
+  actualizados; `SKILL.spec.json` y digest de registry regenerados.
+- Version `11.132.0`.
+
 ## [11.131] - 2026-12-23
 
 ### Added

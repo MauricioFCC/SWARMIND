@@ -35,7 +35,7 @@
 
 | Comando | Uso | Referencia |
 |---|---|---|
-| `/frontera <tarea>` | Ciclo frontera completo (load -> research -> design -> spec -> TDD -> docs) | `skills/frontier-engineering/` |
+| `/frontera <tarea>` | Ciclo frontera adaptativo por stack/lenguaje y docs reales (load -> research -> design -> spec -> TDD -> docs) | `skills/frontier-engineering/` |
 | `/dispatch <tarea>` | Plan de agente + skills + MCP + check VER | `scripts/plan.py`, `scripts/feature_check.py` |
 | `/memoria <consulta>` | Buscar en catalogo global, registrar feedback y revisar gaps | `scripts/knowledge_catalog.py` |
 | `/map <consulta>` | RepoMap de simbolos acotado por tokens | `scripts/swarmind.py map` |

@@ -9,6 +9,7 @@ nueva o se deja nota de su estado.
 
 ## Specs de referencia reciente
 
+- [`frontier-command-adaptativo.md`](frontier-command-adaptativo.md) — `/frontera` adaptativo por stack, lenguaje y situación.
 - [`docs-api-recursiva.md`](docs-api-recursiva.md) — API recursiva, `--check`, `--dry-run` y barrido CRUD.
 - [`docs-site-enlaces-externos.md`](docs-site-enlaces-externos.md) — sitio mdBook, enlaces externos y archivado de históricos.
 - [`docs-ssot-drift.md`](docs-ssot-drift.md) — consistencia de docs contra `.opencode/`.

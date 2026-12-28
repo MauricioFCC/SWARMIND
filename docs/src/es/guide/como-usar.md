@@ -70,7 +70,7 @@ Se invocan con `/` en la TUI de OpenCode y reciben la tarea con `$ARGUMENTS`:
 
 | Comando | Descripcion |
 |---------|-------------|
-| `/frontera <tarea>` | Ciclo frontera completo: load -> research -> design -> spec -> TDD -> docs |
+| `/frontera <tarea>` | Ciclo frontera adaptativo por stack/lenguaje y docs del proyecto: load -> research -> design -> spec -> TDD -> docs |
 | `/dispatch <tarea>` | Plan de agente, skills, MCP y check VER (`scripts/plan.py`) |
 | `/memoria <consulta>` | Busca en el catalogo global, registra feedback y revisa gaps |
 | `/map <consulta>` | Mapa de simbolos del repo acotado por tokens (`swarmind map`) |
@@ -79,6 +79,16 @@ Se invocan con `/` en la TUI de OpenCode y reciben la tarea con `$ARGUMENTS`:
 | `/ver <cambio>` | Verificacion obligatoria con evidencia real |
 | `/re <objetivo>` | Ingenieria inversa con evidencia (triaje, brief, hipotesis, handoff) |
 | `/patch-free <instruccion>` | Micro-edicion con `beam-patcher` |
+
+`/frontera` detecta primero el stack y las convenciones reales del proyecto
+(`AGENTS.md`, README/docs, CI y manifiestos) y adapta los gates: Python usa
+pytest/ruff/mypy, Rust `cargo fmt/clippy/test`, JS/TS sus scripts de
+lint/test/typecheck, Go `gofmt/vet/test`, docs-only valida docs sin forzar
+TDD de código. La matriz completa vive en
+`.opencode/skills/frontier-engineering/reference/project-adaptation.md`.
+Mantiene la esencia: investigación con fuentes, documentación real del
+proyecto, spec/ADR según convención y principios universales (RSF/FRS, IDP,
+VER, honestidad).
 
 Tambien disponibles en la fachada CLI: `swarmind run -- <cmd>` (comprime la
 salida antes de leerla) y `swarmind map --budget N` (RepoMap acotado).

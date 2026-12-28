@@ -68,9 +68,9 @@
       "historico",
       "verde",
       "audita",
-      "pytest",
       "blocked",
-      "pyproject"
+      "pyproject",
+      "requirements"
     ]
   },
   "source_sha256": "1f22daa1fe7fe971c31c5ab43371b569ad60cd7c6dc8f0670d677d0570eb6659",
