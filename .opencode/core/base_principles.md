@@ -1,11 +1,11 @@
 ﻿---
-description: Principios universales v4.2.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
+description: Principios universales v4.3.0 - N1+N2 siempre, N3 bajo demanda + capa de entrega FDD/DDD (ficha, mapa de dominio, hitos, propiedad de archivos, decisiones cerradas, friccion proporcional; ADR-0106) + FND Foundation-First (entorno antes que producto) + taxonomia de adherencia biyectiva (IFEval/DRFR) + RPA re-anclaje post-compaction (N2) + CPD fundamentos de competicion (ADR-0070) + TDD adversarial/mutante/PBT/pairwise/BVA/metamorphic/fuzz (ADR-0077) + DORA/ShapeUp/trunk/RFC/postmortem (ADR-0083) + ADV verificacion adversarial atacante/steelman/juez + SWE-ABS/RvB + convenciones de codigo Clean Architecture/validacion de input/fail-fast tipado/AAA/atomicos (ADR-0098)
 inherit:
   - core/base_principles.md
   - core/fde_principles.md
 name: base-principles
 project_agnostic: true
-version: 4.2.0
+version: 4.3.0
 ---
 
 # PRINCIPIOS UNIVERSALES | Multi-nivel
@@ -58,7 +58,7 @@ HIT: Hitos FDD | disenado->implementado->verificado->integrado | integrado SOLO 
 DEC: Decisiones cerradas | tema/decision/por que | invariantes con una sola puerta | el doc manda
 FAIL: Failure Registry | fallos en JSONL | destilar en skills | aprender del error
 SBX: Sandboxing | aislamiento por tarea | rollback plan | timeout/contenedor como minimo
-CPD: Fundamentos Competicion | edges+invariants+BigO ANTES de codear | diagnose->repair->regenerate | doble verificacion
+CPD: Competicion | edges+invariants+O(·) medido ANTES de codear | diagnose->repair->regenerate | doble verificacion
 ADV: Verificacion adversarial | atacante->steelman->juez | T siempre ultimo | fortalecer antes de confiar
 CLA: Clean Architecture | Presentation->Application->Domain<-Infrastructure | dominio puro | ports/adapters + DIP
 CLR: claridad > astucia | optimiza para el lector | se lee mas de lo que se escribe
@@ -174,6 +174,34 @@ Fundamentos de competicion modernos (CPD, arXiv 2506.22954 + Wonda ICML 2026):
 | __FST__ | Fail-Fast tipado (ADR-0098): errores tipados con `cause` + contexto; nunca swallow ni mensaje generico (`raise ... from error` en Python). Complementa ERR (WHAT+WHY+WHERE). |
 | __AAA__ | Test AAA (ADR-0098): Arrange-Act-Assert, 1 test = 1 criterio; mocks en unit (0 DB/red real). Complementa TST. |
 | __ATM__ | Atomic Changes (ADR-0098): 1 commit/PR = 1 preocupacion logica. Complementa CMT. |
+
+### METRICAS Y FORMULAS UNIVERSALES (EDV/CPD/TST/SEG/TKN/FDE/LBM)
+
+- **O(·) (CPD/EDV):** cota asintotica superior: `f(n)=O(g(n))` si existen
+  `c>0, n0` tales que `0 <= f(n) <= c·g(n)` para todo `n >= n0`. Declarar
+  antes de codear y medir `R(N)=T(2N)/T(N)` (~2 lineal, ~2.2 `n log n`, ~4
+  cuadratico) con el gate N/2N/4N; no es adorno ni aplica a tareas no
+  algoritmicas.
+- **Master theorem / amortizado (CPD):** `T(n)=aT(n/b)+f(n)` -> Theta segun
+  el caso; secuencias con coste amortizado O(1) via potencial; elegir la
+  estructura por coste total, no por un microbenchmark aislado.
+- **Coste/valor (EDV/FDE/LBM):** `ROI=(B-C)/C`; Pareto: `Δquality>0 ∧
+  Δcost<0`; `E=P(error)·C(error)+C(proceso)`; precio efectivo de tokens
+  `EIP=in·miss_ratio·p_in+out·p_out` (TKN).
+- **Paralelismo/colas (CPD/TKN/FDE):** Amdahl `S(N)=1/((1-p)+p/N)` techo
+  `1/(1-p)`; Little `L=lambda·W` para WIP/tiempo de ciclo. Paralelizar solo
+  si `p` justifica el coste.
+- **Calidad (TST/PBT/GATE):** `coverage=hit/total`; `MS=killed/(total-equiv)`;
+  deteccion `1-(1-p)^n`; Beta posterior `(alpha+s)/(alpha+beta+s+f)`. Reportar
+  denominador/varianza; MS>=70%, coverage>=80% como pisos.
+- **Seguridad/fiabilidad (SEG/VAL/ADV):** Riesgo `P×I`; `ALE=ARO×SLE`;
+  serie `R_sys=prod(R_i)`; paralelo `R_sys=1-prod(1-R_i)`. Fallar cerrado;
+  redundancia solo donde el riesgo la justifica.
+- **Complejidad/entropia (FSZ/CLR/CEN):** McCabe `M=E-N+2P` (FSZ <10);
+  Shannon `H=-sum p·log2(p)` bits (limite de compresion; CEN/TKN).
+- **Uso:** toda formula declara supuestos/unidades; sin medicion es estimacion
+  `[UNVERIFIED]`; `harness/quality/principle_metrics.py` implementa los
+  calculadores puros y valida dominios.
 
 ### FDD — entrega por feature y dominio (ADR-0106)
 

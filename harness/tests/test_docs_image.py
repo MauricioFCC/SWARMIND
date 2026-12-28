@@ -127,7 +127,7 @@ class TestDocsHub:
         assert "roadmap/estado.md" in text
 
     def test_hubs_y_guias_sin_claims_viejos(self) -> None:
-        """Hubs, guía rápida, setup y guía de agentes usan 50/26, RuscaDB y v4.2.0."""
+        """Hubs, guía rápida, setup y guía de agentes usan 50/26, RuscaDB y v4.3.0."""
         paths = (
             "docs/README.md", "docs/src/es/README.md", "docs/src/en/README.md",
             "GUIA_SWARMIND.md", "SETUP.md",

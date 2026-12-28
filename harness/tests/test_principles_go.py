@@ -4,7 +4,7 @@ Contrato:
   - los 5 códigos delta (CLR, ORT, STD, AUT, LBM) existen en base y min con su
     palabra clave;
   - la taxonomía sigue siendo biyección exacta con el N1 (52 códigos);
-  - la versión 4.2.0 es idéntica en base/min/full (anti-drift);
+  - la versión 4.3.0 es idéntica en base/min/full (anti-drift);
   - el presupuesto N1 se respeta (≤60 líneas, ≤4 500 caracteres);
   - la spec documenta el mapeo GO1..GO10 y los no-objetivos.
 
@@ -43,7 +43,7 @@ DELTA_CODES: dict[str, tuple[str, ...]] = {
 }
 
 EXPECTED_CODES = 52
-EXPECTED_VERSION = "4.2.0"
+EXPECTED_VERSION = "4.3.0"
 N1_MAX_LINES = 60
 N1_MAX_CHARS = 4_500
 
@@ -163,7 +163,7 @@ def test_taxonomy_is_bijection() -> None:
 
 
 def test_version_is_synced() -> None:
-    """AC-GO3: base, min y full declaran la misma versión 4.2.0."""
+    """AC-GO3: base, min y full declaran la misma versión 4.3.0."""
     for path in (BASE, MIN, FULL):
         assert _version(_text(path)) == EXPECTED_VERSION, path.name
 

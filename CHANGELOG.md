@@ -1,3 +1,27 @@
+## [11.133] - 2026-12-28
+
+### Added
+- **`O(·)` como métrica universal**: N1 `CPD` explicita `O(·) medido ANTES de
+  codear` (52 códigos y 4 490/4 500 chars); N2 añade "Métricas y fórmulas
+  universales" con definición formal de `O(·)`, `R(N)=T(2N)/T(N)`, Master
+  theorem/amortizado, ROI/Pareto, precio efectivo de tokens, Amdahl, Little,
+  coverage/MS/detección `1-(1-p)^n`/Beta posterior, riesgo `P×I`/ALE,
+  fiabilidad serie/paralelo, McCabe `E-N+2P` y entropía de Shannon; matriz
+  fórmula→principio (`EDV/CPD/TST/SEG/TKN/FDE/LBM`). N3 amplía unidades,
+  ejemplos y límites ("no reemplaza el benchmark").
+- **Calculadores**: `harness/quality/principle_metrics.py` con 16 funciones
+  puras tipadas y validación de dominio (`ValueError` con WHAT/WHY/WHERE):
+  `scaling_ratio`, `is_linear_scaling`, `amdahl_speedup`, `little_law_wip`,
+  `series_reliability`, `parallel_reliability`, `risk_score`,
+  `annualized_loss_expectancy`, `mutation_score`, `detection_probability`,
+  `shannon_entropy`, `cyclomatic_complexity`, `effective_token_cost`,
+  `return_on_investment`, `pareto_improves`, `beta_posterior_mean`.
+- Tests `harness/tests/test_principle_metrics.py` (unit + PBT); principios
+  v4.3.0 sincronizados en base/min/full y tests/docs de contrato actualizados;
+  research `docs/research/frontier-2026-12-28-principles-metrics-formulas.md`,
+  spec `docs/specs/principles-metrics-o-formulas.md`.
+- Version `11.133.0`.
+
 ## [11.132] - 2026-12-28
 
 ### Changed

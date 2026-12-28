@@ -20,6 +20,20 @@
 
 ## Ciclos recientes
 
+### Ciclo 11.133 - `O(·)` como métrica universal y catálogo de fórmulas
+
+- **`O(·)` verificado y formalizado**: `CPD` del N1 pasa a `O(·) medido ANTES
+  de codear`; N2 define `O(·)` (`f(n)<=c·g(n)`), `R(N)=T(2N)/T(N)` y mapea
+  fórmulas a `EDV/CPD/TST/SEG/TKN/FDE/LBM`; principios v4.3.0 (52 códigos,
+  N1 4 490 ≤ 4 500 chars, presupuesto y biyección intactos).
+- **Catálogo de fórmulas**: coste/ROI/Pareto, precio efectivo de tokens,
+  Amdahl, Little, coverage/MS/detección binomial/Beta posterior, riesgo
+  `P×I`/ALE, fiabilidad serie/paralelo, McCabe `E-N+2P` y entropía de Shannon.
+- **Calculadores**: `harness/quality/principle_metrics.py` (16 funciones puras
+  con validación de dominio) + `test_principle_metrics.py` (unit + PBT).
+- Research `frontier-2026-12-28-principles-metrics-formulas.md`, spec
+  `principles-metrics-o-formulas.md`, tests de principios actualizados.
+
 ### Ciclo 11.132 - `/frontera` adaptativo por stack, lenguaje y situación
 
 - Plantilla `/frontera` (≤1200 chars) y skill `frontier-engineering`

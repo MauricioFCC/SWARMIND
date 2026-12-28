@@ -1,6 +1,6 @@
 # Agentes y Skills — Sistema Multi-Agente Swarmind
 
-> **Version:** Diciembre 2026 | **26 agentes** | **50 skills** | **principios v4.2.0**
+> **Version:** Diciembre 2026 | **26 agentes** | **50 skills** | **principios v4.3.0**
 
 Este documento es la **fuente unica de verdad (SSOT)** para la composicion del sistema: lista completa de agentes, skills, modulos nuevos, papers 2026, asignaciones y ejemplos. Otros documentos referencian aqui en lugar de duplicar contenido.
 

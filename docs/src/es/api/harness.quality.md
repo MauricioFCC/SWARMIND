@@ -20,6 +20,7 @@ quality — pirámide inversa de confianza (correcciones → checks, evidencia).
 - [`harness.quality.mutation_runner`](harness.quality.mutation_runner.md)
 - [`harness.quality.mypy_ratchet`](harness.quality.mypy_ratchet.md)
 - [`harness.quality.playbooks`](harness.quality.playbooks.md)
+- [`harness.quality.principle_metrics`](harness.quality.principle_metrics.md)
 - [`harness.quality.principles`](harness.quality.principles.md)
 - [`harness.quality.ratchet`](harness.quality.ratchet.md)
 - [`harness.quality.review_ratchet`](harness.quality.review_ratchet.md)

@@ -3,7 +3,7 @@ name: base-principles-min
 domain: core
 description: "N1 esencial para sesiones con modelos locales 9B (ctx 16K): principios sin N2/N3. | UPGÂ·NAMÂ·FRS (reglas en base_principles.md)"
 license: MIT
-version: 4.2.0
+version: 4.3.0
 project_agnostic: true
 ---
 
@@ -55,7 +55,7 @@ HIT: Hitos FDD | disenado->implementado->verificado->integrado | integrado SOLO 
 DEC: Decisiones cerradas | tema/decision/por que | invariantes con una sola puerta | el doc manda
 FAIL: Failure Registry | fallos en JSONL | destilar en skills | aprender del error
 SBX: Sandboxing | aislamiento por tarea | rollback plan | timeout/contenedor como minimo
-CPD: Fundamentos Competicion | edges+invariants+BigO ANTES de codear | diagnose->repair->regenerate | doble verificacion
+CPD: Competicion | edges+invariants+O(·) medido ANTES de codear | diagnose->repair->regenerate | doble verificacion
 ADV: Verificacion adversarial | atacante->steelman->juez | T siempre ultimo | fortalecer antes de confiar
 CLA: Clean Architecture | Presentation->Application->Domain<-Infrastructure | dominio puro | ports/adapters + DIP
 CLR: claridad > astucia | optimiza para el lector | se lee mas de lo que se escribe

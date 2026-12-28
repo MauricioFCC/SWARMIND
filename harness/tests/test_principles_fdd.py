@@ -42,7 +42,7 @@ FDD_DIR = ROOT / "docs" / "fdd"
 
 N1_MAX_LINES = 60
 EXPECTED_N1_CODES = 52
-EXPECTED_VERSION = (4, 2, 0)
+EXPECTED_VERSION = (4, 3, 0)
 
 FDD_CODES: dict[str, tuple[str, ...]] = {
     "DOM": ("mapa de dominio", "lenguaje ubicuo"),

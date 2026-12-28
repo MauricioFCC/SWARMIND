@@ -1,7 +1,7 @@
 ﻿---
 name: base-principles-full
 description: Principios universales - SOLO N3 (detalle bajo demanda) con checklists extendidos, mapa de roles y abreviaciones. N1/N2 viven UNA vez en core/base_principles.md (SSOT).
-version: 4.2.0
+version: 4.3.0
 project_agnostic: true
 inherit:
   - core/base_principles.md
@@ -453,6 +453,27 @@ tampoco se sale de la constitucion ni de la arquitectura.
 - [ ] **Skills que aplican esta regla por defecto**: builder, scientist, guardian, evolve
 
 ---
+
+### METRICAS - O(·) y formulas aplicadas (N3)
+
+- **O(·) no reemplaza el benchmark:** reportar cota asintotica + unidades +
+  N/2N/4N medido; si `R(N)` se aleja del modelo, revisar constante oculta,
+  I/O, memoria o cache antes de afirmar mejora.
+- **Ejemplo O(n^2)->O(n):** buscar duplicados con set/hash pasa de comparar
+  pares `O(n^2)` a `O(n)`; conservar test de equivalencia contra oraculo y
+  benchmark con entrada realista; no aplicar en CRUD/UI si no hay cuello.
+- **Unidades y supuestos:** `ROI`, `ALE`, `EIP` y `Amdahl` dependen de precios,
+  tasas o fraccion paralela declarados; una estimacion sin medicion se marca
+  `[UNVERIFIED]`.
+- **Fiabilidad y riesgo:** serie multiplica fiabilidad (mas componentes baja
+  el sistema); paralelo baja la no-fiabilidad; `Riesgo=P×I` exige normalizar
+  probabilidad e impacto antes de comparar; el umbral lo fija el riesgo real.
+- **Calidad:** coverage y MS se reportan con denominador; `1-(1-p)^n` explica
+  por que varias pruebas independientes detectan mas fallos; Beta posterior
+  actualiza competencia/confianza con evidencia.
+- **Uso responsable:** formulas para decidir, no para decorar; lo no medible
+  se declara como limite y se revisa con evidencia. Implementacion:
+  `harness/quality/principle_metrics.py`.
 
 ## MAPA DE ROLES -> CATEGORIAS
 
