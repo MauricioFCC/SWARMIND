@@ -19,6 +19,21 @@ Calcula R(N)=T(2N)/T(N) para medir la complejidad empirica.
 
 - `ValueError`: Si time\_n <= 0 o time\_2n < 0.
 
+### `effective\_doubling\_ratio(times: Sequence[float], scales: Sequence[float] \| None = None) -> float`
+
+Ratio efectivo por duplicacion a partir de tiempos en escalas.
+
+**Parámetros:**
+
+- `times`: Tiempos medidos en escalas crecientes (al menos 1).
+- `scales`: Escalas correspondientes; default potencias de 2.
+
+**Retorna:** Ratio por duplicacion; ``inf`` si el tiempo base es <= 0.
+
+**Lanza:**
+
+- `ValueError`: Longitudes distintas, tiempos negativos o escalas invalidas.
+
 ### `is\_linear\_scaling(ratio: float, max\_ratio: float = LINEAR\_RATIO\_MAX) -> bool`
 
 Indica si R(N) es compatible con escalado lineal (umbral por defecto 2.5).

@@ -9,6 +9,7 @@ nueva o se deja nota de su estado.
 
 ## Specs de referencia reciente
 
+- [`limits-cleanup-formulas-skips.md`](limits-cleanup-formulas-skips.md) — limpieza viable de límites de fórmulas, benchmark y skips.
 - [`principles-metrics-o-formulas.md`](principles-metrics-o-formulas.md) — O(·) como métrica universal y catálogo de fórmulas aplicables.
 - [`frontier-command-adaptativo.md`](frontier-command-adaptativo.md) — `/frontera` adaptativo por stack, lenguaje y situación.
 - [`docs-api-recursiva.md`](docs-api-recursiva.md) — API recursiva, `--check`, `--dry-run` y barrido CRUD.

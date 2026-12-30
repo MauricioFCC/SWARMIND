@@ -1,6 +1,6 @@
 # Estado del Proyecto
 
-> Estado vigente a 2026-12-28. El registro cronológico completo de ciclos
+> Estado vigente a 2026-12-30. El registro cronológico completo de ciclos
 > anteriores vive en [`estado-historico.md`](estado-historico.md) y el detalle
 > incremental en [`CHANGELOG.md`](../../../../CHANGELOG.md) y
 > [`docs/.MEJORAS_SWARMIND.md`](../../../.MEJORAS_SWARMIND.md).
@@ -19,6 +19,15 @@
 | Propagación | `publish.py` → `.opencode/` al global OpenCode + verify sin drift |
 
 ## Ciclos recientes
+
+### Ciclo 11.134 - Auditoría de límites: fórmulas, benchmark y skips
+
+- **Viabilidad evaluada**: fórmulas-modelo no eliminables (se blinda
+  `[UNVERIFIED]`/N/2N/4N con test); `O(·)` y `N/2N/4N` comparten ahora
+  `effective_doubling_ratio` entre `principle_metrics` y `check_complexity`;
+  stdlib puro verificado por AST; skips **13 → 7** con tests herméticos.
+- Restan 4 skips local-only Ollama, 1 ACL/chmod Windows y 2 contratos manuales
+  curados; documentados sin ocultarlos.
 
 ### Ciclo 11.133 - `O(·)` como métrica universal y catálogo de fórmulas
 
@@ -94,8 +103,9 @@
 - **Mutación `memory_rag`**: umbral 0.49; meta 70 % no alcanzada. Población AST
   ~5555 mutantes; la corrida completa en Windows es inviable por arranque de
   pytest por mutante y timeouts que inflarían el score (requiere CI/WSL).
-- **Skips de suite**: 13 skips condicionales de entorno/plataforma (RuscaDB
-  C-ABI, POSIX, recursos local-only); 0 xfailed.
+- **Skips de suite**: 7 skips condicionales (4 Ollama local-only, 1 ACL/chmod
+  Windows, 2 contratos manuales curados); 0 xfailed. Se eliminaron 6 skips
+  herméticos en 11.134.
 - **Referencias históricas**: `docs/src/es/reference/` conserva instantáneas
   con menciones legacy (`LanceVectorStore`, LanceDB como import) documentadas
   en su README; el runtime usa RuscaDB.

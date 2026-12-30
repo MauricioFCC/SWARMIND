@@ -1,3 +1,22 @@
+## [11.134] - 2026-12-30
+
+### Changed
+- **SSOT de ratio N/2N/4N**: nueva `effective_doubling_ratio(times, scales)` en
+  `harness/quality/principle_metrics.py`; `scripts/check_complexity.py` delega
+  en ella (misma fórmula y contrato del gate); tests unit + PBT geométrico y
+  equivalencia con `_effective_ratio`.
+- **Límites auditados**: fórmulas-modelo no eliminables (se blinda
+  `[UNVERIFIED]`/N/2N/4N con test documental); stdlib puro verificado con test
+  AST de imports; sin dependencias nuevas.
+- **Skips 13 → 7**: `test_skill_pec` solo parametriza directorios con
+  `SKILL.md` (excluye `.opencode/skills/auto/`, 5 skips menos);
+  `test_propagation` simula symlink con monkeypatch portable (1 skip menos).
+  Restan 4 local-only Ollama, 1 ACL/chmod Windows y 2 contratos manuales
+  curados, documentados.
+- Research `frontier-2026-12-30-limites-cleanup-formulas-skips.md`, spec
+  `limits-cleanup-formulas-skips.md`; roadmap/MEJORAS/ADR actualizados.
+- Version `11.134.0`.
+
 ## [11.133] - 2026-12-28
 
 ### Added

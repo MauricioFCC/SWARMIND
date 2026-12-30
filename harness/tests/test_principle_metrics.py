@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import math
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -164,3 +166,48 @@ def test_pbt_deteccion_probabilidad_crece() -> None:
     assert pm.detection_probability(0.1, 10) >= pm.detection_probability(0.1, 5)
     assert pm.detection_probability(0.0, 5) == pytest.approx(0.0)
     assert re.fullmatch(r"\d+\.\d+", f"{pm.detection_probability(0.5, 3):.2f}")
+
+
+def test_effective_doubling_ratio_y_gate_comparten_formula() -> None:
+    """El gate N/2N/4N y principle_metrics comparten ratio efectivo."""
+    from scripts import check_complexity as gate
+
+    assert pm.effective_doubling_ratio([1.0, 2.0, 4.0, 8.0]) == pytest.approx(2.0)
+    assert pm.effective_doubling_ratio([1.0, 4.0, 16.0, 64.0]) == pytest.approx(4.0)
+    assert pm.effective_doubling_ratio([3.0]) == pytest.approx(1.0)
+    assert math.isinf(pm.effective_doubling_ratio([0.0, 1.0]))
+    assert gate._effective_ratio([1.0, 2.0, 4.0, 8.0]) == pytest.approx(2.0)
+    with pytest.raises(ValueError):
+        pm.effective_doubling_ratio([1.0, 2.0], [1.0])
+
+
+def test_modulo_solo_stdlib() -> None:
+    """La restriccion stdlib puro se verifica sobre imports del modulo."""
+    source = Path(pm.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module.split(".", 1)[0])
+    assert modules <= set(sys.stdlib_module_names) | {"__future__"}, modules
+
+
+def test_docs_principios_mantienen_limites_honestos() -> None:
+    """N2/N3 conservan [UNVERIFIED], N/2N/4N y stdlib/benchmark."""
+    base = BASE.read_text(encoding="utf-8")
+    full = FULL.read_text(encoding="utf-8")
+    assert "[UNVERIFIED]" in base and "N/2N/4N" in base
+    assert "no reemplaza" in full and "Unidades y supuestos" in full
+    assert "effective_doubling_ratio" in Path("scripts/check_complexity.py").read_text(
+        encoding="utf-8"
+    )
+
+
+@settings(max_examples=20, deadline=None, database=None)
+@given(st.floats(1.0, 10.0, allow_nan=False), st.integers(2, 4))
+def test_pbt_ratio_geometrico(rate: float, count: int) -> None:
+    """Escala geometrica rate**i da ratio por duplicacion = rate."""
+    times = [rate**index for index in range(count)]
+    assert pm.effective_doubling_ratio(times) == pytest.approx(rate, rel=1e-9)

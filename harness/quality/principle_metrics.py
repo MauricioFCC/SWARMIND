@@ -79,6 +79,38 @@ def scaling_ratio(time_n: float, time_2n: float) -> float:
     return _non_negative(time_2n, "time_2n", "scaling_ratio") / time_n
 
 
+def effective_doubling_ratio(
+    times: Sequence[float],
+    scales: Sequence[float] | None = None,
+) -> float:
+    """Ratio efectivo por duplicacion a partir de tiempos en escalas.
+
+    Args:
+        times: Tiempos medidos en escalas crecientes (al menos 1).
+        scales: Escalas correspondientes; default potencias de 2.
+
+    Returns:
+        Ratio por duplicacion; ``inf`` si el tiempo base es <= 0.
+
+    Raises:
+        ValueError: Longitudes distintas, tiempos negativos o escalas invalidas.
+    """
+    vals: list[float] = list(times)
+    sc: list[float] = list(scales) if scales is not None else [2.0**i for i in range(len(vals))]
+    if not vals or len(vals) != len(sc):
+        raise ValueError("WHAT: escalas/tiempos invalidos | WHERE: effective_doubling_ratio")
+    if any(not math.isfinite(v) or v < 0.0 for v in vals):
+        raise ValueError("WHAT: tiempo negativo/no finito | WHERE: effective_doubling_ratio")
+    if any(not math.isfinite(s) or s <= 0.0 for s in sc):
+        raise ValueError("WHAT: escala invalida | WHERE: effective_doubling_ratio")
+    if len(vals) < 2 or sc[-1] <= sc[0]:
+        return 1.0
+    if vals[0] <= 0.0:
+        return math.inf
+    doublings = math.log2(sc[-1] / sc[0])
+    return float((vals[-1] / vals[0]) ** (1.0 / doublings))
+
+
 def is_linear_scaling(ratio: float, max_ratio: float = LINEAR_RATIO_MAX) -> bool:
     """Indica si R(N) es compatible con escalado lineal (umbral por defecto 2.5).
 
@@ -430,6 +462,7 @@ __all__ = [
     "beta_posterior_mean",
     "cyclomatic_complexity",
     "detection_probability",
+    "effective_doubling_ratio",
     "effective_token_cost",
     "is_linear_scaling",
     "little_law_wip",

@@ -30,7 +30,8 @@ escribir codigo mas eficiente, barato, seguro y practico.
 - **N3 (`base_principles_full.md`):** detalle, unidades, ejemplos y
   anti-patrones de medicion; misma version 4.3.0.
 - **`harness/quality/principle_metrics.py`:** funciones puras tipadas para
-  `scaling_ratio`, `is_linear_scaling`, `amdahl_speedup`, `little_law_wip`,
+  `scaling_ratio`, `effective_doubling_ratio` (compartido con
+  `check_complexity.py`), `is_linear_scaling`, `amdahl_speedup`, `little_law_wip`,
   `series_reliability`, `parallel_reliability`, `risk_score`,
   `annualized_loss_expectancy`, `mutation_score`, `detection_probability`,
   `shannon_entropy`, `cyclomatic_complexity`, `effective_token_cost`,

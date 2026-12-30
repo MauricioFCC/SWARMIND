@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import gc
 import json
-import math
 import statistics
 import sys
 import time
@@ -43,6 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from harness.quality.principle_metrics import effective_doubling_ratio
 from scripts.complexity_benchmarks import BENCHMARKS, SCALES
 
 BASELINE_PATH = Path(__file__).with_name("complexity_baseline.json")
@@ -105,13 +105,7 @@ def _effective_ratio(times: list[float]) -> float:
         ``(t_ultimo / t_primero) ** (1 / duplicaciones)``; ``inf`` si el
         primer tiempo es cero.
     """
-    first, last = times[0], times[-1]
-    if first <= 0.0:
-        return math.inf
-    doublings = math.log2(SCALES[-1] / SCALES[0])
-    if doublings <= 0.0:
-        return 1.0
-    return (last / first) ** (1.0 / doublings)
+    return effective_doubling_ratio(times, SCALES)
 
 
 def _median_measurement(
