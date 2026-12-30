@@ -20,6 +20,19 @@
 
 ## Ciclos recientes
 
+### Ciclo 11.136 - Memorias de harness y provenance temporal del catálogo
+
+- **Research SOTA**: Zep, Mem0, LongMemEval, surveys de memoria de agentes
+  (2512.13564, 2606.24775, 2602.19320, 2603.07670) y OWASP ASI06; gap real:
+  `retrieved_at` se perdía en metadata/export (0/127) y actualizar borraba la
+  revisión previa sin historial de supersesión.
+- **Provenance temporal**: metadata/export con `retrieved_at`; índice con
+  `created_at`/`updated_at`/`history` (`valid_from`/`superseded_at`); refresco
+  de metadata sin subir versión; CLI `history`; mixin de ciclo de vida
+  (≤500 líneas). Backfill: 133/133 entradas con fecha.
+- **Seed 17 → 23 fuentes** y grafo idempotente (`connect` no duplica aristas;
+  central 1530 → 772). 0 gaps; 26 consultas de uso.
+
 ### Ciclo 11.135 - Auditoría de la memoria central y su configuración
 
 - **Uso y config verificados**: `RuscaDBStore()` resuelve la base central;

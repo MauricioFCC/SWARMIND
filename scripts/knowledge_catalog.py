@@ -13,6 +13,7 @@ Uso:
     python scripts/knowledge_catalog.py gaps
     python scripts/knowledge_catalog.py doc --write
     python scripts/knowledge_catalog.py remove <catalog_id>
+    python scripts/knowledge_catalog.py history <catalog_id>
     python scripts/knowledge_catalog.py verify <seed> --check-local
 
 Exit: 0 = ok; 1 = error de datos/entorno; 2 = uso inválido.
@@ -177,6 +178,16 @@ def _cmd_remove(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _cmd_history(args: argparse.Namespace) -> int:
+    """Muestra version, timestamps e historial de revisiones de una entrada."""
+    record = _open_catalog().temporal_record(args.catalog_id)
+    if record is None:
+        print(f"no encontrada: {args.catalog_id}", file=sys.stderr)
+        return 1
+    print(json.dumps(record, indent=2, ensure_ascii=False))
+    return 0
+
+
 def _dev_space_root() -> Path:
     """Resuelve la raiz local de DEV-SPACE (env o fallback portable)."""
     raw = os.environ.get("DEV_SPACE_ROOT", "")
@@ -263,6 +274,10 @@ def _add_data_parsers(sub: argparse._SubParsersAction) -> None:
     p_remove = sub.add_parser("remove", help="elimina una entrada obsoleta")
     p_remove.add_argument("catalog_id")
     p_remove.set_defaults(func=_cmd_remove)
+
+    p_history = sub.add_parser("history", help="provenance temporal de una entrada")
+    p_history.add_argument("catalog_id")
+    p_history.set_defaults(func=_cmd_history)
 
     p_verify = sub.add_parser("verify", help="valida un seed (sin store)")
     p_verify.add_argument("path")

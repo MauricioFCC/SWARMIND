@@ -1,3 +1,31 @@
+## [11.136] - 2026-12-30
+
+### Added
+- **Provenance temporal del catálogo**: `entry_metadata()` y `export()`
+  conservan `retrieved_at` (0/127 → 133/133 entradas tras backfill);
+  `knowledge_catalog_lifecycle.py` registra `created_at`, `updated_at` e
+  `history` (`valid_from`, `superseded_at`, hash/título/URL/estado previos)
+  al actualizar contenido y refresca metadata sin subir versión ni historial
+  cuando solo cambia `retrieved_at`.
+- **CLI `history <catalog_id>`** y `temporal_record()` para auditar versiones
+  y supersesión de entradas; `history` inexistente devuelve exit 1.
+- **Seed público 17 → 23 fuentes**: Mem0, LongMemEval, surveys de memoria de
+  agentes 2025-2026 (2512.13564, 2606.24775, 2602.19320, 2603.07670)
+  verificados por HTTP; research
+  `frontier-2026-12-30-memorias-harness-provenance-temporal.md` y spec
+  `memoria-provenance-temporal.md`.
+
+### Fixed
+- **`KnowledgeGraph.connect` idempotente** por `(source, target, relation)`:
+  reindexar ya no duplica aristas (grafo central 1530 → 772 aristas tras
+  deduplicar); test de regresión.
+
+### Changed
+- Catálogo central: 133 entradas, grafo 523/772, 0 gaps, 26 consultas de uso
+  (22 `useful`, 4 `missing` históricos); `KNOWLEDGE_CATALOG.md` regenerado.
+- `knowledge_catalog.py` refactorizado con mixin de ciclo de vida (475
+  líneas ≤500); version `11.136.0`.
+
 ## [11.135] - 2026-12-30
 
 ### Added

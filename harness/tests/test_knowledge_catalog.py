@@ -472,3 +472,4 @@ class TestConsultaAutomatica:
 
         assert segundo.stats()["total"] == 1
         assert segundo.graph.get_stats().get("nodes", 0) > 0
+

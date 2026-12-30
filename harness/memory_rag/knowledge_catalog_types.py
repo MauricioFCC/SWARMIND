@@ -250,6 +250,7 @@ def entry_metadata(entry: CatalogEntry) -> dict[str, Any]:
         "complexity_after": entry.complexity_after,
         "status": entry.status.value,
         "source": entry.source,
+        "retrieved_at": entry.retrieved_at,
     }
 
 

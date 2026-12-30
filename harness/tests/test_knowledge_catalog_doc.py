@@ -73,7 +73,30 @@ def test_cli_parser_acepta_doc_y_remove() -> None:
     parser = cli._build_parser()
     assert parser.parse_args(["doc", "--write"]).write is True
     assert parser.parse_args(["remove", "paper:x"]).catalog_id == "paper:x"
+    assert parser.parse_args(["history", "paper:x"]).catalog_id == "paper:x"
     assert parser.parse_args(["verify", "seed.json", "--check-local"]).check_local is True
+
+
+def test_cli_history_imprime_registro(
+    monkeypatch, capsys
+) -> None:
+    """history devuelve 0 con registro y 1 si la entrada no existe."""
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "scripts"))
+    import knowledge_catalog as cli
+
+    class FakeCat:
+        def temporal_record(self, cid: str):
+            if cid != "paper:x":
+                return None
+            return {"catalog_id": cid, "version": 1, "revisions": []}
+
+    monkeypatch.setattr(cli, "_open_catalog", lambda: FakeCat())
+    assert cli.main(["history", "paper:x"]) == 0
+    assert "paper:x" in capsys.readouterr().out
+    assert cli.main(["history", "paper:missing"]) == 1
 
 
 def test_render_markdown_largo_pero_determinista() -> None:

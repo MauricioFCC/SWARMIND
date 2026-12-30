@@ -24,7 +24,7 @@ Búsqueda densa + BM25 fusionada con RRF.
 
 Estadísticas de la colección.
 
-## `KnowledgeCatalog`
+## `KnowledgeCatalog(CatalogLifecycleMixin)`
 
 Catálogo dual-store: colección RuscaDB + grafo tipado.
 
@@ -36,17 +36,7 @@ Ingesta idempotente: dedupe por ID y versionado por hash.
 
 - `entries`: Entradas validadas a indexar.
 
-**Retorna:** Reporte ``{"inserted", "updated", "skipped", "errors"}``.
-
-### `remove(catalog\_id: str) -> bool`
-
-Elimina una entrada de store, indice y grafo (fuente obsoleta).
-
-**Parámetros:**
-
-- `catalog\_id`: ID canonico de la entrada a eliminar.
-
-**Retorna:** True si existia y se elimino; False si no estaba en el indice.
+**Retorna:** Reporte ``{"inserted", "updated", "refreshed", "skipped", "errors"}``.
 
 ### `search(query: str, \*, top\_k: int = 5, kind: EntryKind \| None = None, expand: bool = True, max\_neighbors: int = EXPAND\_SEEDS) -> list[dict[str, Any]]`
 

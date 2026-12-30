@@ -44,9 +44,10 @@ python scripts/knowledge_catalog.py search "vector database" --kind repo --json
 python scripts/knowledge_catalog.py stats
 python scripts/knowledge_catalog.py graph paper:arxiv-2404.16130
 
-# Mantenimiento (11.135)
+# Mantenimiento (11.135/11.136)
 python scripts/knowledge_catalog.py doc --write           # regenera KNOWLEDGE_CATALOG.md
 python scripts/knowledge_catalog.py remove <catalog_id>   # entrada obsoleta
+python scripts/knowledge_catalog.py history <catalog_id>  # version + revisiones
 python scripts/knowledge_catalog.py verify <seed> --check-local
 ```
 
@@ -88,8 +89,9 @@ bloque = catalog.context_block("optimizar retrieval multi-hop", top_k=3)
 
 ## Seeds
 
-- `docs/knowledge/catalog.seed.json` — papers, surveys, vocabularios y técnicas
-  de ingeniería (17 fuentes verificadas, incluye Go simplicity).
+- `docs/knowledge/catalog.seed.json` - papers, surveys, vocabularios y técnicas
+  de ingeniería (23 fuentes verificadas, incluye Go simplicity y memoria de
+  agentes: Zep/Mem0/LongMemEval/surveys 2025-2026).
 - `docs/knowledge/catalog.repos.seed.json` — 20 repositorios públicos
   verificados con `git ls-remote`.
 - `$MEMORY_ROOT/data/knowledge/local_sources.seed.json` — conocimiento
@@ -103,6 +105,8 @@ bloque = catalog.context_block("optimizar retrieval multi-hop", top_k=3)
 - Sin secretos ni rutas personales (el verificador las rechaza).
 - Sin LLM en indexación/búsqueda: determinista y reproducible.
 - Los IDs son idempotentes: reingerir no duplica; un cambio de contenido
-  reemplaza la fila y sube la versión.
-- Spec: `docs/specs/knowledge-catalog.md`.
+  reemplaza la fila, sube la versión y conserva la revisión previa en
+  `history` (`valid_from`/`superseded_at`); `retrieved_at` viaja en metadata y
+  export; un cambio solo de metadata refresca sin subir versión.
+- Spec: `docs/specs/knowledge-catalog.md` y `docs/specs/memoria-provenance-temporal.md`.
 - Research: `docs/research/frontier-2026-11-11-knowledge-catalog.md`.

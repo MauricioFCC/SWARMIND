@@ -185,12 +185,23 @@ class KnowledgeGraph:
         # Auto-crear nodos si no existen
         self._ensure_node(source)
         self._ensure_node(target)
+        if self._has_relation(source, target, relation):
+            return
         self._graph.add_edge(
             source, target,
             relation=relation,
             weight=weight,
             metadata=metadata or {},
             created_at=datetime.now(UTC).isoformat(),
+        )
+
+    def _has_relation(self, source: str, target: str, relation: str) -> bool:
+        """True si ya existe una arista ``source->target`` con esa relacion."""
+        if not self._graph.has_edge(source, target):
+            return False
+        return any(
+            data.get("relation") == relation
+            for data in self._graph[source][target].values()
         )
 
     def _neighbor_edges(self, node: str, reverse: bool) -> Any:

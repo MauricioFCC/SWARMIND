@@ -52,6 +52,14 @@ class TestConnect:
         kg.connect("skill:new-one", "skill:other", "related")
         assert kg.get_stats()["nodes"] == 2
 
+    def test_connect_idempotente_por_relacion(self, kg: KnowledgeGraph) -> None:
+        """Reconectar la misma relacion no duplica aristas (update correctness)."""
+        kg.connect("catalog:x", "concept:y", "about")
+        kg.connect("catalog:x", "concept:y", "about")
+        assert kg.get_stats()["edges"] == 1
+        kg.connect("catalog:x", "concept:y", "related_to")
+        assert kg.get_stats()["edges"] == 2
+
 
 class TestQuery:
     """Consulta al grafo."""

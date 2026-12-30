@@ -39,6 +39,7 @@ _Sin docstring._
 - [`harness.memory_rag.hybrid_retriever`](harness.memory_rag.hybrid_retriever.md)
 - [`harness.memory_rag.knowledge_catalog`](harness.memory_rag.knowledge_catalog.md)
 - [`harness.memory_rag.knowledge_catalog_doc`](harness.memory_rag.knowledge_catalog_doc.md)
+- [`harness.memory_rag.knowledge_catalog_lifecycle`](harness.memory_rag.knowledge_catalog_lifecycle.md)
 - [`harness.memory_rag.knowledge_catalog_refs`](harness.memory_rag.knowledge_catalog_refs.md)
 - [`harness.memory_rag.knowledge_catalog_types`](harness.memory_rag.knowledge_catalog_types.md)
 - [`harness.memory_rag.knowledge_catalog_usage`](harness.memory_rag.knowledge_catalog_usage.md)
