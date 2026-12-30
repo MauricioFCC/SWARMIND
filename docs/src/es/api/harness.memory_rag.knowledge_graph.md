@@ -18,6 +18,16 @@ Agregar un nodo al grafo.
 - `node\_type`: Tipo de nodo (agent, skill, adr, concept, decision, paper).
 - `metadata`: Metadatos adicionales del nodo.
 
+### `remove\_node(node\_id: str) -> bool`
+
+Elimina un nodo y sus aristas incidentes del grafo.
+
+**Parámetros:**
+
+- `node\_id`: Identificador del nodo a eliminar.
+
+**Retorna:** True si el nodo existia y se elimino; False en caso contrario.
+
 ### `connect(source: str, target: str, relation: str, weight: float = 1.0, metadata: dict[str, Any] \| None = None) -> None`
 
 Conectar dos nodos con una relacion.

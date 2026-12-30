@@ -11,6 +11,9 @@ Uso:
     python scripts/knowledge_catalog.py verify docs/knowledge/catalog.seed.json
     python scripts/knowledge_catalog.py feedback "graph rag" --ids paper:arxiv-2404.16130 --outcome useful
     python scripts/knowledge_catalog.py gaps
+    python scripts/knowledge_catalog.py doc --write
+    python scripts/knowledge_catalog.py remove <catalog_id>
+    python scripts/knowledge_catalog.py verify <seed> --check-local
 
 Exit: 0 = ok; 1 = error de datos/entorno; 2 = uso inválido.
 Spec: docs/specs/knowledge-catalog.md.
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -29,6 +33,8 @@ from harness.memory_rag.knowledge_catalog import (
     EntryKind,
     KnowledgeCatalog,
 )
+from harness.memory_rag.knowledge_catalog_doc import render_catalog_markdown
+from harness.memory_rag.knowledge_catalog_refs import missing_local_refs
 from harness.memory_rag.knowledge_catalog_types import entry_from_json
 
 
@@ -139,6 +145,55 @@ def _cmd_gaps(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doc_path(catalog: KnowledgeCatalog) -> Path:
+    """Ruta de ``KNOWLEDGE_CATALOG.md`` hermana de ``data/`` del catalogo."""
+    index_path = catalog.index_path
+    if index_path is None:
+        raise ValueError("catálogo sin índice persistente; no se puede escribir doc")
+    return index_path.parent.parent / "KNOWLEDGE_CATALOG.md"
+
+
+def _cmd_doc(args: argparse.Namespace) -> int:
+    """Imprime o escribe KNOWLEDGE_CATALOG.md desde stats y uso vivos."""
+    catalog = _open_catalog()
+    stats = catalog.stats()
+    usage = catalog.usage_stats(top=args.top)
+    markdown = render_catalog_markdown(stats, usage)
+    if not args.write:
+        print(markdown, end="")
+        return 0
+    destino = _doc_path(catalog)
+    temporal = destino.with_suffix(".md.tmp")
+    temporal.write_text(markdown, encoding="utf-8", newline="\n")
+    temporal.replace(destino)
+    print(f"doc actualizado: {destino}")
+    return 0
+
+
+def _cmd_remove(args: argparse.Namespace) -> int:
+    """Elimina una entrada obsoleta del store, indice y grafo."""
+    ok = _open_catalog().remove(args.catalog_id)
+    print(json.dumps({"catalog_id": args.catalog_id, "removed": ok}, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def _dev_space_root() -> Path:
+    """Resuelve la raiz local de DEV-SPACE (env o fallback portable)."""
+    raw = os.environ.get("DEV_SPACE_ROOT", "")
+    return Path(raw) if raw else Path.home() / "Documents" / "DEV-SPACE"
+
+
+def _local_ref_errors(crudas: list[dict[str, object]], args: argparse.Namespace) -> list[str]:
+    """Comprueba refs local://DEV-SPACE si ``--check-local`` esta activo."""
+    if not getattr(args, "check_local", False):
+        return []
+    root = _dev_space_root()
+    if not root.is_dir():
+        return [f"DEV_SPACE_ROOT no existe: {root}"]
+    urls = [str(item.get("url", "")) for item in crudas]
+    return [f"ref local ausente o invalida: {url}" for url in missing_local_refs(urls, root)]
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     """Valida un seed sin escribir en la memoria (no abre el store)."""
     payload = json.loads(Path(args.path).read_text(encoding="utf-8"))
@@ -149,6 +204,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             entry_from_json(item)
         except (KeyError, ValueError) as exc:
             errores.append(f"{item.get('url', '?')}: {exc}")
+    errores.extend(_local_ref_errors(crudas, args))
     if errores:
         for error in errores:
             print(f"INVALIDO: {error}", file=sys.stderr)
@@ -199,8 +255,20 @@ def _add_data_parsers(sub: argparse._SubParsersAction) -> None:
     p_gaps.add_argument("--top", type=int, default=10)
     p_gaps.set_defaults(func=_cmd_gaps)
 
+    p_doc = sub.add_parser("doc", help="genera KNOWLEDGE_CATALOG.md desde stats vivos")
+    p_doc.add_argument("--write", action="store_true", help="escribe el doc en MEMORY_ROOT")
+    p_doc.add_argument("--top", type=int, default=10)
+    p_doc.set_defaults(func=_cmd_doc)
+
+    p_remove = sub.add_parser("remove", help="elimina una entrada obsoleta")
+    p_remove.add_argument("catalog_id")
+    p_remove.set_defaults(func=_cmd_remove)
+
     p_verify = sub.add_parser("verify", help="valida un seed (sin store)")
     p_verify.add_argument("path")
+    p_verify.add_argument(
+        "--check-local", action="store_true", help="verifica refs local://DEV-SPACE"
+    )
     p_verify.set_defaults(func=_cmd_verify)
 
 

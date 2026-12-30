@@ -1,3 +1,32 @@
+## [11.135] - 2026-12-30
+
+### Added
+- **Catálogo derivado**: `knowledge_catalog_doc.render_catalog_markdown` y CLI
+  `knowledge_catalog.py doc [--write]` regeneran `$MEMORY_ROOT/KNOWLEDGE_CATALOG.md`
+  desde stats y uso vivos (sin copias manuales que derivan); 127 entradas y
+  0 gaps tras la auditoría.
+- **Validación de refs locales**: `knowledge_catalog_refs.missing_local_refs` y
+  `verify <seed> --check-local` detectan `local://DEV-SPACE/...` ausentes o con
+  traversal (42/42 OK en el seed local).
+- **Ciclo de vida completo**: `KnowledgeCatalog.remove(catalog_id)` +
+  `KnowledgeGraph.remove_node(node_id)` + CLI `remove` eliminan filas/indice/grafo
+  sin huérfanos (URL muerta de Misellium corregida).
+- **Doctor de backup**: check no fatal `memory_backup` en
+  `verify_swarmind_setup.py` (OK reciente o deshabilitado; aviso si falta o
+  vence > 2× intervalo).
+
+### Changed
+- **Memoria central auditada**: 3 gaps cerrados con 12 fuentes verificadas en
+  `local_sources.seed.json` (30 → 42 entradas); feedback 16 → 21 `useful`
+  (25 consultas, 4 `missing` históricos); `KNOWLEDGE_CATALOG.md` regenerado
+  con conteos reales (antes 104/6/0 vs 115/20/3).
+- **Backup diario**: tarea `SwarmindMemoryBackup` registrada y ejecutada
+  (nueva copia `ruscadb_20261230_202506`, rotación a 5); `verify_swarmind_setup`
+  6/6 checks OK.
+- Research `frontier-2026-12-30-auditoria-memoria-central.md`, spec
+  `auditoria-memoria-central.md`; docs de conocimiento/spec actualizados;
+  version `11.135.0`.
+
 ## [11.134] - 2026-12-30
 
 ### Changed

@@ -429,3 +429,72 @@ def test_persist_env_no_duplica_pythonpath(monkeypatch: pytest.MonkeyPatch,
     result = verify_swarmind_setup.persist_env_vars()
 
     assert "PYTHONPATH" not in result["set_vars"]
+
+
+# ---------------------------------------------------------------------------
+# 5. Salud de backups de la memoria central (AC-MC4)
+# ---------------------------------------------------------------------------
+
+
+def _backup_dir(root: Path, ts: str) -> Path:
+    """Crea un directorio de backup vacio con timestamp dado."""
+    path = root / "backups" / f"ruscadb_{ts}" / "ruscadb"
+    path.mkdir(parents=True)
+    (path / "ruscadb.db").write_bytes(b"db")
+    return path.parent
+
+
+def test_backup_reciente_es_ok(tmp_path: Path) -> None:
+    """Un backup dentro de 2*intervalo da check ok y no fatal."""
+    from datetime import UTC, datetime
+
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    _backup_dir(tmp_path, ts)
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is True
+    assert check["fatal"] is False
+    assert check["backups"] == 1
+    assert check["age_hours"] is not None
+
+
+def test_backup_vencido_avisa_sin_fallar(tmp_path: Path) -> None:
+    """Un backup viejo es warning no fatal; _report devuelve 0."""
+    _backup_dir(tmp_path, "20200101_000000")
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is False
+    assert check["fatal"] is False
+    assert verify_swarmind_setup._report({"memory_backup": check}) == 0
+
+
+def test_backup_sin_copias_avisa(tmp_path: Path) -> None:
+    """Backup habilitado sin directorio de copias es warning no fatal."""
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is False
+    assert check["fatal"] is False
+    assert check["backups"] == 0
+
+
+def test_backup_deshabilitado_es_ok(tmp_path: Path) -> None:
+    """Si la config deshabilita backup el check no exige copias."""
+    (tmp_path / ".swarmind_config.json").write_text(
+        '{"backup_enabled": false}', encoding="utf-8"
+    )
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is True
+    assert check["enabled"] is False
+
+
+def test_run_checks_incluye_memory_backup(tmp_path: Path) -> None:
+    """run_checks reporta el check memory_backup."""
+    results = verify_swarmind_setup.run_checks(
+        global_dir=tmp_path, memory_root=tmp_path
+    )
+
+    assert "memory_backup" in results

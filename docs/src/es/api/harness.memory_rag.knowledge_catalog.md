@@ -38,6 +38,16 @@ Ingesta idempotente: dedupe por ID y versionado por hash.
 
 **Retorna:** Reporte ``{"inserted", "updated", "skipped", "errors"}``.
 
+### `remove(catalog\_id: str) -> bool`
+
+Elimina una entrada de store, indice y grafo (fuente obsoleta).
+
+**Parámetros:**
+
+- `catalog\_id`: ID canonico de la entrada a eliminar.
+
+**Retorna:** True si existia y se elimino; False si no estaba en el indice.
+
 ### `search(query: str, \*, top\_k: int = 5, kind: EntryKind \| None = None, expand: bool = True, max\_neighbors: int = EXPAND\_SEEDS) -> list[dict[str, Any]]`
 
 Búsqueda híbrida (dense + BM25 + grafo) con RRF.

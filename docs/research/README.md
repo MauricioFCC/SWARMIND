@@ -8,6 +8,7 @@ posteriores. El estado vigente y los pendientes viven en
 
 ## Documentos recientes
 
+- [`frontier-2026-12-30-auditoria-memoria-central.md`](frontier-2026-12-30-auditoria-memoria-central.md) — auditoría de la memoria central, catálogo y configuración.
 - [`frontier-2026-12-30-limites-cleanup-formulas-skips.md`](frontier-2026-12-30-limites-cleanup-formulas-skips.md) — viabilidad de adaptar límites de fórmulas, benchmark y skips.
 - [`frontier-2026-12-28-principles-metrics-formulas.md`](frontier-2026-12-28-principles-metrics-formulas.md) — O(·) como métrica universal y fórmulas aplicables.
 - [`frontier-2026-12-28-frontera-adaptativa.md`](frontier-2026-12-28-frontera-adaptativa.md) — `/frontera` adaptativo por stack, lenguaje y situación.

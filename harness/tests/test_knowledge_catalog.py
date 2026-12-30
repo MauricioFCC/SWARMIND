@@ -339,6 +339,25 @@ class TestSearch:
 # ---------------------------------------------------------------------------
 
 
+class TestRemove:
+    def test_remove_borra_fila_indice_y_grafo(
+        self, catalog: KnowledgeCatalog, tmp_path: Path
+    ) -> None:
+        """remove() elimina store, indice y nodo de grafo (AC-MC3)."""
+        catalog.index([_entry()])
+        cid = _entry().catalog_id
+        assert catalog.stats()["total"] == 1
+
+        assert catalog.remove(cid) is True
+
+        assert catalog.stats()["total"] == 0
+        assert cid not in catalog._index
+        assert catalog.remove(cid) is False
+        if catalog.index_path is not None:
+            data = json.loads(catalog.index_path.read_text(encoding="utf-8"))
+            assert cid not in data.get("entries", {})
+
+
 class TestStatsExport:
     def test_stats_desglosa_por_tipo_y_estado(self, catalog: KnowledgeCatalog) -> None:
         """AC6: total + kind/status."""

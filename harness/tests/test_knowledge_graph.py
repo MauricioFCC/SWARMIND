@@ -28,6 +28,14 @@ class TestInit:
         kg.add_node("skill:test", "skill")
         assert kg.get_stats()["nodes"] == 1
 
+    def test_remove_node_elimina_aristas(self, kg: KnowledgeGraph) -> None:
+        """Eliminar un nodo lo saca del grafo junto con sus aristas (AC-MC3)."""
+        kg.connect("catalog:x", "concept:y", "about")
+        assert kg.remove_node("catalog:x") is True
+        assert kg.get_stats()["nodes"] == 1
+        assert kg.get_stats()["edges"] == 0
+        assert kg.remove_node("catalog:x") is False
+
 
 class TestConnect:
     """Conexion entre nodos."""

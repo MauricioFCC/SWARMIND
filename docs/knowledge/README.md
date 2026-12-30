@@ -43,6 +43,11 @@ python scripts/knowledge_catalog.py search "graph rag multi-hop" --top 5
 python scripts/knowledge_catalog.py search "vector database" --kind repo --json
 python scripts/knowledge_catalog.py stats
 python scripts/knowledge_catalog.py graph paper:arxiv-2404.16130
+
+# Mantenimiento (11.135)
+python scripts/knowledge_catalog.py doc --write           # regenera KNOWLEDGE_CATALOG.md
+python scripts/knowledge_catalog.py remove <catalog_id>   # entrada obsoleta
+python scripts/knowledge_catalog.py verify <seed> --check-local
 ```
 
 ## Ciclo de vida (obligatorio)
@@ -67,7 +72,9 @@ python scripts/knowledge_catalog.py gaps
 
 Regla: una consulta sin `feedback` es conocimiento que se pierde. Los gaps
 (`missing`) son la cola de trabajo para añadir entradas al seed local y
-reingerir.
+reingerir; para cerrarlos se registra `useful` con la misma query tras
+ingerir. `doc --write` regenera `KNOWLEDGE_CATALOG.md` desde stats vivos y
+`verify --check-local` detecta refs `local://DEV-SPACE/...` muertas.
 
 Desde código (para inyectar contexto en un agente):
 

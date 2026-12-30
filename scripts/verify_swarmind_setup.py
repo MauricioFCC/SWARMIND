@@ -31,6 +31,7 @@ import logging
 import os
 import subprocess
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -427,6 +428,76 @@ def check_version_parity(repo_root: Path | None = None, global_dir: Path | None 
     }
 
 
+def _backup_config(root: Path) -> dict:
+    """Lee ``.swarmind_config.json`` con defaults seguros si falta o es ilegible."""
+    try:
+        data = json.loads((root / ".swarmind_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _backup_ts(path: Path) -> datetime:
+    """Timestamp UTC de un backup por nombre ``<prefijo>_YYYYMMDD_HHMMSS``."""
+    try:
+        raw = path.name.split("_", 1)[1]
+        return datetime.strptime(raw, "%Y%m%d_%H%M%S").replace(tzinfo=UTC)
+    except (IndexError, ValueError):
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+
+
+def _backup_dirs(root: Path) -> list[Path]:
+    """Directorios de backup ``ruscadb_*``/``lancedb_*`` del mas nuevo al mas viejo."""
+    backups = root / "backups"
+    if not backups.is_dir():
+        return []
+    return sorted(
+        (
+            p
+            for p in backups.iterdir()
+            if p.is_dir() and p.name.startswith(("ruscadb_", "lancedb_"))
+        ),
+        key=_backup_ts,
+        reverse=True,
+    )
+
+
+def check_memory_backup(memory_root: Path | None = None) -> dict:
+    """Health-check no fatal de los backups de la memoria central.
+
+    Args:
+        memory_root: Raiz de la memoria central (default: ``_MEMORY_ROOT``).
+
+    Returns:
+        Dict con ok, why, where, fatal=False, backups, age_hours y enabled.
+    """
+    root = memory_root or _MEMORY_ROOT
+    cfg = _backup_config(root)
+    enabled = bool(cfg.get("backup_enabled", True))
+    interval = int(cfg.get("backup_interval_hours", 24) or 24)
+    backups = _backup_dirs(root)
+    where = str(root / "backups")
+    datos: dict = {
+        "fatal": False,
+        "backups": len(backups),
+        "age_hours": None,
+        "enabled": enabled,
+        "where": where,
+    }
+    if not enabled:
+        return {**datos, "ok": True, "why": "backup deshabilitado en config"}
+    if not backups:
+        return {**datos, "ok": False, "why": "backup habilitado sin copias en backups/"}
+    age = (datetime.now(UTC) - _backup_ts(backups[0])).total_seconds() / 3600
+    ok = age <= interval * 2
+    why = (
+        f"backup reciente (hace {age:.1f} h; intervalo {interval} h)"
+        if ok
+        else f"backup vencido (hace {age:.1f} h > {interval * 2} h)"
+    )
+    return {**datos, "ok": ok, "why": why, "age_hours": round(age, 1)}
+
+
 def run_checks(global_dir: Path | None = None, memory_root: Path | None = None) -> dict:
     """Ejecuta todos los health-checks del setup.
 
@@ -441,6 +512,7 @@ def run_checks(global_dir: Path | None = None, memory_root: Path | None = None) 
         "harness_global": check_harness_global(global_dir),
         "memory_central": check_memory_central(memory_root),
         "memory_parity": check_memory_parity(memory_root),
+        "memory_backup": check_memory_backup(memory_root),
         "version_parity": check_version_parity(None, global_dir),
         "env_vars": check_env_vars(),
     }

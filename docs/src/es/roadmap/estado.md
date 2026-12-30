@@ -20,6 +20,20 @@
 
 ## Ciclos recientes
 
+### Ciclo 11.135 - Auditoría de la memoria central y su configuración
+
+- **Uso y config verificados**: `RuscaDBStore()` resuelve la base central;
+  `MEMORY_ROOT`, `RUSCADB_PATH` y `VECTOR_BACKEND=ruscadb` configurados;
+  `verify_swarmind_setup` **6/6** checks OK (17 colecciones, 2 con datos).
+- **Catálogo saneado**: 3 gaps cerrados con 12 fuentes verificadas (seed local
+  30 → 42), 127 entradas, 0 gaps; URL muerta de Misellium corregida con
+  `remove`; `KNOWLEDGE_CATALOG.md` ahora se genera desde stats vivos
+  (`doc --write`) y `verify --check-local` valida refs `DEV-SPACE`.
+- **Backup diario activo**: tarea `SwarmindMemoryBackup` registrada y ejecutada
+  (nueva copia, rotación a 5); check no fatal `memory_backup` en el doctor.
+- Pendiente honesto: 15 refs `local://FRONTIER_RESEARCH/...` sin carpeta local
+  en esta máquina (se reportan, no se inventan fuentes).
+
 ### Ciclo 11.134 - Auditoría de límites: fórmulas, benchmark y skips
 
 - **Viabilidad evaluada**: fórmulas-modelo no eliminables (se blinda

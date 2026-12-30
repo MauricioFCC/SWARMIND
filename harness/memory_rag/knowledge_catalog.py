@@ -231,6 +231,26 @@ class KnowledgeCatalog:
         self._graph_entry(entry)
         report["updated" if previo else "inserted"] += 1
 
+    def remove(self, catalog_id: str) -> bool:
+        """Elimina una entrada de store, indice y grafo (fuente obsoleta).
+
+        Args:
+            catalog_id: ID canonico de la entrada a eliminar.
+
+        Returns:
+            True si existia y se elimino; False si no estaba en el indice.
+        """
+        previo = self._index.get(catalog_id)
+        if previo is None:
+            return False
+        self.store.delete(self.collection, [str(previo["row_id"])])
+        self._row_to_cid.pop(str(previo["row_id"]), None)
+        del self._index[catalog_id]
+        self.graph.remove_node(f"catalog:{catalog_id}")
+        self._save_index()
+        self._save_graph()
+        return True
+
     def _graph_entry(self, entry: CatalogEntry) -> None:
         """Añade la entrada y sus aristas al grafo tipado."""
         nodo = f"catalog:{entry.catalog_id}"

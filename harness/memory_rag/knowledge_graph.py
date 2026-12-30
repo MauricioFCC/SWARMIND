@@ -144,6 +144,20 @@ class KnowledgeGraph:
                 created_at=datetime.now(UTC).isoformat(),
             )
 
+    def remove_node(self, node_id: str) -> bool:
+        """Elimina un nodo y sus aristas incidentes del grafo.
+
+        Args:
+            node_id: Identificador del nodo a eliminar.
+
+        Returns:
+            True si el nodo existia y se elimino; False en caso contrario.
+        """
+        if not self._graph.has_node(node_id):
+            return False
+        self._graph.remove_node(node_id)
+        return True
+
     def _ensure_node(self, node_id: str) -> None:
         """Crea el nodo con su tipo derivado del prefijo si no existe."""
         if not self._graph.has_node(node_id):

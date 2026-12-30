@@ -143,11 +143,15 @@ consulta deja un registro append-only en
 
 API: `KnowledgeCatalog.record_usage(...)`, `usage_stats()`; CLI:
 `feedback` y `gaps`. `stats` reporta `usage.total`, `by_outcome`, `top_ids` y
-`gaps`.
+`gaps`. Ciclo 11.135: `doc --write` regenera `KNOWLEDGE_CATALOG.md` desde
+stats vivos, `remove <catalog_id>` limpia una entrada obsoleta de
+store+indice+grafo, y `verify <seed> --check-local` detecta refs
+`local://DEV-SPACE/...` ausentes.
 
 ## 10. Integración
 
 - `scripts/setup_memory_central.py`: `knowledge_catalog` entra en las
   colecciones canónicas.
-- `scripts/knowledge_catalog.py`: CLI `ingest|search|stats|graph|export|verify`.
-- Docs: CHANGELOG 11.94, roadmap, MEJORAS, spec y research.
+- `scripts/knowledge_catalog.py`: CLI
+  `ingest|search|stats|graph|export|verify|feedback|gaps|doc|remove`.
+- Docs: CHANGELOG 11.94 y 11.135, roadmap, MEJORAS, spec y research.
