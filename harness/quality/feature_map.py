@@ -280,7 +280,7 @@ def _display_command(command: tuple[str, ...]) -> str:
     Returns:
         Comando con el ejecutable reducido a su nombre base.
     """
-    head = Path(command[0]).name if command else ""
+    head = command[0].replace("\\", "/").rsplit("/", 1)[-1] if command else ""
     return " ".join((head, *command[1:]))
 
 
