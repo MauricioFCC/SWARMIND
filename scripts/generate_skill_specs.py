@@ -221,16 +221,46 @@ def _skill_dirs() -> list[Path]:
     )
 
 
+def _read_spec(path: Path) -> dict[str, object]:
+    """Lee un spec existente; dict vacio si falta o no es JSON dict."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _merge_manual(
+    existing: dict[str, object], generated: dict[str, object]
+) -> dict[str, object]:
+    """Superpone digest/routing generados sobre un contrato manual curado."""
+    merged = dict(existing)
+    for key in ("source_sha256", "provenance", "routing"):
+        if key in generated:
+            merged[key] = generated[key]
+    provenance = dict(merged.get("provenance") or {})
+    provenance["contract"] = "manual"
+    merged["provenance"] = provenance
+    return merged
+
+
 def build_specs() -> dict[str, dict[str, object]]:
     """Construye todos los specs en memoria (clave = nombre de skill)."""
     loaded = [(path, *_load(path)) for path in _skill_dirs()]
     bodies = [body for _, _, body in loaded]
     descriptions = [str(front.get("description", "")) for _, front, _ in loaded]
     keywords = _body_keywords(bodies, descriptions)
-    return {
-        path.name: _build(path, front, body, words)
-        for (path, front, body), words in zip(loaded, keywords, strict=True)
-    }
+    specs: dict[str, dict[str, object]] = {}
+    for (path, front, body), words in zip(loaded, keywords, strict=True):
+        spec = _build(path, front, body, words)
+        existing = _read_spec(path / SPEC_NAME)
+        if existing is not None and (
+            "source_sha256" not in existing
+            or (existing.get("provenance") or {}).get("contract") == "manual"
+        ):
+            spec = _merge_manual(existing, spec)
+        specs[path.name] = spec
+    return specs
 
 
 def _serialize(spec: dict[str, object]) -> str:
@@ -238,23 +268,11 @@ def _serialize(spec: dict[str, object]) -> str:
     return json.dumps(spec, ensure_ascii=False, indent=2) + "\n"
 
 
-def _is_generated(spec_path: Path) -> bool:
-    """True si el spec lo genero este script (tiene ``provenance.generator``)."""
-    try:
-        data = json.loads(spec_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return False
-    provenance = data.get("provenance", {})
-    return isinstance(provenance, dict) and provenance.get("generator") == GENERATOR
-
-
 def _sync(specs: dict[str, dict[str, object]], write: bool) -> int:
     """Escribe (o solo cuenta) los specs que cambiaron. Devuelve nº de cambios."""
     changes = 0
     for name, spec in specs.items():
         target = SKILLS_DIR / name / SPEC_NAME
-        if target.is_file() and not _is_generated(target):
-            continue  # contrato manual curado: no se sobrescribe
         payload = _serialize(spec)
         if target.is_file() and target.read_text(encoding="utf-8") == payload:
             continue

@@ -209,7 +209,7 @@ Backend vectorial **portable** basado en sqlite-vec (extension vectorial para SQ
 
 TaskOrchestrator refactorizado a **asyncio completo** con 4.8x speedup. Integracion con `AsyncAgentBus` y debate async.
 
-### 15 Papers 2026 Implementados (Gap Analysis)
+### 13 Papers 2026 Implementados (Gap Analysis)
 
 | Gap | Paper | Implementacion |
 |-----|-------|---------------|
@@ -217,9 +217,7 @@ TaskOrchestrator refactorizado a **asyncio completo** con 4.8x speedup. Integrac
 | Natural Language Tools | arXiv:2607.03953 | NaturalLanguageToolkit |
 | Multi-User Governance | arXiv:2606.21856 | MultiUserGovernance |
 | Organizational Science | arXiv:2607.25446 | OrganizationalLayer |
-| Learned Adaptive Memory | arXiv:2607.13591 | StrategicMemory |
 | ToolGuardian Security | arXiv:2607.21835 | ToolGuardian |
-| Strategic Forgetting | arXiv:2607.22562 | StrategicMemory (SF-AMS) |
 | Agent Capsules | arXiv:2605.00410 | AgentCapsules (-51% tokens) |
 | ReDNA Creative AI | arXiv:2605.28465 | CreativeWorktable |
 | Diversity Collapse | arXiv:2604.18005 | Worktable config |

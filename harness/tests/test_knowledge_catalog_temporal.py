@@ -196,6 +196,22 @@ class TestProvenanceTemporal:
         """AC-MT3: id desconocido devuelve None."""
         assert catalog.temporal_record("paper:no-existe") is None
 
+    def test_update_supercede_aristas_de_conceptos(
+        self, catalog: KnowledgeCatalog
+    ) -> None:
+        """AC-MT6: actualizar contenido invalida aristas previas y activa nuevas."""
+        catalog.index([_entry(tags=("viejo",), concepts=("concepto-viejo",))])
+        catalog.index(
+            [_entry(summary="nuevo", tags=("nuevo",), concepts=("concepto-nuevo",))]
+        )
+        activos = catalog.graph.query("catalog:paper:arxiv-2404.16130")
+        destinos = {n["node"] for n in activos}
+        assert "concept:concepto-nuevo" in destinos
+        assert "concept:concepto-viejo" not in destinos
+        hist = catalog.graph._graph["catalog:paper:arxiv-2404.16130"]
+        old_edge = next(iter(hist["concept:concepto-viejo"].values()))
+        assert old_edge["valid_until"]
+
     def test_indice_legacy_carga_y_actualiza(self, tmp_path: Path) -> None:
         """AC-MT3: indice previo sin campos temporales carga y versiona."""
         idx = tmp_path / "cat.index.json"

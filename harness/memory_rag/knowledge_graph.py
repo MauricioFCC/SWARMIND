@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from harness.memory_rag.knowledge_graph_temporal import GraphTemporalMixin
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -80,7 +82,7 @@ _SKILL_AGENT = {
 }
 
 
-class KnowledgeGraph:
+class KnowledgeGraph(GraphTemporalMixin):
     """
     Grafo de conocimiento local-first para Swarmind.
     
@@ -164,46 +166,6 @@ class KnowledgeGraph:
             ntype = node_id.split(":")[0] if ":" in node_id else "concept"
             self.add_node(node_id, ntype)
 
-    def connect(
-        self,
-        source: str,
-        target: str,
-        relation: str,
-        weight: float = 1.0,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        """
-        Conectar dos nodos con una relacion.
-
-        Args:
-            source: Nodo origen.
-            target: Nodo destino.
-            relation: Tipo de relacion (uses, implements, depends, related_to, etc.).
-            weight: Peso de la relacion (0-1).
-            metadata: Metadatos adicionales.
-        """
-        # Auto-crear nodos si no existen
-        self._ensure_node(source)
-        self._ensure_node(target)
-        if self._has_relation(source, target, relation):
-            return
-        self._graph.add_edge(
-            source, target,
-            relation=relation,
-            weight=weight,
-            metadata=metadata or {},
-            created_at=datetime.now(UTC).isoformat(),
-        )
-
-    def _has_relation(self, source: str, target: str, relation: str) -> bool:
-        """True si ya existe una arista ``source->target`` con esa relacion."""
-        if not self._graph.has_edge(source, target):
-            return False
-        return any(
-            data.get("relation") == relation
-            for data in self._graph[source][target].values()
-        )
-
     def _neighbor_edges(self, node: str, reverse: bool) -> Any:
         """Devuelve las aristas del nodo en la direccion pedida."""
         return (
@@ -220,6 +182,8 @@ class KnowledgeGraph:
         next_level: set[str] = set()
         for n in current:
             for src, dst, data in self._neighbor_edges(n, reverse):
+                if data.get("valid_until"):
+                    continue
                 neighbor = src if reverse else dst
                 if neighbor in seen:
                     continue
@@ -280,20 +244,23 @@ class KnowledgeGraph:
         """
         if not self._graph.has_node(node_id):
             return []
-        if reverse:
-            return list(self._graph.predecessors(node_id))
-        return list(self._graph.successors(node_id))
+        vecinos = [
+            src if reverse else dst
+            for src, dst, data in self._neighbor_edges(node_id, reverse)
+            if not data.get("valid_until")
+        ]
+        return list(dict.fromkeys(vecinos))
 
     def _path_edges(self, path: list[str]) -> list[dict[str, Any]]:
-        """Convierte una ruta de nodos en aristas con su relacion."""
+        """Convierte una ruta de nodos en aristas vigentes con su relacion."""
         edges = []
         for i in range(len(path) - 1):
-            edge_data = self._graph.get_edge_data(path[i], path[i + 1])
-            if edge_data:
+            relation = self._active_relation(path[i], path[i + 1])
+            if relation is not None:
                 edges.append({
                     "source": path[i],
                     "target": path[i + 1],
-                    "relation": edge_data[0].get("relation", "unknown"),
+                    "relation": relation,
                 })
         return edges
 
@@ -316,7 +283,7 @@ class KnowledgeGraph:
             return []
         try:
             paths = nx.all_simple_paths(
-                self._graph, source=source, target=target, cutoff=max_length,
+                self.active_view(), source=source, target=target, cutoff=max_length,
             )
             return [self._path_edges(path) for path in paths]
         except (nx.NetworkXNoPath, nx.NodeNotFound):

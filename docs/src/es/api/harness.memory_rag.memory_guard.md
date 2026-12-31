@@ -21,15 +21,13 @@ de dicts o un tipo declarado es desconocido (WHAT/WHY/WHERE).
 
 ### `guard\_from\_env(env: dict[str, str] \| None = None) -> MemoryGuard \| None`
 
-Construye el write gate opt-in desde el entorno.
+Construye el write gate desde el entorno (activo por defecto).
 
 **Parámetros:**
 
 - `env`: Entorno a consultar (DI/tests); ``None`` usa ``os.environ``.
 
-**Retorna:** Guard con pass-through para colecciones sin esquema, o ``None`` si la
-
-**Retorna:** variable no lo activa.
+**Retorna:** ``MemoryGuard`` activo, o ``None`` si el entorno lo desactiva.
 
 ## `MemoryGuard`
 

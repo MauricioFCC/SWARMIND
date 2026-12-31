@@ -96,6 +96,54 @@ class TestQuery:
         assert kg.neighbors("missing") == []
 
 
+class TestBiTemporal:
+    """Aristas con validez temporal e historial de supersesion."""
+
+    def test_connect_guarda_validez(self, kg: KnowledgeGraph) -> None:
+        """Toda arista nace con valid_from y valid_until abierto."""
+        kg.connect("a:x", "b:y", "uses")
+        edge = next(iter(kg._graph["a:x"]["b:y"].values()))
+        assert edge["valid_from"]
+        assert edge["valid_until"] is None
+
+    def test_invalidar_excluye_de_query_y_neighbors(self, kg: KnowledgeGraph) -> None:
+        """Una arista vencida no se sirve, pero permanece como historial."""
+        kg.connect("a:x", "b:y", "uses")
+        assert kg.invalidate_edge("a:x", "b:y", "uses") is True
+        assert kg.query("a:x") == []
+        assert kg.neighbors("a:x") == []
+        assert kg.get_stats()["edges"] == 1
+        assert kg.invalidate_edge("a:x", "b:y", "uses") is False
+
+    def test_reconectar_tras_invalidar_crea_arista_activa(
+        self, kg: KnowledgeGraph
+    ) -> None:
+        """Reconectar tras superseder crea arista nueva sin duplicar activas."""
+        kg.connect("a:x", "b:y", "uses")
+        assert kg.invalidate_edge("a:x", "b:y", "uses") is True
+        kg.connect("a:x", "b:y", "uses")
+        assert len(kg.query("a:x")) == 1
+        assert kg.get_stats()["edges"] == 2
+        kg.connect("a:x", "b:y", "uses")
+        assert kg.get_stats()["edges"] == 2
+
+    def test_supersede_outgoing_y_persistencia(
+        self, kg: KnowledgeGraph, tmp_path: Path
+    ) -> None:
+        """supersede_outgoing invalida y la validez sobrevive save/load."""
+        kg.connect("a:x", "c:z", "about")
+        kg.connect("a:x", "d:w", "related_to")
+        assert kg.supersede_outgoing("a:x", relation="about") == 1
+        assert kg.neighbors("a:x") == ["d:w"]
+        p = tmp_path / "kg_temporal.json"
+        kg.save(p)
+        kg2 = KnowledgeGraph(path=p)
+        assert kg2.query("a:x") == [r for r in kg2.query("a:x") if r["node"] == "d:w"]
+        edge = next(iter(kg2._graph["a:x"]["c:z"].values()))
+        assert edge["valid_until"] and edge["superseded_at"]
+        assert kg.find_path("a:x", "c:z") == []
+
+
 class TestFindPath:
     """Busqueda de caminos."""
 

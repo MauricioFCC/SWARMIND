@@ -55,11 +55,9 @@ Grafo local-first (NetworkX + JSON) que conecta: skills con agentes, decisiones 
 | Agent Boundaries | Builder no deploya, Guardian no bypass, Evolve no modifica prompts |
 | Runtime Security | Comandos peligrosos (rm -rf), SSRF a metadata endpoints |
 
-## Persistent Memory
-**Inspiración:** Engram (ASDT project)
-**Implementación:** `harness/memory_rag/persistent_memory.py`
-
-Memoria cross-session en JSON local. Métodos: store(), recall(), get_session(), get_agent_memory().
+> Nota (11.137): `persistent_memory.py` y `strategic_memory.py` (stores JSON
+> locales sin uso en produccion) fueron retirados; la memoria central RuscaDB
+> con `knowledge_catalog`, `memory_heat` y `dreaming` es la SSOT.
 
 ## Epic Mode
 **Inspiración:** Traycer Epic mode
@@ -156,17 +154,6 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 | Communication Protocols | Protocolos de comunicacion formalizados entre unidades organizacionales |
 | Performance Feedback | Retroalimentacion de desempeno organizacional con metricas de eficiencia |
 
-## Learned Adaptive Memory (arXiv:2607.13591)
-**Paper:** arXiv:2607.13591 (Learned Adaptive Memory for LLM Agents, 2026)
-**Implementacion:** `harness/memory_rag/strategic_memory.py` (integrado con SF-AMS)
-
-| Capacidad | Descripcion |
-|-----------|-------------|
-| Adaptive Retention | Retencion adaptativa basada en relevancia aprendida en lugar de heuristicas fijas |
-| Memory Consolidation | Consolidacion de recuerdos dispersos en representaciones compactas |
-| Forgetting Curve | Curva de olvido modelada dinamicamente segun patrones de acceso |
-| Context-Aware Recall | Recuperacion contextual que prioriza memorias segun la tarea actual |
-
 ## AgentCostController
 **Implementación:** `harness/orchestrator/agent_cost_controller.py`
 
@@ -238,12 +225,6 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 **Implementacion:** harness/orchestrator/tool_guardian.py (50 tests)
 
 Seguridad declarativa para interacciones agente-herramienta con 4-stage progressive characterization pipeline. Alcanza 88% accuracy en deteccion de comportamiento malicioso.
-
-## StrategicMemory
-**Paper:** arXiv:2607.22562 (SF-AMS)
-**Implementacion:** harness/memory_rag/strategic_memory.py (38 tests)
-
-Memoria con forget estrategico basado en utilidad. +9.65 F1 en multi-hop reasoning. Reemplaza decaimiento heuristico por scoring compuesto (importancia 40%, acceso 30%, entidades 20%, tags 10%).
 
 ## RiskAnalyzer
 **Framework:** CRO Forum 2026 � Emerging Risks Initiative

@@ -103,6 +103,10 @@ bloque = catalog.context_block("optimizar retrieval multi-hop", top_k=3)
 ## Reglas
 
 - Sin secretos ni rutas personales (el verificador las rechaza).
+- Refs `local://FRONTIER_RESEARCH/...` sin carpeta local se marcan
+  `unverified`; no se inventan fuentes.
+- Aristas del grafo bi-temporales: las obsoletas conservan `valid_until`/
+  `superseded_at` como historial y no se sirven en query/neighbors.
 - Sin LLM en indexación/búsqueda: determinista y reproducible.
 - Los IDs son idempotentes: reingerir no duplica; un cambio de contenido
   reemplaza la fila, sube la versión y conserva la revisión previa en

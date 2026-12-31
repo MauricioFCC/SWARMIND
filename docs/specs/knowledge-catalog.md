@@ -149,7 +149,11 @@ store+indice+grafo, y `verify <seed> --check-local` detecta refs
 `local://DEV-SPACE/...` ausentes. Ciclo 11.136: `entry_metadata`/`export`
 conservan `retrieved_at`; el indice guarda `created_at`, `updated_at` e
 `history` (con `valid_from`/`superseded_at`); un refresco de metadata no sube
-version y `history` CLI expone la trazabilidad temporal.
+version y `history` CLI expone la trazabilidad temporal. Ciclo 11.137:
+aristas del grafo bi-temporales (`valid_from`/`valid_until`/`superseded_at`);
+actualizar contenido supersede aristas salientes previas y la consulta solo
+sirve aristas vigentes; refs `local://FRONTIER_RESEARCH/...` sin archivo local
+quedan en estado `unverified`.
 
 ## 10. Integración
 

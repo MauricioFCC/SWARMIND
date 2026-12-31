@@ -21,6 +21,12 @@ from .ruscadb_store_shared import (
     logger,
 )
 
+#: Reconciliacion periodica (SSGM) activa por defecto cada N escrituras.
+DEFAULT_RECONCILE_EVERY = 500
+
+#: Valores de entorno que desactivan un mecanismo activo por defecto.
+_DISABLED_VALUES = frozenset({"0", "false", "off", "no", "disabled"})
+
 
 class _CoreMixin:
     """Inicializacion y catalogo de RuscaDBStore (mixin SP-18)."""
@@ -158,10 +164,11 @@ class _CoreMixin:
         reconcile_every: int | None,
         index_governance: bool | None,
     ) -> None:
-        """Inicializa el write gate, el decaimiento y la reconciliacion (SSGM).
+        """Inicializa guard, heat y reconciliacion con defaults seguros medidos.
 
-        Si no se inyecta un guard, se toma el opt-in de entorno
-        (``SWARMIND_MEMORY_GUARD`` + ``SWARMIND_MEMORY_SCHEMAS``).
+        Guard, heat y reconciliacion quedan activos por defecto; se desactivan
+        con ``SWARMIND_MEMORY_GUARD=0``, ``SWARMIND_MEMORY_HEAT=0`` y
+        ``SWARMIND_RECONCILE_EVERY=0``.
         """
         if memory_guard is None:
             from .memory_guard import guard_from_env
@@ -171,14 +178,33 @@ class _CoreMixin:
         if strict_guard is None:
             strict_guard = os.environ.get("SWARMIND_MEMORY_GUARD_STRICT", "") == "1"
         self._strict_guard = bool(strict_guard)
-        self._heat_policy = heat_policy
-        if reconcile_every is None:
-            reconcile_every = int(os.environ.get("SWARMIND_RECONCILE_EVERY", "0") or 0)
-        self._reconcile_every = max(int(reconcile_every), 0)
+        self._heat_policy = self._resolve_heat_policy(heat_policy)
+        self._reconcile_every = self._resolve_reconcile_every(reconcile_every)
         self._reconcile_counter = 0
         if index_governance is None:
             index_governance = os.environ.get("SWARMIND_INDEX_GOVERNANCE", "") == "1"
         self._index_governance = bool(index_governance)
+
+    @staticmethod
+    def _resolve_heat_policy(heat_policy: Any) -> Any:
+        """HeatPolicy inyectada o default activo salvo ``SWARMIND_MEMORY_HEAT=0``."""
+        if heat_policy is not None:
+            return heat_policy
+        flag = os.environ.get("SWARMIND_MEMORY_HEAT", "1").strip().lower()
+        if flag in _DISABLED_VALUES:
+            return None
+        from .memory_heat import HeatPolicy
+
+        return HeatPolicy()
+
+    @staticmethod
+    def _resolve_reconcile_every(reconcile_every: int | None) -> int:
+        """Periodo de reconciliacion inyectado o default activo (env 0 desactiva)."""
+        if reconcile_every is not None:
+            return max(int(reconcile_every), 0)
+        raw = os.environ.get("SWARMIND_RECONCILE_EVERY")
+        value = DEFAULT_RECONCILE_EVERY if raw is None or raw == "" else int(raw or 0)
+        return max(int(value), 0)
 
     def _init_tuning(self, oversample_tuner: Any, calibrate_bq: bool | None) -> None:
         """Inicializa el KNN binario y su calibracion por muestreo."""

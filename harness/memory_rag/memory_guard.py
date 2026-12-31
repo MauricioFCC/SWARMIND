@@ -132,23 +132,21 @@ def load_schemas(path: str | Path) -> dict[str, dict[str, type]]:
 
 
 def guard_from_env(env: dict[str, str] | None = None) -> MemoryGuard | None:
-    """Construye el write gate opt-in desde el entorno.
+    """Construye el write gate desde el entorno (activo por defecto).
 
-    Variables:
-        SWARMIND_MEMORY_GUARD: ``1``/``true``/``on``/``opt-in``/``strict``
-            activan el guard; cualquier otro valor lo deja apagado.
-        SWARMIND_MEMORY_SCHEMAS: ruta al JSON de esquemas (opcional).
+    Sin esquemas registrados el guard es pass-through (no altera records);
+    con ``SWARMIND_MEMORY_SCHEMAS`` valida solo las colecciones declaradas.
+    ``SWARMIND_MEMORY_GUARD=0/false/off`` lo desactiva explicitamente.
 
     Args:
         env: Entorno a consultar (DI/tests); ``None`` usa ``os.environ``.
 
     Returns:
-        Guard con pass-through para colecciones sin esquema, o ``None`` si la
-        variable no lo activa.
+        ``MemoryGuard`` activo, o ``None`` si el entorno lo desactiva.
     """
     source = os.environ if env is None else env
-    flag = str(source.get("SWARMIND_MEMORY_GUARD", "")).strip().lower()
-    if flag not in {"1", "true", "on", "opt-in", "strict"}:
+    flag = str(source.get("SWARMIND_MEMORY_GUARD", "1")).strip().lower()
+    if flag in {"0", "false", "off", "no", "disabled"}:
         return None
     path = str(source.get("SWARMIND_MEMORY_SCHEMAS", "")).strip()
     schemas = load_schemas(path) if path else {}

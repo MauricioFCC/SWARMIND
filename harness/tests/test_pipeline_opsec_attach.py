@@ -92,18 +92,27 @@ def test_scrub_clean_passthrough() -> None:
     assert scrub_secrets("hola mundo") == "hola mundo"
 
 
-def test_secure_tmpdir_mode(tmp_path) -> None:
-    """secure_tmpdir crea dir 0700 en POSIX (en Windows: aislado por ACL)."""
+def test_secure_tmpdir_mode(tmp_path, monkeypatch) -> None:
+    """secure_tmpdir solicita chmod 0700 y lo aplica en POSIX (portable)."""
     import os
     import stat
     import sys
 
+    llamadas: list[int] = []
+    real_chmod = os.chmod
+
+    def spy_chmod(ruta, modo):
+        llamadas.append(int(modo))
+        if sys.platform != "win32":
+            real_chmod(ruta, modo)
+
+    monkeypatch.setattr(os, "chmod", spy_chmod)
     path = secure_tmpdir(tmp_path / "vault")
+
     assert path.is_dir()
-    if sys.platform == "win32":
-        pytest.skip("chmod POSIX no aplica en Windows (ACL de usuario)")
-    mode = stat.S_IMODE(os.stat(path).st_mode)
-    assert mode == 0o700
+    assert llamadas == [0o700]
+    if sys.platform != "win32":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
 
 
 def test_admit_and_verify_ok(tmp_path) -> None:

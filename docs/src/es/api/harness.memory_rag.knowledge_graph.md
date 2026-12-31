@@ -4,7 +4,7 @@
 
 Knowledge Graph — Grafo de conocimiento local-first para Swarmind.
 
-## `KnowledgeGraph`
+## `KnowledgeGraph(GraphTemporalMixin)`
 
 Grafo de conocimiento local-first para Swarmind.
 
@@ -27,18 +27,6 @@ Elimina un nodo y sus aristas incidentes del grafo.
 - `node\_id`: Identificador del nodo a eliminar.
 
 **Retorna:** True si el nodo existia y se elimino; False en caso contrario.
-
-### `connect(source: str, target: str, relation: str, weight: float = 1.0, metadata: dict[str, Any] \| None = None) -> None`
-
-Conectar dos nodos con una relacion.
-
-**Parámetros:**
-
-- `source`: Nodo origen.
-- `target`: Nodo destino.
-- `relation`: Tipo de relacion (uses, implements, depends, related\_to, etc.).
-- `weight`: Peso de la relacion (0-1).
-- `metadata`: Metadatos adicionales.
 
 ### `query(node: str, relation: str \| None = None, node\_type: str \| None = None, max\_depth: int = 1, reverse: bool = False) -> list[dict[str, Any]]`
 

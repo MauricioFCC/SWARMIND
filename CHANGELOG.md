@@ -1,3 +1,32 @@
+## [11.137] - 2026-12-30
+
+### Changed
+- **Maintenance activo por defecto (medido)**: `guard_from_env` activo
+  (pass-through sin schemas; `SWARMIND_MEMORY_GUARD=0` off), `HeatPolicy()`
+  default de recencia sin evicción automática (`SWARMIND_MEMORY_HEAT=0` off)
+  y reconciliación SSGM cada `DEFAULT_RECONCILE_EVERY=500` writes
+  (`SWARMIND_RECONCILE_EVERY=0` off). Medición sobre copia de memoria central:
+  0 cuarentenas, 0 duplicados, 0 evictados.
+- **Grafo bi-temporal**: `knowledge_graph_temporal.py` con `valid_from` /
+  `valid_until` / `superseded_at`, `invalidate_edge`, `supersede_outgoing` y
+  `active_view`; `query`/`neighbors`/`find_path` solo sirven aristas vigentes;
+  actualizar una entrada del catálogo supersede sus aristas previas; JSON
+  conserva la historia.
+- **Retiro de stores JSON legacy**: eliminados `persistent_memory.py`,
+  `strategic_memory.py`, sus tests y docs API; docs activas actualizadas
+  (nota de retiro en `investigacion-aplicada.md`).
+- **Refs FRONTIER_RESEARCH**: 15/15 entradas con `local://FRONTIER_RESEARCH/...`
+  marcadas `unverified` y reingeridas (14 revisiones registradas en `history`).
+- **Skips 7 → 0**: `test_fleet_config_drift` usa la flota declarada si Ollama
+  no responde; `test_secure_tmpdir_mode` espía `os.chmod` (portable);
+  `generate_skill_specs` fusiona digest/routing en el contrato manual
+  `atdd-spec` (`provenance.contract=manual`).
+- **Mutación scopeada**: campana de 6 módulos nuevos/cambiados de memoria en
+  WSL/mutmut (`1398` mutantes: `792` killed, `450` survived, `156` no_tests;
+  score evaluable **63.8 %** > baseline `memory_rag` 0.49; ver research).
+- `pyproject.toml` `11.137.0`, `.env.example` documenta opt-out de
+  maintenance; research/spec/ADR del cierre.
+
 ## [11.136] - 2026-12-30
 
 ### Added

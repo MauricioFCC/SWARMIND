@@ -9,6 +9,7 @@ nueva o se deja nota de su estado.
 
 ## Specs de referencia reciente
 
+- [`cierre-pendientes-memoria.md`](cierre-pendientes-memoria.md) — cierre de pendientes de memoria: maintenance default, bi-temporalidad, retiro y skips.
 - [`memoria-provenance-temporal.md`](memoria-provenance-temporal.md) — `retrieved_at`, historial de revisiones y `history` del catálogo.
 - [`auditoria-memoria-central.md`](auditoria-memoria-central.md) — auditoría y mantenimiento de la memoria central (catálogo, backup, doctor).
 - [`limits-cleanup-formulas-skips.md`](limits-cleanup-formulas-skips.md) — limpieza viable de límites de fórmulas, benchmark y skips.

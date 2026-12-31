@@ -110,7 +110,7 @@ def test_search_annotates_trust_metadata(store):
     item = results[0]
     assert item["trust_tier"] == "agent"
     assert item["trust_weight"] == pytest.approx(TRUST_TIER_WEIGHTS["agent"])
-    assert item["recency_weight"] == 1.0
+    assert item["recency_weight"] == pytest.approx(1.0, abs=1e-3)
 
 
 def test_min_trust_filters_low_trust_entries(store):
@@ -140,8 +140,12 @@ def test_temporal_decay_promotes_recent_memory(store):
         [{"trust_tier": "user_stated"}],
         texts=["memoria reciente lejana"],
     )
+    store._heat_policy = None
     without_decay = store.search("mem", [1.0, 0.0], top_k=5)
     assert without_decay[0]["text"] == "memoria antigua muy cercana"
+    from harness.memory_rag.memory_heat import HeatPolicy
+
+    store._heat_policy = HeatPolicy()
     with_decay = store.search(
         "mem", [1.0, 0.0], top_k=5, half_life_days=DEFAULT_HALF_LIFE_DAYS
     )

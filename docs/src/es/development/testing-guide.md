@@ -76,7 +76,6 @@ harness/tests/
 ├── test_orchestrator.py
 ├── test_pbt_core.py             # Property-Based Testing (20 propiedades)
 ├── test_pbt_templates.py        # Templates PBT
-├── test_persistent_memory.py
 ├── test_plugins.py
 ├── test_procedural_memory.py
 ├── test_propagation.py

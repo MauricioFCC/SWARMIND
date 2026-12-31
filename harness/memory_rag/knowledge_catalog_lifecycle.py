@@ -159,8 +159,15 @@ class CatalogLifecycleMixin:
         fila = self._write_row(entry, meta)
         self._index[cid] = replace_index_entry(previo, fila, huella, meta, now)
         self._row_to_cid[fila] = cid
+        self._graph_supersede(cid)
         self._graph_entry(entry)
         report["updated"] += 1
+
+    def _graph_supersede(self, catalog_id: str) -> None:
+        """Marca como vencidas las aristas salientes previas (bietemporal)."""
+        graph = getattr(self, "graph", None)
+        if graph is not None and hasattr(graph, "supersede_outgoing"):
+            graph.supersede_outgoing(f"catalog:{catalog_id}")
 
     def remove(self, catalog_id: str) -> bool:
         """Elimina una entrada de store, indice y grafo (fuente obsoleta).

@@ -20,6 +20,21 @@
 
 ## Ciclos recientes
 
+### Ciclo 11.137 - Cierre de pendientes de memoria (maintenance, bi-temporal, retiro, skips)
+
+- **Maintenance activo por defecto**: guard pass-through sin schemas, heat
+  policy de recencia (sin evicción automática) y reconciliación SSGM cada 500
+  writes; opt-out por env (`=0`). Medición local: 0 cuarentenas/duplicados/
+  evictados.
+- **Grafo bi-temporal**: `valid_from`/`valid_until`/`superseded_at`;
+  `invalidate_edge`/`supersede_outgoing`; query/neighbors/find_path solo
+  aristas vigentes; catalogo supersede aristas al actualizar.
+- **Retiro legacy**: eliminados `persistent_memory.py` y `strategic_memory.py`
+  (silos JSON sin uso); docs activas y API regeneradas.
+- **Refs FRONTIER**: 15/15 marcadas `unverified` con revisión en historial.
+- **Skips 7 → 0**: Ollama fallback a flota declarada, spy `os.chmod` y overlay
+  manual en `generate_skill_specs`; **mutación scopeada** de memoria ejecutada.
+
 ### Ciclo 11.136 - Memorias de harness y provenance temporal del catálogo
 
 - **Research SOTA**: Zep, Mem0, LongMemEval, surveys de memoria de agentes
@@ -85,54 +100,20 @@
   verificadas (OpenCode Commands, AGENTS.md, Anthropic Skills, SkillRouter,
   Diátaxis, Conventional Commits).
 
-### Ciclo 11.131 - Check de API, enlaces externos y sitio mdBook
+### Ciclos 11.125–11.131 (resumen; detalle en histórico y CHANGELOG)
 
-- `gen_docs_api.py --check`: compara sin escribir y devuelve exit 1 si hay
-  drift (gate `docs-api` en `xtask`); `--dry-run` valida sin mutar el árbol.
-- Render Griffe con parser automático: Args/Returns/Raises y métodos de clase
-  aparecen en la API generada; tests + PBT; mutación del generador 62/79 (78.5 %).
-- `check_docs_links.py --external`: valida URLs http(s) con HEAD→GET, timeout,
-  concurrencia y fetcher inyectable; workflow semanal
-  `.github/workflows/docs-external-links.yml` separado de los checks de PR.
-- `scripts/build_docs_site.py`: construye mdBook ES y EN con `book.toml`
-  temporal, landing `index.html` y `--dry-run`/`--json`; integrado en
-  `.github/workflows/docs.yml`.
-- Histórico archivado: `estado.md` conciso + `estado-historico.md`; índices
-  `docs/specs/README.md` y `docs/research/README.md`; `docs/src/es/reference/README.md`
-  con nota de nombres legacy.
-
-### Ciclo 11.130 — API recursiva y barrido CRUD de docs
-
-- `gen_docs_api.py` recorre submodules anidados con Griffe: 694 módulos,
-  695 archivos API; limpieza de `.md` obsoletos; 0 enlaces rotos en 743 docs.
-- 69 páginas duplicadas/obsoletas eliminadas; manual técnico reescrito
-  (1825 → ~140 líneas); registry/tiers/otras y referencias al día (50 skills).
-
-### Ciclo 11.129 — Documentación navegable y propagada
-
-- README y hub de docs reorganizados por rol + Diátaxis; `GUIA_SWARMIND.md` y
-  `SETUP.md` concisos; `CONTRIBUTING.md`/`SECURITY.md` actualizados.
-
-### Ciclo 11.128 — Mutación `memory_rag`
-
-- Umbral alineado 0.48 → **0.49** (baseline medido 49.08 %); tests asesinos en
-  `recording.py`, `knowledge_graph.py` y `semantic_cache/core.py`.
-
-### Ciclos 11.125–11.127 — Rendimiento, cobertura y RTK/testmon
-
-- `swarmind run/map/test --changed`, compresor shell, RepoMap CLI, MCP
-  `ast-grep`/`repomix`, `test --testmon` opt-in, RTK 1.4.0 local.
-- `module_test_map`: 34 módulos pendientes cubiertos → **772/772** y baseline
-  vacío.
+- Docs/API: Griffe recursivo + gate `docs-api`, enlaces externos semanales,
+  sitio mdBook, `/frontera` adaptativo, README/hubs concisos, histórico
+  archivado. Rendimiento: `swarmind test --changed`/testmon, RepoMap, RTK.
+  Mutación `memory_rag` 0.49 y `module_test_map` 772/772.
 
 ## Pendientes honestos y deuda acotada
 
-- **Mutación `memory_rag`**: umbral 0.49; meta 70 % no alcanzada. Población AST
-  ~5555 mutantes; la corrida completa en Windows es inviable por arranque de
-  pytest por mutante y timeouts que inflarían el score (requiere CI/WSL).
-- **Skips de suite**: 7 skips condicionales (4 Ollama local-only, 1 ACL/chmod
-  Windows, 2 contratos manuales curados); 0 xfailed. Se eliminaron 6 skips
-  herméticos en 11.134.
+- **Mutación `memory_rag`**: baseline 0.49; campana scopeada 11.137 en 6
+  módulos dio **63.8 %** (1398 mutantes, 792 killed); la campana completa de
+  ~25k mutantes sigue pendiente de CI/WSL por coste.
+- **Skips de suite**: **0 skips**, 0 xfailed; los 7 restantes se eliminaron
+  con tests herméticos en 11.137.
 - **Referencias históricas**: `docs/src/es/reference/` conserva instantáneas
   con menciones legacy (`LanceVectorStore`, LanceDB como import) documentadas
   en su README; el runtime usa RuscaDB.

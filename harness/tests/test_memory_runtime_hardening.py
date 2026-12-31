@@ -214,10 +214,20 @@ def test_encrypted_store_rejects_wrong_passphrase(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_guard_from_env_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """AC-MR6: sin `SWARMIND_MEMORY_GUARD` no hay guard (comportamiento actual)."""
+def test_guard_from_env_activo_por_defecto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin env el guard esta activo y es pass-through sin schemas."""
     monkeypatch.delenv("SWARMIND_MEMORY_GUARD", raising=False)
     monkeypatch.delenv("SWARMIND_MEMORY_SCHEMAS", raising=False)
+
+    guard = guard_from_env()
+
+    assert guard is not None
+    assert guard.validate("desconocida", {"cualquier": "cosa"}) == []
+
+
+def test_guard_from_env_se_desactiva_con_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SWARMIND_MEMORY_GUARD=0 permite apagar el guard explicitamente."""
+    monkeypatch.setenv("SWARMIND_MEMORY_GUARD", "0")
 
     assert guard_from_env() is None
 
@@ -269,6 +279,47 @@ def test_load_schemas_rejects_unknown_type(tmp_path: Path) -> None:
         load_schemas(bad)
 
     assert "WHAT:" in str(excinfo.value)
+
+
+@pytest.mark.skipif(not _RUSCADB_AVAILABLE, reason="RuscaDB C-ABI no disponible")
+def test_store_defaults_mantenimiento_seguro(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Guard, heat y reconciliacion activos por defecto sin romper writes."""
+    from harness.memory_rag.ruscadb_store import RuscaDBStore
+
+    for var in ("SWARMIND_MEMORY_GUARD", "SWARMIND_MEMORY_HEAT", "SWARMIND_RECONCILE_EVERY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("SWARMIND_MEMORY_SCHEMAS", raising=False)
+    store = RuscaDBStore(db_path=str(tmp_path / "defaults.db"))
+    try:
+        assert store._memory_guard is not None
+        assert store._heat_policy is not None
+        assert store._reconcile_every > 0
+        store.insert("mem", [[1.0, 0.0]], [{"trust_tier": "user_stated"}], texts=["hola"])
+        hits = store.search("mem", [1.0, 0.0], top_k=1)
+    finally:
+        store.close()
+    assert hits and hits[0]["text"] == "hola"
+
+
+@pytest.mark.skipif(not _RUSCADB_AVAILABLE, reason="RuscaDB C-ABI no disponible")
+def test_store_permite_desactivar_mantenimiento_por_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Variables en 0 restauran el modo manual/opt-in."""
+    from harness.memory_rag.ruscadb_store import RuscaDBStore
+
+    monkeypatch.setenv("SWARMIND_MEMORY_GUARD", "0")
+    monkeypatch.setenv("SWARMIND_MEMORY_HEAT", "0")
+    monkeypatch.setenv("SWARMIND_RECONCILE_EVERY", "0")
+    store = RuscaDBStore(db_path=str(tmp_path / "off.db"))
+    try:
+        assert store._memory_guard is None
+        assert store._heat_policy is None
+        assert store._reconcile_every == 0
+    finally:
+        store.close()
 
 
 @pytest.mark.skipif(not _RUSCADB_AVAILABLE, reason="RuscaDB C-ABI no disponible")
