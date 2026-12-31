@@ -148,29 +148,35 @@ def anti_pii_leak(text: str) -> tuple[bool, str]:
     if not text or not text.strip():
         return False, ""
 
-    encontrados: list[str] = []
-
-    # Buscar emails
-    emails: list[str] = _EMAIL_PATTERN.findall(text)
-    if emails:
-        encontrados.append(f"{len(emails)} email(s) detectado(s)")
-
-    # Buscar tarjetas de credito (patron Luhn se podria agregar, aqui va pattern match)
-    cards: list[str] = _CREDIT_CARD_PATTERN.findall(text)
-    if cards:
-        encontrados.append(f"{len(cards)} posible(s) tarjeta(s) de credito")
-
-    # Buscar SSN
-    ssns: list[str] = _SSN_PATTERN.findall(text)
-    if ssns:
-        encontrados.append(f"{len(ssns)} posible(es) identificacion(es) personal(es)")
-
+    encontrados = _collect_pii_findings(text)
     if encontrados:
         razon: str = "PII detectado: " + "; ".join(encontrados)
         logger.debug("[Guardrails] %s", razon)
         return True, razon
 
     return False, ""
+
+
+def _collect_pii_findings(text: str) -> list[str]:
+    """Recolecta descripciones de PII detectada en el texto.
+
+    Args:
+        text: Texto a inspeccionar.
+
+    Returns:
+        Lista de descripciones de emails, tarjetas y SSN encontrados.
+    """
+    encontrados: list[str] = []
+    emails: list[str] = _EMAIL_PATTERN.findall(text)
+    if emails:
+        encontrados.append(f"{len(emails)} email(s) detectado(s)")
+    cards: list[str] = _CREDIT_CARD_PATTERN.findall(text)
+    if cards:
+        encontrados.append(f"{len(cards)} posible(s) tarjeta(s) de credito")
+    ssns: list[str] = _SSN_PATTERN.findall(text)
+    if ssns:
+        encontrados.append(f"{len(ssns)} posible(es) identificacion(es) personal(es)")
+    return encontrados
 
 
 def anti_code_injection(text: str) -> tuple[bool, str]:
@@ -277,44 +283,57 @@ def tool_allowlist(
     """
     if not text or not text.strip():
         return False, ""
+    allowed = allowed_tools if allowed_tools is not None else set()
+    encontradas = _find_unauthorized_tools(text, allowed)
+    if encontradas:
+        return True, _allowlist_reason(encontradas)
+    return False, ""
 
-    if allowed_tools is None:
-        allowed_tools = set()
 
-    # Patron simple para detectar invocaciones a tools en formato JSON o texto
-    tool_invocations: list[str] = re.findall(
+def _allowlist_reason(encontradas: set[str]) -> str:
+    """Formatea y registra las tools no autorizadas detectadas.
+
+    Args:
+        encontradas: Conjunto de tools no autorizadas.
+
+    Returns:
+        Mensaje legible de la violacion.
+    """
+    tools_str: str = ", ".join(sorted(encontradas)[:10])
+    logger.debug("[Guardrails] Tools no autorizadas: %s", tools_str)
+    return f"Tool(s) no autorizada(s) detectada(s): {tools_str}"
+
+
+def _find_unauthorized_tools(text: str, allowed_tools: set[str]) -> set[str]:
+    """Encuentra invocaciones a tools no permitidas en el texto.
+
+    Args:
+        text: Texto a inspeccionar.
+        allowed_tools: Conjunto de tools permitidas.
+
+    Returns:
+        Conjunto de nombres de tools no autorizadas detectadas.
+    """
+    tool_invocations: list[tuple[str, str]] = re.findall(
         r'"tool(_name)?"\s*:\s*"([^"]+)"',
         text,
     )
-    # Tambien busca formato simple: tool_name(...)
     tool_calls: list[str] = re.findall(
         r'\b([a-z_][a-z0-9_]*)\s*\(',
         text,
     )
-
     encontradas: set[str] = set()
     for _, name in tool_invocations:
         if name not in allowed_tools:
             encontradas.add(name)
-
     for name in tool_calls:
-        # Filtra llamadas a funciones built-in de Python
         if (
             name not in allowed_tools
             and name not in _PYTHON_BUILTINS
             and len(name) > 2
         ):
             encontradas.add(name)
-
-    if encontradas:
-        tools_str: str = ", ".join(sorted(encontradas)[:10])
-        logger.debug(
-            "[Guardrails] Tools no autorizadas: %s",
-            tools_str,
-        )
-        return True, f"Tool(s) no autorizada(s) detectada(s): {tools_str}"
-
-    return False, ""
+    return encontradas
 
 
 # Conjunto de builtins de Python para evitar falsos positivos en tool_allowlist

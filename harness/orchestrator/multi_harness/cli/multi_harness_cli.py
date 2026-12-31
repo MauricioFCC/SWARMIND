@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 # Mapa de nombre de runtime -> clase adaptadora
-ADAPTER_MAP: dict[str, str] = {
+ADAPTER_MAP: dict[str, str | None] = {
     "opencode": "harness.orchestrator.multi_harness.adapters.opencode_adapter.OpenCodeAdapter",
     "claude": "harness.orchestrator.multi_harness.adapters.claude_adapter.ClaudeAdapter",
     "codex": "harness.orchestrator.multi_harness.adapters.codex_adapter.CodexAdapter",
@@ -51,64 +51,51 @@ def _import_adapter(adapter_path: str) -> Any:
     return getattr(module, class_name)
 
 
+def _export_all(dry_run: bool, root: Path) -> bool:
+    """Exporta a todos los runtimes registrados; devuelve exito global."""
+    success: bool = True
+    for rt_name in ADAPTER_MAP:
+        if rt_name == "all":
+            continue
+        if not cmd_export(rt_name, dry_run=dry_run, project_root=root):
+            logger.error("[CLI] Error exportando a %s", rt_name)
+            success = False
+    return success
+
+
+def _run_export(adapter: Any, dry_run: bool, target: str) -> bool:
+    """Valida, exporta y registra el resultado de un adaptador."""
+    errors: list[str] = adapter.validate()
+    if errors:
+        for err in errors:
+            logger.error("[CLI] Error de validacion: %s", err)
+        return False
+    results = adapter.export_all(dry_run=dry_run)
+    total: int = sum(r.files_exported for r in results.values())
+    all_ok: bool = all(r.success for r in results.values())
+    if dry_run:
+        logger.info("[CLI] DRY-RUN: %d archivos se exportarian a %s", total, target)
+    else:
+        logger.info(
+            "[CLI] Exportacion %s: %d archivos a %s",
+            "exitosa" if all_ok else "con errores", total, target,
+        )
+    return all_ok
+
+
 def cmd_export(target: str, dry_run: bool = False, project_root: Path | None = None) -> bool:
-    """Exporta la configuracion de Swarmind al runtime destino.
-
-    Args:
-        target: Nombre del runtime destino ('claude', 'codex', 'cursor',
-            'gemini', 'opencode', 'all').
-        dry_run: Si es True, solo simula la operacion sin escribir.
-        project_root: Raiz del proyecto. Si es None, usa CWD.
-
-    Returns:
-        True si la exportacion fue exitosa, False en caso contrario.
-    """
+    """Exporta la configuracion de Swarmind al runtime destino."""
     root: Path = project_root or Path.cwd()
-
     if target == "all":
-        success: bool = True
-        for rt_name in ADAPTER_MAP:
-            if rt_name == "all":
-                continue
-            if not cmd_export(rt_name, dry_run=dry_run, project_root=root):
-                logger.error("[CLI] Error exportando a %s", rt_name)
-                success = False
-        return success
-
+        return _export_all(dry_run, root)
     adapter_path: str | None = ADAPTER_MAP.get(target)
     if not adapter_path:
         logger.error("[CLI] Runtime destino no soportado: %s. Opciones: %s", target, list(ADAPTER_MAP.keys()))
         return False
-
     try:
         adapter_class = _import_adapter(adapter_path)
         adapter = adapter_class(project_root=root)
-
-        # Validar antes de exportar
-        errors: list[str] = adapter.validate()
-        if errors:
-            for err in errors:
-                logger.error("[CLI] Error de validacion: %s", err)
-            return False
-
-        results = adapter.export_all(dry_run=dry_run)
-        total: int = sum(r.files_exported for r in results.values())
-        all_ok: bool = all(r.success for r in results.values())
-
-        if dry_run:
-            logger.info(
-                "[CLI] DRY-RUN: %d archivos se exportarian a %s",
-                total, target,
-            )
-        else:
-            logger.info(
-                "[CLI] Exportacion %s: %d archivos a %s",
-                "exitosa" if all_ok else "con errores",
-                total, target,
-            )
-
-        return all_ok
-
+        return _run_export(adapter, dry_run, target)
     except ImportError as exc:
         logger.error("[CLI] Error importando adaptador %s: %s", target, exc)
         return False
@@ -117,38 +104,17 @@ def cmd_export(target: str, dry_run: bool = False, project_root: Path | None = N
         return False
 
 
-def cmd_status(project_root: Path | None = None) -> dict[str, Any]:
-    """Muestra el estado de todos los runtimes en el proyecto.
-
-    Args:
-        project_root: Raiz del proyecto.
-
-    Returns:
-        Dict con informacion de cada runtime y el runtime activo.
-    """
-    root: Path = project_root or Path.cwd()
-    active: RuntimeInfo = detect_runtime(root)
-    detected: list[RuntimeInfo] = get_detected_runtimes(root)
-
-    status: dict[str, Any] = {
-        "active_runtime": {
-            "name": active.name,
-            "display_name": active.display_name,
-            "detected": active.detected,
-            "config_path": str(active.config_path) if active.config_path else None,
-        },
-        "detected_runtimes": [
-            {
-                "name": rt.name,
-                "display_name": rt.display_name,
-                "config_path": str(rt.config_path) if rt.config_path else None,
-            }
-            for rt in detected
-        ],
-        "all_runtimes": list(ADAPTER_MAP.keys()),
+def _runtime_brief(rt: RuntimeInfo) -> dict[str, Any]:
+    """Resume un runtime para el reporte de estado."""
+    return {
+        "name": rt.name,
+        "display_name": rt.display_name,
+        "config_path": str(rt.config_path) if rt.config_path else None,
     }
 
-    # Mostrar resumen en consola
+
+def _print_status(active: RuntimeInfo, detected: list[RuntimeInfo]) -> None:
+    """Imprime el resumen legible del estado multi-harness."""
     print(f"\n{'='*60}")
     print("  Multi-Harness Status — Swarmind")
     print(f"{'='*60}")
@@ -166,6 +132,23 @@ def cmd_status(project_root: Path | None = None) -> dict[str, Any]:
         print(f"    {detected_flag} {name}")
     print(f"{'='*60}\n")
 
+
+def cmd_status(project_root: Path | None = None) -> dict[str, Any]:
+    """Muestra el estado de todos los runtimes en el proyecto."""
+    root: Path = project_root or Path.cwd()
+    active: RuntimeInfo = detect_runtime(root)
+    detected: list[RuntimeInfo] = get_detected_runtimes(root)
+    status: dict[str, Any] = {
+        "active_runtime": {
+            "name": active.name,
+            "display_name": active.display_name,
+            "detected": active.detected,
+            "config_path": str(active.config_path) if active.config_path else None,
+        },
+        "detected_runtimes": [_runtime_brief(rt) for rt in detected],
+        "all_runtimes": list(ADAPTER_MAP.keys()),
+    }
+    _print_status(active, detected)
     return status
 
 
@@ -193,45 +176,40 @@ def cmd_detect(project_root: Path | None = None) -> RuntimeInfo:
     return runtime
 
 
+def _validate_adapter(name: str, adapter_path: str, root: Path) -> bool:
+    """Valida un adaptador concreto, imprime hallazgos y devuelve exito."""
+    try:
+        adapter_class = _import_adapter(adapter_path)
+        adapter = adapter_class(project_root=root)
+        errors: list[str] = adapter.validate()
+        if errors:
+            print(f"  ❌ {name}: {len(errors)} error(es)")
+            for err in errors:
+                print(f"     - {err}")
+            return False
+        print(f"  ✅ {name}: estructura valida")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ❌ {name}: error cargando adaptador: {exc}")
+        return False
+
+
 def cmd_validate(project_root: Path | None = None) -> bool:
-    """Valida la estructura del proyecto para todos los runtimes.
-
-    Args:
-        project_root: Raiz del proyecto.
-
-    Returns:
-        True si todo es valido, False si hay errores.
-    """
+    """Valida la estructura del proyecto para todos los runtimes."""
     root: Path = project_root or Path.cwd()
     all_valid: bool = True
-
     print(f"\n{'='*60}")
     print("  Validacion Multi-Harness")
     print(f"{'='*60}")
-
     for name in ADAPTER_MAP:
         if name == "all":
             continue
         adapter_path: str | None = ADAPTER_MAP.get(name)
         if not adapter_path:
             continue
-        try:
-            adapter_class = _import_adapter(adapter_path)
-            adapter = adapter_class(project_root=root)
-            errors: list[str] = adapter.validate()
-            if errors:
-                all_valid = False
-                print(f"  ❌ {name}: {len(errors)} error(es)")
-                for err in errors:
-                    print(f"     - {err}")
-            else:
-                print(f"  ✅ {name}: estructura valida")
-        except Exception as exc:  # noqa: BLE001
+        if not _validate_adapter(name, adapter_path, root):
             all_valid = False
-            print(f"  ❌ {name}: error cargando adaptador: {exc}")
-
     print(f"{'='*60}")
     print(f"  Resultado: {'✅ TODO VALIDO' if all_valid else '❌ HAY ERRORES'}")
     print(f"{'='*60}\n")
-
     return all_valid

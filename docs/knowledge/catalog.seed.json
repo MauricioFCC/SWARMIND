@@ -429,6 +429,120 @@
       "status": "evaluated",
       "source": "commandcenter",
       "retrieved_at": "2026-11-11"
+    },
+    {
+      "kind": "paper",
+      "title": "Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory",
+      "url": "https://arxiv.org/abs/2504.19413",
+      "summary": "Mem0 extrae, consolida y recupera memoria relevante de conversaciones multi-sesion con coste acotado.",
+      "year": 2025,
+      "tags": [
+        "agent-memory",
+        "long-term-memory",
+        "retrieval"
+      ],
+      "concepts": [
+        "memory-extraction",
+        "memory-consolidation"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
+    },
+    {
+      "kind": "paper",
+      "title": "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory",
+      "url": "https://arxiv.org/abs/2410.10813",
+      "summary": "Benchmark de memoria a largo plazo con 5 habilidades: extraccion, multi-sesion, temporal, knowledge updates y abstencion.",
+      "year": 2024,
+      "tags": [
+        "benchmark",
+        "long-term-memory",
+        "evaluation"
+      ],
+      "concepts": [
+        "temporal-reasoning",
+        "knowledge-updates"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
+    },
+    {
+      "kind": "paper",
+      "title": "Memory in the Age of AI Agents",
+      "url": "https://arxiv.org/abs/2512.13564",
+      "summary": "Survey de memoria de agentes: formas, funciones y dinamica; el campo esta fragmentado y requiere ciclo de vida.",
+      "year": 2025,
+      "tags": [
+        "survey",
+        "agent-memory",
+        "taxonomy"
+      ],
+      "concepts": [
+        "memory-lifecycle",
+        "memory-forms"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
+    },
+    {
+      "kind": "paper",
+      "title": "Are We Ready For An Agent-Native Memory System?",
+      "url": "https://arxiv.org/abs/2606.24775",
+      "summary": "Estudio sistematico de 12 sistemas y 5 workloads: representacion/storage, extraccion, retrieval/routing y maintenance; no hay arquitectura dominante y la maintenance localizada es mas costo-eficiente.",
+      "year": 2026,
+      "tags": [
+        "agent-memory",
+        "benchmark",
+        "systems"
+      ],
+      "concepts": [
+        "memory-maintenance",
+        "cost-performance"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
+    },
+    {
+      "kind": "paper",
+      "title": "Anatomy of Agentic Memory: Taxonomy and Empirical Analysis",
+      "url": "https://arxiv.org/abs/2602.19320",
+      "summary": "Taxonomia y analisis empirico de limites de evaluacion de memoria agentica.",
+      "year": 2026,
+      "tags": [
+        "agent-memory",
+        "evaluation",
+        "taxonomy"
+      ],
+      "concepts": [
+        "memory-evaluation",
+        "evaluation-pitfalls"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
+    },
+    {
+      "kind": "paper",
+      "title": "Memory for Autonomous LLM Agents: Mechanisms, Evaluation, and Emerging Frontiers",
+      "url": "https://arxiv.org/abs/2603.07670",
+      "summary": "Mecanismos, evaluacion y fronteras de memoria para agentes autonomos; brecha entre recall pasivo y uso activo en decisiones.",
+      "year": 2026,
+      "tags": [
+        "agent-memory",
+        "survey",
+        "autonomous-agents"
+      ],
+      "concepts": [
+        "memory-mechanisms",
+        "decision-relevant-memory"
+      ],
+      "status": "evaluated",
+      "source": "arxiv",
+      "retrieved_at": "2026-12-30"
     }
   ]
 }

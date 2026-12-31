@@ -41,45 +41,9 @@ class _MARSStateMixin:
     estadisticas globales. Metodos publicos de consulta y registro.
     """
 
-    def __init__(
-        self,
-        learning_rate: float = Q_LEARNING_RATE,
-        discount_factor: float = Q_DISCOUNT_FACTOR,
-        exploration_rate: float = Q_EXPLORATION_RATE,
-        exploration_decay: float = Q_EXPLORATION_DECAY,
-        max_queue: int = MAX_QUEUE_SIZE,
-        min_match_threshold: float = MIN_MATCH_THRESHOLD,
-        aging_factor: float = AGING_FACTOR,
-        *,
-        failure_registry: FailureRegistry | None = None,
-    ) -> None:
-        """Inicializa el planificador MARS.
-
-        Args:
-            learning_rate: Tasa de aprendizaje Q [0, 1].
-                Default: 0.15.
-            discount_factor: Factor de descuento para rewards futuros
-                [0, 1]. Default: 0.95.
-            exploration_rate: Probabilidad de exploracion epsilon-greedy
-                [0, 1]. Default: 0.10.
-            exploration_decay: Factor de decaimiento por paso [0, 1].
-                Default: 0.995.
-            max_queue: Maximo de tareas en cola de espera.
-                Default: 1000.
-            min_match_threshold: Umbral minimo de match score para
-                asignar directamente. Default: 0.15.
-            aging_factor: Factor de incremento de prioridad por
-                envejecimiento >= 1.0. Default: 1.05.
-            failure_registry: Registry de fallos inyectable (DI). Default: el
-                singleton ``harness.failure_registry.registry``. Inyectar uno
-                aislado en tests evita escribir en ``db/failures.jsonl``.
-
-        Raises:
-            ValueError: Si learning_rate, discount_factor,
-                exploration_rate, o exploration_decay estan fuera de
-                rango, o si max_queue < 10, min_match_threshold < 0,
-                o aging_factor < 1.0.
-        """
+    @staticmethod
+    def _validate_q_rates(learning_rate: float, discount_factor: float) -> None:
+        """Valida learning_rate y discount_factor en [0, 1]."""
         if not 0.0 <= learning_rate <= 1.0:
             raise ValueError(
                 f"WHAT: learning_rate={learning_rate} fuera de [0, 1]. "
@@ -92,6 +56,12 @@ class _MARSStateMixin:
                 f"WHY: El factor de descuento debe estar normalizado. "
                 f"WHERE: MARSScheduler.__init__"
             )
+
+    @staticmethod
+    def _validate_exploration_params(
+        exploration_rate: float, exploration_decay: float
+    ) -> None:
+        """Valida exploration_rate y exploration_decay en [0, 1]."""
         if not 0.0 <= exploration_rate <= 1.0:
             raise ValueError(
                 f"WHAT: exploration_rate={exploration_rate} fuera de [0, 1]. "
@@ -104,6 +74,14 @@ class _MARSStateMixin:
                 f"WHY: El decaimiento de exploracion debe estar normalizado. "
                 f"WHERE: MARSScheduler.__init__"
             )
+
+    @staticmethod
+    def _validate_queue_params(
+        max_queue: int,
+        min_match_threshold: float,
+        aging_factor: float,
+    ) -> None:
+        """Valida parametros de cola, umbral de match y envejecimiento."""
         if max_queue < 10:
             raise ValueError(
                 f"WHAT: max_queue={max_queue} < 10. "
@@ -123,6 +101,18 @@ class _MARSStateMixin:
                 f"WHERE: MARSScheduler.__init__"
             )
 
+    def _apply_init_params(
+        self,
+        learning_rate: float,
+        discount_factor: float,
+        exploration_rate: float,
+        exploration_decay: float,
+        max_queue: int,
+        min_match_threshold: float,
+        aging_factor: float,
+        failure_registry: FailureRegistry | None,
+    ) -> None:
+        """Asigna parametros de configuracion y el registry de fallos."""
         self._learning_rate = learning_rate
         self._discount_factor = discount_factor
         self._exploration_rate = exploration_rate
@@ -130,46 +120,51 @@ class _MARSStateMixin:
         self._max_queue = max_queue
         self._min_match_threshold = min_match_threshold
         self._aging_factor = aging_factor
-
-        # Registry de fallos para drenar feedback fallido (failure distillation)
         self._failure_registry = (
             failure_registry
             if failure_registry is not None
             else _default_failure_registry
         )
 
+    def _init_collections(self) -> None:
+        """Inicializa lock, colas, modelo Q y estadisticas internas."""
         self._lock = threading.Lock()
-
-        # Agentes registrados
         self._agents: dict[str, AgentProfile] = {}
-
-        # Cola de tareas: heap de (-priority_efectiva, timestamp, TaskSpec)
         self._task_queue: list[tuple[float, float, TaskSpec]] = []
-
-        # Tareas en ejecucion: {task_id: (agent_id, timestamp)}
         self._running_tasks: dict[str, tuple[str, float]] = {}
-
-        # TaskSpec de las tareas en ejecucion: {task_id: TaskSpec}. Permite
-        # drenar al FailureRegistry con la descripcion/tipo reales al fallar.
         self._running_specs: dict[str, TaskSpec] = {}
-
-        # Tareas completadas (historial)
         self._completed_tasks: list[dict[str, Any]] = []
-
-        # Modelo Q: {(feature_hash): q_value}
-        # Aproximamos Q(s, a) con features discretizados
         self._q_table: dict[tuple[str, str], float] = {}
-
-        # Cache de features RBF para pares tarea-agente
         self._rbf_centers: dict[str, list[float]] = {}
-
-        # Estadisticas
         self._total_scheduled: int = 0
         self._total_completed: int = 0
         self._total_failures: int = 0
         self._last_congestion_warn: float = 0.0
         self._steps: int = 0
 
+    def __init__(
+        self,
+        learning_rate: float = Q_LEARNING_RATE,
+        discount_factor: float = Q_DISCOUNT_FACTOR,
+        exploration_rate: float = Q_EXPLORATION_RATE,
+        exploration_decay: float = Q_EXPLORATION_DECAY,
+        max_queue: int = MAX_QUEUE_SIZE,
+        min_match_threshold: float = MIN_MATCH_THRESHOLD,
+        aging_factor: float = AGING_FACTOR,
+        *,
+        failure_registry: FailureRegistry | None = None,
+    ) -> None:
+        """Inicializa el planificador MARS."""
+        self._validate_q_rates(learning_rate, discount_factor)
+        self._validate_exploration_params(exploration_rate, exploration_decay)
+        self._validate_queue_params(
+            max_queue, min_match_threshold, aging_factor
+        )
+        self._apply_init_params(
+            learning_rate, discount_factor, exploration_rate, exploration_decay,
+            max_queue, min_match_threshold, aging_factor, failure_registry,
+        )
+        self._init_collections()
         logger.info(
             "MARSScheduler initialized (lr=%.3f, discount=%.3f, "
             "explore=%.3f, decay=%.3f, max_queue=%d)",
@@ -185,25 +180,26 @@ class _MARSStateMixin:
     ) -> None:
         """Registra un agente en el planificador.
 
-        WHAT: Anade un agente al conjunto de recursos planificables
-        con su vector de habilidades y capacidad maxima.
-        WHY: El planificador necesita conocer las capacidades y
-        limitaciones de cada agente para asignar tareas
-        eficientemente.
-        WHERE: Durante la inicializacion del sistema o cuando se
-        anade un nuevo agente.
-
         Args:
             agent_id: Identificador unico del agente.
             skills: Diccionario {skill_name: proficiency [0, 1]}.
-                Puede ser None para agentes sin perfil.
-            max_load: Capacidad maxima de tareas simultaneas.
-                Default: 3.
+            max_load: Capacidad maxima de tareas simultaneas (default: 3).
 
         Raises:
             ValueError: Si agent_id esta vacio, max_load < 1,
                 o algun skill fuera de [0, 1].
         """
+        skills_dict = self._validate_agent_registration(
+            agent_id, max_load, skills,
+        )
+        with self._lock:
+            self._store_agent_profile(agent_id, skills_dict, max_load)
+
+    @staticmethod
+    def _validate_agent_registration(
+        agent_id: str, max_load: int, skills: dict[str, float] | None,
+    ) -> dict[str, float]:
+        """Valida agent_id, max_load y skills; retorna el dict normalizado."""
         if not agent_id or not agent_id.strip():
             raise ValueError(
                 f"WHAT: agent_id='{agent_id}' esta vacio. "
@@ -216,11 +212,8 @@ class _MARSStateMixin:
                 f"WHY: Un agente debe poder tomar al menos 1 tarea. "
                 f"WHERE: MARSScheduler.register_agent"
             )
-
-        if skills is None:
-            skills = {}
-
-        for skill_name, proficiency in skills.items():
+        skills_dict = {} if skills is None else skills
+        for skill_name, proficiency in skills_dict.items():
             if not 0.0 <= proficiency <= 1.0:
                 raise ValueError(
                     f"WHAT: skill='{skill_name}' proficiency={proficiency} "
@@ -228,25 +221,28 @@ class _MARSStateMixin:
                     f"WHY: Los niveles de habilidad deben estar normalizados. "
                     f"WHERE: MARSScheduler.register_agent"
                 )
+        return skills_dict
 
-        with self._lock:
-            if agent_id in self._agents:
-                logger.warning(
-                    "MARSScheduler: agente '%s' ya registrado, "
-                    "actualizando perfil",
-                    agent_id,
-                )
-
-            self._agents[agent_id] = AgentProfile(
-                agent_id=agent_id,
-                skill_vector=dict(skills),
-                max_load=max_load,
+    def _store_agent_profile(
+        self, agent_id: str, skills: dict[str, float], max_load: int,
+    ) -> None:
+        """Crea o actualiza el AgentProfile del agente y loguea el evento."""
+        if agent_id in self._agents:
+            logger.warning(
+                "MARSScheduler: agente '%s' ya registrado, "
+                "actualizando perfil",
+                agent_id,
             )
-            logger.info(
-                "MARSScheduler: agente '%s' registrado "
-                "(skills=%d, max_load=%d)",
-                agent_id, len(skills), max_load,
-            )
+        self._agents[agent_id] = AgentProfile(
+            agent_id=agent_id,
+            skill_vector=dict(skills),
+            max_load=max_load,
+        )
+        logger.info(
+            "MARSScheduler: agente '%s' registrado "
+            "(skills=%d, max_load=%d)",
+            agent_id, len(skills), max_load,
+        )
 
     def get_agent_stats(self, agent_id: str) -> dict[str, Any] | None:
         """Obtiene estadisticas de un agente.
@@ -263,27 +259,25 @@ class _MARSStateMixin:
             profile = self._agents.get(agent_id)
             if profile is None:
                 return None
+            return self._profile_stats(profile)
 
-            return {
-                "agent_id": profile.agent_id,
-                "total_tasks": profile.total_tasks,
-                "success_rate": (
-                    profile.successes / max(profile.total_tasks, 1)
-                ),
-                "avg_latency": (
-                    profile.total_latency / max(profile.total_tasks, 1)
-                ),
-                "avg_cost": (
-                    profile.total_cost / max(profile.total_tasks, 1)
-                ),
-                "current_load": profile.current_load,
-                "max_load": profile.max_load,
-                "load_pct": (
-                    profile.current_load / max(profile.max_load, 1) * 100
-                ),
-                "skills": dict(profile.skill_vector),
-                "enabled": profile.enabled,
-            }
+    @staticmethod
+    def _profile_stats(profile: AgentProfile) -> dict[str, Any]:
+        """Construye el diccionario de estadisticas de un AgentProfile."""
+        return {
+            "agent_id": profile.agent_id,
+            "total_tasks": profile.total_tasks,
+            "success_rate": profile.successes / max(profile.total_tasks, 1),
+            "avg_latency": profile.total_latency / max(profile.total_tasks, 1),
+            "avg_cost": profile.total_cost / max(profile.total_tasks, 1),
+            "current_load": profile.current_load,
+            "max_load": profile.max_load,
+            "load_pct": (
+                profile.current_load / max(profile.max_load, 1) * 100
+            ),
+            "skills": dict(profile.skill_vector),
+            "enabled": profile.enabled,
+        }
 
     def get_queue_status(self) -> dict[str, Any]:
         """Obtiene el estado actual de la cola de tareas.
@@ -301,10 +295,8 @@ class _MARSStateMixin:
 
             tasks_summary = [
                 {
-                    "task_id": t.task_id,
-                    "task_type": t.task_type,
-                    "value": t.value,
-                    "priority": t.priority,
+                    "task_id": t.task_id, "task_type": t.task_type,
+                    "value": t.value, "priority": t.priority,
                     "queued_seconds": round(now - ts, 1),
                 }
                 for _, ts, t in self._task_queue[:20]  # Top 20

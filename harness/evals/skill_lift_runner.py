@@ -85,6 +85,38 @@ def default_skill_loader(skill_name: str) -> str:
         return ""
 
 
+def _validate_runner_deps(
+    catalog: SkillLiftCatalog, skill_loader: SkillLoader | None,
+    solver: Solver | None,
+) -> None:
+    """Valida las dependencias inyectadas al SkillLiftRunner.
+
+    Args:
+        catalog: Catalogo de tareas con verifier determinista.
+        skill_loader: Cargador de contexto opcional.
+        solver: Solver alternativo opcional.
+
+    Raises:
+        TypeError: Si alguna dependencia no cumple su tipo/callable.
+    """
+    if not isinstance(catalog, SkillLiftCatalog):
+        raise TypeError(
+            f"catalog debe ser SkillLiftCatalog, recibio {type(catalog).__name__}. "
+            "WHAT: dependencia invalida | WHERE: SkillLiftRunner.__init__() "
+            "| WHY: se requiere el catalogo de tareas."
+        )
+    if skill_loader is not None and not callable(skill_loader):
+        raise TypeError(
+            "skill_loader debe ser callable o None. WHAT: loader invalido "
+            "| WHERE: SkillLiftRunner.__init__()"
+        )
+    if solver is not None and not callable(solver):
+        raise TypeError(
+            "solver debe ser callable o None. WHAT: solver invalido "
+            "| WHERE: SkillLiftRunner.__init__()"
+        )
+
+
 class SkillLiftRunner:
     """Runner determinista: carga skill, resuelve output y corre el verifier de la tarea.
 
@@ -94,11 +126,8 @@ class SkillLiftRunner:
     """
 
     def __init__(
-        self,
-        *,
-        catalog: SkillLiftCatalog,
-        skill_loader: SkillLoader | None = None,
-        solver: Solver | None = None,
+        self, *, catalog: SkillLiftCatalog,
+        skill_loader: SkillLoader | None = None, solver: Solver | None = None,
     ) -> None:
         """Inicializa el runner con el catalogo y los callables inyectables.
 
@@ -111,22 +140,7 @@ class SkillLiftRunner:
             TypeError: Si ``catalog`` no es un :class:`SkillLiftCatalog` o si
                 ``skill_loader``/``solver`` no son callables.
         """
-        if not isinstance(catalog, SkillLiftCatalog):
-            raise TypeError(
-                f"catalog debe ser SkillLiftCatalog, recibio {type(catalog).__name__}. "
-                "WHAT: dependencia invalida | WHERE: SkillLiftRunner.__init__() "
-                "| WHY: se requiere el catalogo de tareas."
-            )
-        if skill_loader is not None and not callable(skill_loader):
-            raise TypeError(
-                "skill_loader debe ser callable o None. WHAT: loader invalido "
-                "| WHERE: SkillLiftRunner.__init__()"
-            )
-        if solver is not None and not callable(solver):
-            raise TypeError(
-                "solver debe ser callable o None. WHAT: solver invalido "
-                "| WHERE: SkillLiftRunner.__init__()"
-            )
+        _validate_runner_deps(catalog, skill_loader, solver)
         self._catalog: SkillLiftCatalog = catalog
         self._skill_loader: SkillLoader = skill_loader or default_skill_loader
         self._solver: Solver | None = solver

@@ -21,6 +21,14 @@ from harness.memory_rag.doc_converter import (
     DocumentConversionError,
     DocumentConverter,
 )
+from harness.memory_rag.doc_ingester_helpers import (
+    collect_matching_files,
+    create_ingest_store_and_chunker,
+    empty_ingest_result,
+    ingest_file,
+    log_file_progress,
+)
+from harness.memory_rag.doc_ingester_refactor_helpers import ingest_directory_file
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +246,7 @@ class DocumentChunker:
         """Trocea lineas en chunks solapados con metadatos auto-detectados.
 
         Args:
-            lines: Lineas del documento (texto o Markdown convertido).
+            lines: Lineas del documento.
             source_file: Ruta original del archivo.
             tipo_doc: Tipo de documento por extension.
             domain: Dominio detectado por ruta.
@@ -248,33 +256,44 @@ class DocumentChunker:
             Lista de Chunk resultantes.
         """
         chunks: list[Chunk] = []
-        num_lines = len(lines)
         i = 0
-        while i < num_lines:
-            end = min(i + self.chunk_size, num_lines)
+        while i < len(lines):
+            end = min(i + self.chunk_size, len(lines))
             chunk_text = "".join(lines[i:end]).strip()
-            if not chunk_text:
-                i += self.chunk_size - self.overlap
-                continue
-
-            # Refine tipo_doc from content
-            content_tipo = self._detect_tipo_doc(chunk_text)
-            effective_tipo = content_tipo if content_tipo != DEFAULT_TIPO_DOC else tipo_doc
-
-            chunks.append(
-                Chunk(
-                    text=chunk_text,
-                    source_file=source_file,
-                    start_line=i + 1,
-                    end_line=end,
-                    domain=domain,
-                    tipo_doc=effective_tipo,
-                    tags=list(set(tags + [effective_tipo])),
-                )
-            )
+            if chunk_text:
+                chunks.append(self._make_chunk(chunk_text, source_file, i + 1, end, domain, tags, tipo_doc))
             i += self.chunk_size - self.overlap
-
         return chunks
+
+    def _make_chunk(
+        self, chunk_text: str, source_file: str, start_line: int,
+        end_line: int, domain: str, tags: list[str], tipo_doc: str,
+    ) -> Chunk:
+        """Construye un Chunk refinando el tipo_doc segun su contenido.
+
+        Args:
+            chunk_text: Texto del chunk ya recortado.
+            source_file: Ruta original del archivo.
+            start_line: Linea inicial (1-based).
+            end_line: Linea final (1-based).
+            domain: Dominio detectado.
+            tags: Tags base del archivo.
+            tipo_doc: Tipo de documento por extension.
+
+        Returns:
+            Chunk con metadatos y tipo efectivo.
+        """
+        content_tipo = self._detect_tipo_doc(chunk_text)
+        effective_tipo = content_tipo if content_tipo != DEFAULT_TIPO_DOC else tipo_doc
+        return Chunk(
+            text=chunk_text,
+            source_file=source_file,
+            start_line=start_line,
+            end_line=end_line,
+            domain=domain,
+            tipo_doc=effective_tipo,
+            tags=list(set(tags + [effective_tipo])),
+        )
 
     def chunk_and_vectorize(self, filepath: str) -> list[Chunk]:
         """Chunk a file and compute embeddings for each chunk."""
@@ -341,21 +360,25 @@ def attach_source_blob(
         return None
 
 
-def _ensure_lancedb() -> None:
-    """Verify LanceDB is available before ingesting documents."""
-    try:
-        import lancedb  # noqa: F401
-    except ImportError:
-        logger.info("=" * 60)
-        logger.info("  LanceDB REQUERIDO para ingestion de documentos.")
-        logger.info("=" * 60)
-        logger.info()
-        logger.info("  Ejecuta:  pip install lancedb")
-        logger.info("  O bien:   python harness/scripts/init.py")
-        logger.info("=" * 60)
-        raise ImportError(
-            "LanceDB no instalado. Es requerido para ingest_directory()."
-        )
+def _ingest_root_dir(
+    store: Any, chunker: DocumentChunker, abs_dir: Path, stats: dict[str, int]
+) -> None:
+    """Procesa todos los .md/.py de un directorio, contabilizando errores.
+
+    Args:
+        store: Store destino de los vectores.
+        chunker: Chunker para trocear y vectorizar cada archivo.
+        abs_dir: Directorio absoluto a escanear.
+        stats: Contadores mutables de la ingesta.
+    """
+    for fpath in sorted(abs_dir.rglob("*")):
+        if fpath.suffix.lower() not in (".md", ".py") or fpath.name == ".gitkeep":
+            continue
+        try:
+            ingest_directory_file(store, chunker, fpath, stats, attach_source_blob)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Error processing %s: %s", fpath, exc)
+            stats["errors"] += 1
 
 
 def ingest_directory(
@@ -363,58 +386,26 @@ def ingest_directory(
     root_dirs: list[str],
     chunker: DocumentChunker | None = None,
 ) -> dict[str, int]:
-    """
-    Ingest all .md and .py files from directories into rag_chunks.
+    """Ingesta .md y .py de directorios en rag_chunks.
 
     Args:
-        store: LanceVectorStore instance.
-        root_dirs: List of directory paths relative to project root.
-        chunker: DocumentChunker instance (default creates one).
+        store: RuscaDBStore (o adaptador VectorStorePort).
+        root_dirs: Directorios relativos a la raiz del proyecto.
+        chunker: DocumentChunker (si None se crea uno).
 
     Returns:
-        Dict with keys: files_processed, chunks_inserted, errors.
+        Dict con files_processed, chunks_inserted y errors.
     """
-    _ensure_lancedb()
     if chunker is None:
         chunker = DocumentChunker()
-
-    project_root = Path(__file__).parent.parent.parent  # harness/memory_rag/ -> project root
+    project_root = Path(__file__).parent.parent.parent  # raiz del proyecto
     stats = {"files_processed": 0, "chunks_inserted": 0, "errors": 0}
-
     for rel_dir in root_dirs:
         abs_dir = project_root / rel_dir
         if not abs_dir.is_dir():
             logger.warning("Directory not found: %s", abs_dir)
             continue
-
-        for fpath in sorted(abs_dir.rglob("*")):
-            if fpath.suffix.lower() not in (".md", ".py"):
-                continue
-            if fpath.name == ".gitkeep":
-                continue
-
-            try:
-                chunks = chunker.chunk_and_vectorize(str(fpath))
-                stats["files_processed"] += 1
-
-                if not chunks:
-                    continue
-
-                vectors = np.array([c.vector for c in chunks if c.vector is not None])
-                metadata_list = [c.to_metadata() for c in chunks if c.vector is not None]
-
-                if vectors.size == 0:
-                    continue
-
-                ids = store.insert("rag_chunks", vectors, metadata_list)
-                if ids and fpath.suffix.lower() in DOC_EXTENSIONS:
-                    attach_source_blob(store, "rag_chunks", ids[0], fpath)
-                stats["chunks_inserted"] += len(chunks)
-
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Error processing %s: %s", fpath, exc)
-                stats["errors"] += 1
-
+        _ingest_root_dir(store, chunker, abs_dir, stats)
     return stats
 
 
@@ -440,121 +431,35 @@ RAG_EXCLUDE: set = {
 
 
 def ingest_project_directory(
-    directory: str,
-    extensions: set | None = None,
-    exclude_dirs: set | None = None,
-    chunk_size: int = 25,
-    overlap: int = 3,
-    show_progress: bool = True,
-    include_docs: bool = False,
+    directory: str, extensions: set | None = None,
+    exclude_dirs: set | None = None, chunk_size: int = 25,
+    overlap: int = 3, show_progress: bool = True, include_docs: bool = False,
 ) -> dict[str, Any]:
-    """
-    High-level convenience: scan *directory* recursively, chunk every
-    relevant source file, vectorise, and insert into the ``rag_chunks``
-    LanceDB collection.
-
-    Creates its own ``LanceVectorStore`` and ``DocumentChunker``, so the
-    caller does not need to manage infrastructure.
-
-    Args:
-        directory: Root path of the project to scan.
-        extensions: Set of file extensions to include (default: RAG_EXTENSIONS).
-        exclude_dirs: Set of directory *names* to skip (default: RAG_EXCLUDE).
-        chunk_size: Lines per chunk (default 25).
-        overlap: Line overlap between consecutive chunks (default 3).
-        show_progress: Log per-file progress (default True).
-        include_docs: Anade DOC_EXTENSIONS (binarios -> Markdown) al scan.
-
-    Returns:
-        Dict with keys: files_processed, chunks_inserted, errors, elapsed_s.
-    """
-    _ensure_lancedb()
-
+    """Escanea un directorio, vectoriza e inserta archivos en rag_chunks."""
     exts = set(extensions or RAG_EXTENSIONS)
     if include_docs:
         exts |= set(DOC_EXTENSIONS)
     skip_dirs = exclude_dirs or RAG_EXCLUDE
-
     root = Path(directory).resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"Directory not found: {root}")
-
-    from harness.memory_rag.lance_vector_store import LanceVectorStore
-
-    store = LanceVectorStore()
-    chunker = DocumentChunker(chunk_size=chunk_size, overlap=overlap)
-
-    stats: dict[str, Any] = {
-        "files_processed": 0,
-        "chunks_inserted": 0,
-        "errors": 0,
-    }
+    store, chunker = create_ingest_store_and_chunker(chunk_size, overlap, DocumentChunker)
+    stats: dict[str, Any] = {"files_processed": 0, "chunks_inserted": 0, "errors": 0}
     start = time.time()
-
-    # Collect all matching files, excluding skip_dirs
-    files: list[Path] = []
-    for fpath in sorted(root.rglob("*")):
-        # Skip excluded directories
-        if any(part in skip_dirs for part in fpath.parts):
-            continue
-        # Skip hidden files / dirs
-        if any(part.startswith(".") for part in fpath.parts):
-            continue
-        if not fpath.is_file():
-            continue
-        if fpath.suffix.lower() not in exts:
-            continue
-        if fpath.name == ".gitkeep":
-            continue
-        files.append(fpath)
-
+    files = collect_matching_files(root, exts, skip_dirs)
     if not files:
-        logger.info("  No se encontraron archivos fuente para ingerir.")
-        stats["elapsed_s"] = time.time() - start
-        return stats
-
+        return empty_ingest_result(stats, start)
     total = len(files)
     for idx, fpath in enumerate(files, start=1):
         try:
-            chunks = chunker.chunk_and_vectorize(str(fpath))
-            stats["files_processed"] += 1
-
-            if not chunks:
-                continue
-
-            vectors = np.array([c.vector for c in chunks if c.vector is not None])
-            metadata_list = [c.to_metadata() for c in chunks if c.vector is not None]
-
-            if vectors.size == 0:
-                continue
-
-            ids = store.insert("rag_chunks", vectors, metadata_list)
-            if ids and fpath.suffix.lower() in DOC_EXTENSIONS:
-                attach_source_blob(store, "rag_chunks", ids[0], fpath)
-            stats["chunks_inserted"] += len(chunks)
-
+            ingest_file(chunker, store, fpath, stats, DOC_EXTENSIONS, attach_source_blob)
             if show_progress:
-                logger.info(
-                    "  [%d/%d] %s → chunk %d",
-                    idx, total,
-                    _relpath(fpath, root),
-                    stats["chunks_inserted"],
-                )
-
+                log_file_progress(idx, total, fpath, root, stats["chunks_inserted"])
         except Exception as exc:  # noqa: BLE001
             logger.error("  Error processing %s: %s", fpath, exc)
             stats["errors"] += 1
-
     stats["elapsed_s"] = round(time.time() - start, 2)
     return stats
-
-
-def _relpath(path: Path, anchor: Path) -> str:
-    """Return a short relative path string for display."""
-    try:
-        return str(path.relative_to(anchor))
-    except ValueError:
-        return path.name
 
 
 if __name__ == "__main__":

@@ -21,6 +21,13 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any
 
+from .zero_trust_support import (
+    identity_token_matches,
+    lookup_exact_policy,
+    lookup_wildcard_policy,
+    role_allows,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -179,33 +186,37 @@ class TokenManager:
         """
         if not agent_id or not agent_id.strip():
             raise ValueError("agent_id no puede estar vacio")
-
         with self._lock:
             if len(self._active_tokens) >= self._config.max_agents:
-                raise ValueError(
-                    f"Maximo de {self._config.max_agents} agentes alcanzado"
-                )
-
-            token_id: str = f"tok_{secrets.token_hex(16)}"
-            now: float = time.time()
-            expires: float = now + (ttl or self._config.token_ttl)
-
-            signature: str = self._compute_signature(
-                token_id, agent_id, now, expires, self._config.secret_key,
-            )
-
-            token: AgentToken = AgentToken(
-                token_id=token_id,
-                agent_id=agent_id,
-                signature=signature,
-                issued_at=now,
-                expires_at=expires,
-                scopes=scopes or [],
-            )
-
-            self._active_tokens[token_id] = token
-            logger.debug("[ZeroTrust] Token creado: %s para agente %s", token_id, agent_id)
+                raise ValueError(f"Maximo de {self._config.max_agents} agentes alcanzado")
+            token = self._new_token(agent_id, scopes, ttl)
+            self._active_tokens[token.token_id] = token
+            logger.debug("[ZeroTrust] Token creado: %s para agente %s", token.token_id, agent_id)
             return token
+
+    def _new_token(
+        self, agent_id: str, scopes: list[str] | None, ttl: int | None
+    ) -> AgentToken:
+        """Construye y firma un token nuevo (sin registrarlo en el gestor).
+
+        Args:
+            agent_id: ID del agente propietario.
+            scopes: Alcances opcionales del token.
+            ttl: TTL en segundos o None para usar ``config.token_ttl``.
+
+        Returns:
+            AgentToken firmado listo para registrar.
+        """
+        token_id = f"tok_{secrets.token_hex(16)}"
+        now = time.time()
+        expires = now + (ttl or self._config.token_ttl)
+        signature = self._compute_signature(
+            token_id, agent_id, now, expires, self._config.secret_key,
+        )
+        return AgentToken(
+            token_id=token_id, agent_id=agent_id, signature=signature,
+            issued_at=now, expires_at=expires, scopes=scopes or [],
+        )
 
     def verify_token(self, token_id: str) -> AgentToken | None:
         """Verifica y retorna un token si es valido.
@@ -224,27 +235,33 @@ class TokenManager:
         if token_id in self._revoked_cache:
             logger.warning("[ZeroTrust] Token revocado (cache): %s", token_id)
             return None
-
         with self._lock:
-            # Doble check bajo lock para consistencia
-            if token_id in self._revoked_tokens:
-                return None
+            return self._verify_token_locked(token_id)
 
-            token: AgentToken | None = self._active_tokens.get(token_id)
-            if token is None:
-                return None
+    def _verify_token_locked(self, token_id: str) -> AgentToken | None:
+        """Verifica el token bajo lock (revocacion, expiracion y HMAC).
 
-            # Verificar expiracion siempre
-            if time.time() > token.expires_at:
-                self._revoke_token_internal(token_id)
-                return None
+        Args:
+            token_id: ID del token a verificar.
 
-            # Saltar verificacion HMAC si strict_mode es False (confiar en TTL)
-            if self._config.strict_mode and not token.is_valid(self._config.secret_key):
-                self._revoke_token_internal(token_id)
-                return None
-
-            return token
+        Returns:
+            AgentToken valido o None si revocado, ausente, expirado o invalido.
+        """
+        # Doble check bajo lock para consistencia
+        if token_id in self._revoked_tokens:
+            return None
+        token: AgentToken | None = self._active_tokens.get(token_id)
+        if token is None:
+            return None
+        # Verificar expiracion siempre
+        if time.time() > token.expires_at:
+            self._revoke_token_internal(token_id)
+            return None
+        # Saltar verificacion HMAC si strict_mode es False (confiar en TTL)
+        if self._config.strict_mode and not token.is_valid(self._config.secret_key):
+            self._revoke_token_internal(token_id)
+            return None
+        return token
 
     def revoke_token(self, token_id: str) -> bool:
         """Revoca un token activo.
@@ -405,26 +422,16 @@ class PolicyEngine:
             True si el acceso esta permitido.
         """
         # 1. Politica exacta
-        if resource in self._policies and action in self._policies[resource]:
-            return self._policies[resource][action]
-
-        # 2. Wildcard por recurso (ej: 'harness/*')
-        parts: list[str] = resource.split("/")
-        for i in range(len(parts), 0, -1):
-            wildcard: str = "/".join(parts[:i]) + "/*"
-            if wildcard in self._policies and action in self._policies[wildcard]:
-                return self._policies[wildcard][action]
-
-        # 3. Wildcard global
-        if "*" in self._policies and action in self._policies["*"]:
-            return self._policies["*"][action]
-
+        exact = lookup_exact_policy(self._policies, resource, action)
+        if exact is not None:
+            return exact
+        # 2-3. Wildcard por recurso (ej: 'harness/*') y wildcard global
+        wildcard = lookup_wildcard_policy(self._policies, resource, action)
+        if wildcard is not None:
+            return wildcard
         # 4. Permisos de rol
-        if role and role in self._role_permissions:
-            perm: str = f"{resource}:{action}"
-            if perm in self._role_permissions[role]:
-                return True
-
+        if role and role_allows(self._role_permissions, role, resource, action):
+            return True
         # 5. Denegar por defecto (principio de minimo privilegio)
         logger.debug("[PolicyEngine] Acceso denegado: %s/%s (role=%s)", resource, action, role)
         return False
@@ -457,9 +464,7 @@ class PolicyEngine:
 
 
 def verify_agent_identity(
-    agent_id: str,
-    token: str,
-    token_manager: TokenManager,
+    agent_id: str, token: str, token_manager: TokenManager,
     required_permission: str | None = None,
 ) -> bool:
     """Verifica la identidad completa de un agente.
@@ -482,18 +487,5 @@ def verify_agent_identity(
     if agent_token is None:
         logger.warning("[ZeroTrust] Token invalido para agente: %s", agent_id)
         return False
-
-    # 2. Verificar que el token pertenece al agente
-    if agent_token.agent_id != agent_id:
-        logger.warning("[ZeroTrust] Token no pertenece al agente: %s", agent_id)
-        return False
-
-    # 3. Verificar permiso (si se requiere)
-    if required_permission and required_permission not in agent_token.scopes:
-        logger.warning(
-            "[ZeroTrust] Agente %s no tiene permiso: %s",
-            agent_id, required_permission,
-        )
-        return False
-
-    return True
+    # 2-3. Pertenencia del token y permiso requerido
+    return identity_token_matches(agent_id, agent_token, required_permission)

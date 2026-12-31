@@ -19,10 +19,11 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from harness.orchestrator.golden_signals import GoldenSignals
@@ -364,6 +365,46 @@ class TelemetryTracker:
     # Batch operations
     # ------------------------------------------------------------------
 
+    def _load_level(self, lvl_data: dict[str, Any]) -> LevelRecord:
+        """Reconstruye un LevelRecord con sus subtasks desde un dict."""
+        level = LevelRecord(
+            level=lvl_data["level"],
+            start_time=lvl_data["start_time"],
+            end_time=lvl_data.get("end_time", 0.0),
+            status=lvl_data.get("status", "completed"),
+        )
+        for st in lvl_data.get("subtasks", []):
+            level.subtasks.append(SubtaskRecord(
+                subtask_id=st["subtask_id"],
+                agent=st["agent"],
+                description=st["description"],
+                status=st.get("status", "completed"),
+                error=st.get("error"),
+                warning=st.get("warning"),
+                start_time=st.get("start_time", 0.0),
+                end_time=st.get("end_time", 0.0),
+                duration_ms=st.get("duration_ms", 0.0),
+            ))
+        return level
+
+    def _load_session(self, data: dict[str, Any]) -> SessionTelemetry:
+        """Reconstruye una SessionTelemetry completa desde su dict JSON."""
+        session = SessionTelemetry(
+            session_id=data["session_id"],
+            task=data["task"],
+            project=data.get("project", ""),
+            start_time=data["start_time"],
+            end_time=data["end_time"],
+            status=data["status"],
+            total_subtasks=data["total_subtasks"],
+            total_errors=data["total_errors"],
+            total_warnings=data["total_warnings"],
+            agent_stats=data.get("agent_stats", {}),
+        )
+        for lvl_data in data.get("levels", []):
+            session.levels.append(self._load_level(lvl_data))
+        return session
+
     def load_all(self) -> dict[str, SessionTelemetry]:
         """Carga todas las sesiones desde archivos JSON."""
         loaded = {}
@@ -372,41 +413,7 @@ class TelemetryTracker:
                 continue
             with open(fpath, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            # Reconstruir SessionTelemetry desde dict
-            session = SessionTelemetry(
-                session_id=data["session_id"],
-                task=data["task"],
-                project=data.get("project", ""),
-                start_time=data["start_time"],
-                end_time=data["end_time"],
-                status=data["status"],
-                total_subtasks=data["total_subtasks"],
-                total_errors=data["total_errors"],
-                total_warnings=data["total_warnings"],
-                agent_stats=data.get("agent_stats", {}),
-            )
-            # Rebuild levels
-            for lvl_data in data.get("levels", []):
-                level = LevelRecord(
-                    level=lvl_data["level"],
-                    start_time=lvl_data["start_time"],
-                    end_time=lvl_data.get("end_time", 0.0),
-                    status=lvl_data.get("status", "completed"),
-                )
-                for st in lvl_data.get("subtasks", []):
-                    level.subtasks.append(SubtaskRecord(
-                        subtask_id=st["subtask_id"],
-                        agent=st["agent"],
-                        description=st["description"],
-                        status=st.get("status", "completed"),
-                        error=st.get("error"),
-                        warning=st.get("warning"),
-                        start_time=st.get("start_time", 0.0),
-                        end_time=st.get("end_time", 0.0),
-                        duration_ms=st.get("duration_ms", 0.0),
-                    ))
-                session.levels.append(level)
-            loaded[data["session_id"]] = session
+            loaded[data["session_id"]] = self._load_session(data)
         return loaded
 
     def clear(self) -> None:
@@ -418,6 +425,53 @@ class TelemetryTracker:
 # Decorator para tracking automático de funciones-agente
 # ---------------------------------------------------------------------------
 
+def _new_subtask_record(func: Callable[..., Any]) -> SubtaskRecord:
+    """Crea el SubtaskRecord inicial para una funcion-agente trackeada."""
+    return SubtaskRecord(
+        subtask_id=func.__name__,
+        agent=func.__name__.split("_")[0] if "_" in func.__name__ else func.__name__,
+        description=func.__doc__ or func.__name__,
+        start_time=time.time(),
+    )
+
+
+def _finish_subtask_record(
+    record: SubtaskRecord, status: str, error: str | None = None
+) -> None:
+    """Cierra un SubtaskRecord fijando estado, fin, duracion y error opcional."""
+    record.status = status
+    record.end_time = time.time()
+    record.duration_ms = record.elapsed
+    record.error = error
+
+
+def _wrap_tracked(
+    telemetry_tracker: TelemetryTracker, func: Callable[..., Any]
+) -> Callable[..., Any]:
+    """Envuelve func para registrar su ejecucion como subtask en la sesion."""
+    from functools import wraps
+
+    @wraps(func)
+    def wrapper(session_id: str, *args: Any, **kwargs: Any) -> Any:
+        """Envuelve la llamada registrando el subtask en la sesion."""
+        session = telemetry_tracker.get_session(session_id)
+        if not session:
+            return func(session_id, *args, **kwargs)
+        level_idx = max(len(session.levels) - 1, 0)
+        record = _new_subtask_record(func)
+        try:
+            result = func(session_id, *args, **kwargs)
+            _finish_subtask_record(record, "success")
+            return result
+        except Exception as e:
+            _finish_subtask_record(record, "failed", str(e))
+            raise
+        finally:
+            session.record_subtask(level_idx, record)
+
+    return wrapper
+
+
 def track_subtask(telemetry_tracker: TelemetryTracker):
     """
     Decorator que trackea automáticamente una ejecución de subtask.
@@ -428,37 +482,5 @@ def track_subtask(telemetry_tracker: TelemetryTracker):
             ...
     """
     def decorator(func):
-        from functools import wraps
-
-        @wraps(func)
-        def wrapper(session_id: str, *args, **kwargs):
-            session = telemetry_tracker.get_session(session_id)
-            if not session:
-                return func(session_id, *args, **kwargs)
-
-            level_idx = len(session.levels) - 1
-            level_idx = max(level_idx, 0)
-
-            record = SubtaskRecord(
-                subtask_id=func.__name__,
-                agent=func.__name__.split("_")[0] if "_" in func.__name__ else func.__name__,
-                description=func.__doc__ or func.__name__,
-                start_time=time.time(),
-            )
-            try:
-                result = func(session_id, *args, **kwargs)
-                record.status = "success"
-                record.end_time = time.time()
-                record.duration_ms = record.elapsed
-                return result
-            except Exception as e:
-                record.status = "failed"
-                record.end_time = time.time()
-                record.duration_ms = record.elapsed
-                record.error = str(e)
-                raise
-            finally:
-                session.record_subtask(level_idx, record)
-
-        return wrapper
+        return _wrap_tracked(telemetry_tracker, func)
     return decorator

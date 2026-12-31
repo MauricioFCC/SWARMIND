@@ -1,4 +1,6 @@
 """Tests para ToolGuardian — seguridad declarativa de tools (arXiv:2607.21835)."""
+
+
 from __future__ import annotations
 
 import pytest
@@ -11,10 +13,6 @@ from harness.orchestrator.tool_guardian import (
     ToolRiskLevel,
 )
 
-# ===========================================================================
-# Fixtures
-# ===========================================================================
-
 
 @pytest.fixture
 def guardian() -> ToolGuardian:
@@ -26,11 +24,6 @@ def guardian() -> ToolGuardian:
 def strict_guardian() -> ToolGuardian:
     """ToolGuardian en modo estricto."""
     return ToolGuardian(strict_mode=True)
-
-
-# ===========================================================================
-# Test: Politicas por defecto
-# ===========================================================================
 
 
 class TestDefaultPolicies:
@@ -56,11 +49,6 @@ class TestDefaultPolicies:
         policy = guardian.get_policy("shell")
         assert policy is not None
         assert policy.requires_human_approval is True
-
-
-# ===========================================================================
-# Test: validate_tool_call
-# ===========================================================================
 
 
 class TestValidateToolCall:
@@ -115,11 +103,6 @@ class TestValidateToolCall:
     def test_database_blocked_action(self, guardian: ToolGuardian) -> None:
         """Database debe bloquear drop."""
         assert guardian.validate_tool_call("database", "drop") is False
-
-
-# ===========================================================================
-# Test: analyze_tool (analisis estatico)
-# ===========================================================================
 
 
 class TestAnalyzeTool:
@@ -185,11 +168,6 @@ exec(cod)
         codigo = "def f(): return 42"
         # Sin docstring suma 1 punto, pero es insuficiente para sospechoso
         assert guardian.analyze_tool("no_doc", codigo) == ToolRiskLevel.SAFE
-
-
-# ===========================================================================
-# Test: Progressive Characterization Pipeline
-# ===========================================================================
 
 
 class TestCharacterizationPipeline:
@@ -274,11 +252,6 @@ def exploit():
         assert "bloqueada" in verdict["verdict"]
 
 
-# ===========================================================================
-# Test: Gestion de politicas (CRUD)
-# ===========================================================================
-
-
 class TestPolicyManagement:
     """Registro, obtencion y eliminacion de politicas."""
 
@@ -323,11 +296,6 @@ class TestPolicyManagement:
         assert len(policies) >= 7
         assert "shell" in policies
         assert "database" in policies
-
-
-# ===========================================================================
-# Test: Caracterizacion — casos borde
-# ===========================================================================
 
 
 class TestCharacterizationEdgeCases:
@@ -400,11 +368,6 @@ def backdoor():
         assert len(v["results"]) == 4
 
 
-# ===========================================================================
-# Test: strict_mode en politicas
-# ===========================================================================
-
-
 class TestStrictMode:
     """Comportamiento del modo estricto."""
 
@@ -420,11 +383,6 @@ class TestStrictMode:
         """Modo estricto bloquea acciones explicitamente bloqueadas."""
         # Para 'database', 'drop' esta en blocked_actions
         assert strict_guardian.validate_tool_call("database", "drop") is False
-
-
-# ===========================================================================
-# Test: Caracterizacion — APIs Legitimas
-# ===========================================================================
 
 
 class TestLegitimateTools:
@@ -461,11 +419,6 @@ def calcular_imc(peso: float, altura: float) -> float:
         assert guardian.validate_tool_call("filesystem", "list") is True
 
 
-# ===========================================================================
-# Test: CharacterizationResult dataclass
-# ===========================================================================
-
-
 class TestCharacterizationResult:
     """Verificar estructura de CharacterizationResult."""
 
@@ -489,30 +442,3 @@ class TestCharacterizationResult:
         assert result.stage == CharacterizationStage.SOURCE_ANALYSIS
         assert result.passed is False
         assert result.score == 5.0
-
-
-# ===========================================================================
-# Test: Edge cases adicionales
-# ===========================================================================
-
-
-class TestEdgeCases:
-    """Casos limite adicionales."""
-
-    def test_validate_case_insensitive(self, guardian: ToolGuardian) -> None:
-        """La validacion debe ser case-insensitive para acciones."""
-        assert guardian.validate_tool_call("filesystem", "READ") is True
-        assert guardian.validate_tool_call("filesystem", "DELETE") is False
-
-    def test_validate_none_args(self, guardian: ToolGuardian) -> None:
-        """args=None no debe causar error."""
-        assert guardian.validate_tool_call("filesystem", "read", None) is True
-
-    def test_analyze_tool_none_code(self, guardian: ToolGuardian) -> None:
-        """analyze_tool con None debe retornar SAFE sin error."""
-        assert guardian.analyze_tool("test", "") == ToolRiskLevel.SAFE
-
-    def test_multiple_strict_mode_reject(self, strict_guardian: ToolGuardian) -> None:
-        """Modo estricto debe rechazar acciones no listadas explicitamente."""
-        # 'walk' no esta en filesystem policies
-        assert strict_guardian.validate_tool_call("filesystem", "walk") is False

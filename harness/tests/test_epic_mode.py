@@ -35,6 +35,38 @@ def epic_one_iter() -> EpicMode:
     return EpicMode(max_iterations=1)
 
 
+def _compendium(summary: str, agreements: list[str]) -> Compendium:
+    """Construye un Compendium minimo con resumen y acuerdos."""
+    return Compendium(
+        summary=summary,
+        agreements=agreements,
+        trade_offs=[],
+        recommendations=[],
+    )
+
+
+def _make_debate_mock(
+    call_count: list[int],
+    review: tuple[str, list[str]],
+    progress: tuple[str, list[str]],
+):
+    """Factory de debate mockeado que marca completitud en la 3a revision."""
+    def mock_debate(
+        self: Any,
+        topic: str,
+        agents: Any = None,
+        rounds: int = 3,
+        use_bundler: bool = False,
+        creative_mode: bool = False,
+    ) -> Compendium:
+        """Simula debate; en la 3a llamada de revision usa review."""
+        call_count[0] += 1
+        chosen = review if "Revisar" in topic and call_count[0] == 3 else progress
+        return _compendium(chosen[0], chosen[1])
+
+    return mock_debate
+
+
 # ---------------------------------------------------------------------------
 # Test: Init
 # ---------------------------------------------------------------------------
@@ -101,37 +133,14 @@ class TestEarlyCompletion:
     def test_early_completion_completo(self) -> None:
         """Review con 'completo' rompe el loop temprano."""
         epic = EpicMode(max_iterations=5)
-
         call_count = [0]
-
-        def mock_debate(
-            self: Any,
-            topic: str,
-            agents: Any = None,
-            rounds: int = 3,
-            use_bundler: bool = False,
-            creative_mode: bool = False,
-        ) -> Compendium:
-            call_count[0] += 1
-            # En la tercera llamada (review) de la primera iteracion,
-            # retornamos summary que contiene 'completo' exactamente
-            if "Revisar" in topic and call_count[0] == 3:
-                return Compendium(
-                    summary="Trabajo completo, todo resuelto",
-                    agreements=["done"],
-                    trade_offs=[],
-                    recommendations=[],
-                )
-            return Compendium(
-                summary="En progreso",
-                agreements=["continue"],
-                trade_offs=[],
-                recommendations=[],
-            )
-
+        mock_debate = _make_debate_mock(
+            call_count,
+            ("Trabajo completo, todo resuelto", ["done"]),
+            ("En progreso", ["continue"]),
+        )
         with patch.object(Worktable, "debate", mock_debate):
             result = epic.run("Tarea con deteccion")
-
         # Solo deberia ejecutar 1 iteracion (porque 'completo' aparece)
         assert len(epic._artifacts) == 1
         assert "1" in result.summary
@@ -139,35 +148,14 @@ class TestEarlyCompletion:
     def test_early_completion_aceptado(self) -> None:
         """Review con 'aceptado' rompe el loop temprano."""
         epic = EpicMode(max_iterations=5)
-
         call_count = [0]
-
-        def mock_debate(
-            self: Any,
-            topic: str,
-            agents: Any = None,
-            rounds: int = 3,
-            use_bundler: bool = False,
-            creative_mode: bool = False,
-        ) -> Compendium:
-            call_count[0] += 1
-            if "Revisar" in topic and call_count[0] == 3:
-                return Compendium(
-                    summary="Propuesta aceptado por el equipo",
-                    agreements=["accepted"],
-                    trade_offs=[],
-                    recommendations=[],
-                )
-            return Compendium(
-                summary="Iterando...",
-                agreements=["pending"],
-                trade_offs=[],
-                recommendations=[],
-            )
-
+        mock_debate = _make_debate_mock(
+            call_count,
+            ("Propuesta aceptado por el equipo", ["accepted"]),
+            ("Iterando...", ["pending"]),
+        )
         with patch.object(Worktable, "debate", mock_debate):
             result = epic.run("Tarea aceptada")
-
         assert len(epic._artifacts) == 1
         assert "1" in result.summary
 

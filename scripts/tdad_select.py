@@ -65,7 +65,10 @@ def module_name_for(file_path: Path, harness_dir: Path) -> str | None:
     """
     try:
         relative = file_path.resolve().relative_to(harness_dir.resolve())
-    except ValueError:
+    except ValueError as exc:
+        _LOG.debug(
+            "tdad_select: %s fuera de %s (%s)", file_path, harness_dir, exc
+        )
         return None
     parts = list(relative.parts)
     if parts[-1] == _INIT_FILE:

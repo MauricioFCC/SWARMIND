@@ -220,35 +220,37 @@ def test_evaluate_rejects_unsafe_variant() -> None:
 # --- Descarte de equivalentes / archivo de mejoras --------------------------
 
 
+def _evaluate_variant(archive, context, quality: float, temperature=None):
+    """Evalua una variante con coste y latencia nulos.
+
+    Args:
+        archive: Archivo QD destino.
+        context: Contexto de evaluacion.
+        quality: Calidad observada.
+        temperature: Temperatura opcional; None usa el genoma base.
+
+    Returns:
+        Decision devuelta por evaluate_and_archive.
+    """
+    genome = _genome() if temperature is None else _genome(temperature=temperature)
+    return evaluate_and_archive(
+        genome, archive, quality=quality, cost=0.0, latency=0.0, context=context
+    )
+
+
 def test_evaluate_discards_equivalent_and_archives_improvement() -> None:
     """Una variante equivalente se descarta; una que mejora se archiva."""
     archive = QDArchive()
     context = _context()
-    first = evaluate_and_archive(
-        _genome(), archive, quality=0.6, cost=0.0, latency=0.0, context=context
-    )
+    first = _evaluate_variant(archive, context, 0.6)
     assert first.accepted is True
     descriptor = first.scored.descriptor  # type: ignore[union-attr]
 
-    weaker = evaluate_and_archive(
-        _genome(temperature=0.4),
-        archive,
-        quality=0.4,
-        cost=0.0,
-        latency=0.0,
-        context=context,
-    )
+    weaker = _evaluate_variant(archive, context, 0.4, temperature=0.4)
     assert weaker.accepted is False
     assert EQUIVALENT_REASON == weaker.reason
 
-    better = evaluate_and_archive(
-        _genome(temperature=0.5),
-        archive,
-        quality=0.9,
-        cost=0.0,
-        latency=0.0,
-        context=context,
-    )
+    better = _evaluate_variant(archive, context, 0.9, temperature=0.5)
     assert better.accepted is True
     assert archive.best_per_niche()[descriptor].fitness == pytest.approx(0.9)
 

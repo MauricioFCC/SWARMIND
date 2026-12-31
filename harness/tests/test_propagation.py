@@ -102,16 +102,16 @@ def test_sync_file_idempotente(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "distinto"
 
 
-def test_symlink_no_se_sigue(tmp_path: Path) -> None:
-    """Un symlink dentro del árbol no se propaga (anti escape)."""
+def test_symlink_no_se_sigue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un symlink dentro del árbol no se propaga (anti escape, hermetico)."""
     src = tmp_path / "src"
     src.mkdir()
     outside = tmp_path / "secreto.txt"
     outside.write_text("fuera", encoding="utf-8")
-    try:
-        (src / "link.txt").symlink_to(outside)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks no disponibles en este sistema")
+    (src / "link.txt").write_text("simulado", encoding="utf-8")
+    monkeypatch.setattr(
+        Path, "is_symlink", lambda self: self.name == "link.txt" and self.parent == src
+    )
     dst = tmp_path / "dst"
     prop.sync_tree(src, dst)
     assert not (dst / "link.txt").exists()

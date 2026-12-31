@@ -21,6 +21,8 @@ logger = logging.getLogger("harness.orchestrator.federated_memory")
 class _SyncMixin:
     """Mixin con sync, persistencia y thread periodico."""
 
+    _local_store: dict[str, KnowledgeRecord]
+
     # ------------------------------------------------------------------
     # Sync
     # ------------------------------------------------------------------
@@ -43,30 +45,7 @@ class _SyncMixin:
             for fpath in self._federated_dir.glob("knowledge_*.json"):
                 if fpath.resolve() == our_file.resolve():
                     continue  # Skip our own file
-
-                try:
-                    with open(fpath, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-
-                    for record_dict in data.get("records", []):
-                        record = KnowledgeRecord.from_dict(record_dict)
-
-                        # Don't overwrite our own records with same id
-                        if record.id in self._local_store:
-                            # Our version is newer? skip
-                            existing = self._local_store[record.id]
-                            if existing.version >= record.version:
-                                continue
-
-                        # Merge
-                        self._local_store[record.id] = record
-                        imported += 1
-
-                except (json.JSONDecodeError, KeyError) as e:
-                    logger.warning(
-                        "Federated sync: error reading %s: %s",
-                        fpath.name, e,
-                    )
+                imported += self._merge_federated_file(fpath)
 
             # Write our knowledge (with our updates + others merged)
             self._save_local()
@@ -76,6 +55,34 @@ class _SyncMixin:
                 "Federated sync: imported %d records from %d projects",
                 imported, len(self.list_projects()),
             )
+        return imported
+
+    def _merge_federated_file(self, fpath: Path) -> int:
+        """Mergea registros mas nuevos de un archivo federado (lock adquirido).
+
+        Args:
+            fpath: Ruta del archivo federado de otro proyecto.
+
+        Returns:
+            Cantidad de registros nuevos importados.
+        """
+        imported = 0
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for record_dict in data.get("records", []):
+                record = KnowledgeRecord.from_dict(record_dict)
+                # Don't overwrite our own records with same id
+                if record.id in self._local_store:
+                    # Our version is newer? skip
+                    existing = self._local_store[record.id]
+                    if existing.version >= record.version:
+                        continue
+                # Merge
+                self._local_store[record.id] = record
+                imported += 1
+        except (json.JSONDecodeError, KeyError) as e:
+            logger.warning("Federated sync: error reading %s: %s", fpath.name, e)
         return imported
 
     def clear(self) -> None:

@@ -76,11 +76,8 @@ class GoTPlanner:
         }
 
     def plan(
-        self,
-        task: str,
-        max_branches: int = EXPAND_DEFAULT_BRANCHES,
-        max_depth: int = 3,
-        strategy: ExpandStrategy = ExpandStrategy.BFS,
+        self, task: str, max_branches: int = EXPAND_DEFAULT_BRANCHES,
+        max_depth: int = 3, strategy: ExpandStrategy = ExpandStrategy.BFS,
     ) -> ThoughtGraph:
         """Construye un grafo de pensamientos para una tarea.
 
@@ -89,50 +86,57 @@ class GoTPlanner:
             max_branches: Maximo de ramas por expansion.
             max_depth: Profundidad maxima del grafo.
             strategy: Estrategia de expansion.
-
         Returns:
             ThoughtGraph con el grafo construido.
         """
         branches: int = max(1, min(max_branches, EXPAND_MAX_BRANCHES))
-        root: Thought = Thought(
+        root: Thought = self._build_root(task)
+        graph: ThoughtGraph = ThoughtGraph(thoughts={root.id: root}, root_id=root.id)
+        frontier: list[str] = [root.id]
+        for depth in range(1, max_depth + 1):
+            if len(graph.thoughts) >= self._max_nodes:
+                break
+            next_frontier = self._expand_level(
+                graph, frontier, strategy, branches, depth,
+            )
+            if not next_frontier:
+                break
+            frontier = next_frontier
+        self._stats["total_plans"] += 1
+        self._stats["total_nodes_created"] += len(graph.thoughts)
+        return graph
+
+    def _build_root(self, task: str) -> Thought:
+        """Construye el nodo raiz del grafo para la tarea."""
+        return Thought(
             id=self._make_id(),
             content=f"Analizar: {task[:100]}",
             parent_id=None,
             score=1.0,
             depth=0,
         )
-        graph: ThoughtGraph = ThoughtGraph(thoughts={root.id: root}, root_id=root.id)
-        frontier: list[str] = [root.id]
 
-        for depth in range(1, max_depth + 1):
+    def _expand_level(
+        self, graph: ThoughtGraph, frontier: list[str],
+        strategy: ExpandStrategy, branches: int, depth: int,
+    ) -> list[str]:
+        """Expande un nivel del frontier y devuelve los IDs del siguiente nivel."""
+        next_frontier: list[str] = []
+        for node_id in self._select_frontier(graph, frontier, strategy, branches):
             if len(graph.thoughts) >= self._max_nodes:
                 break
-
-            next_frontier: list[str] = []
-
-            for node_id in self._select_frontier(graph, frontier, strategy, branches):
-                if len(graph.thoughts) >= self._max_nodes:
-                    break
-                children: list[Thought] = self._expand_node(graph, node_id, branches, depth)
-                for child in children:
-                    graph.thoughts[child.id] = child
-                    graph.edges.setdefault(node_id, []).append(child.id)
-                next_frontier.extend(c.id for c in children)
-
-            if not next_frontier:
-                break
-            frontier = next_frontier
-
-        self._stats["total_plans"] += 1
-        self._stats["total_nodes_created"] += len(graph.thoughts)
-        return graph
+            children: list[Thought] = self._expand_node(
+                graph, node_id, branches, depth,
+            )
+            for child in children:
+                graph.thoughts[child.id] = child
+                graph.edges.setdefault(node_id, []).append(child.id)
+            next_frontier.extend(c.id for c in children)
+        return next_frontier
 
     def _select_frontier(
-        self,
-        graph: ThoughtGraph,
-        frontier: list[str],
-        strategy: ExpandStrategy,
-        branches: int,
+        self, graph: ThoughtGraph, frontier: list[str],
+        strategy: ExpandStrategy, branches: int,
     ) -> list[str]:
         """Selecciona nodos del frontier para expandir segun la estrategia.
 
@@ -162,11 +166,8 @@ class GoTPlanner:
             return random.sample(frontier, min(branches, len(frontier))) if frontier else []
 
     def _expand_node(
-        self,
-        graph: ThoughtGraph,
-        node_id: str,
-        branches: int,
-        depth: int,
+        self, graph: ThoughtGraph, node_id: str,
+        branches: int, depth: int,
     ) -> list[Thought]:
         """Expande un nodo generando hijos.
 
@@ -182,26 +183,29 @@ class GoTPlanner:
         parent: Thought | None = graph.thoughts.get(node_id)
         if parent is None:
             return []
-
-        children: list[Thought] = []
         perspectives: list[str] = [
             "analisis detallado",
             "enfoque alternativo",
             "consideracion de bordes",
         ]
+        return [
+            self._build_child(node_id, parent, depth, i, perspectives[i])
+            for i in range(min(branches, len(perspectives)))
+        ]
 
-        for i in range(min(branches, len(perspectives))):
-            child: Thought = Thought(
-                id=self._make_id(),
-                content=f"{perspectives[i]}: {parent.content[:60]} -> paso {depth}.{i}",
-                parent_id=node_id,
-                score=self._evaluate_synthetic(depth, i),
-                depth=depth,
-                metadata={"strategy": perspectives[i], "parent_score": parent.score},
-            )
-            children.append(child)
-
-        return children
+    def _build_child(
+        self, node_id: str, parent: Thought, depth: int, index: int,
+        perspective: str,
+    ) -> Thought:
+        """Construye un Thought hijo con la perspectiva indicada."""
+        return Thought(
+            id=self._make_id(),
+            content=f"{perspective}: {parent.content[:60]} -> paso {depth}.{index}",
+            parent_id=node_id,
+            score=self._evaluate_synthetic(depth, index),
+            depth=depth,
+            metadata={"strategy": perspective, "parent_score": parent.score},
+        )
 
     def _evaluate_synthetic(self, depth: int, index: int) -> float:
         """Evalua un nodo sinteticamente para propositos de test.

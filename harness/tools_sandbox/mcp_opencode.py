@@ -26,7 +26,7 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger("harness.tools_sandbox.mcp_opencode")
 
@@ -89,19 +89,16 @@ def build_server_entry(server: Mapping[str, Any]) -> dict[str, Any]:
     entry: dict[str, Any] = {}
     if transport == "stdio":
         entry["type"] = "local"
-        entry["command"] = [
-            str(server.get("command", "")),
-            *[str(arg) for arg in server.get("args", []) or []],
-        ]
-        env = env_references(server.get("env"))
-        if env:
-            entry["environment"] = env
+        args = [str(arg) for arg in server.get("args", []) or []]
+        entry["command"] = [str(server.get("command", "")), *args]
+        env_key = "environment"
     else:
         entry["type"] = "remote"
         entry["url"] = str(server.get("url", ""))
-        env = env_references(server.get("env"))
-        if env:
-            entry["headers"] = env
+        env_key = "headers"
+    env = env_references(server.get("env"))
+    if env:
+        entry[env_key] = env
     if name not in DEFAULT_ACTIVE:
         entry["disabled"] = True
     return entry
@@ -143,15 +140,37 @@ def merge_into_config(
     """
     merged: dict[str, Any] = dict(config)
     existing = merged.get("mcp")
-    existing_servers = (
-        dict(existing.get("servers", {})) if isinstance(existing, dict) else {}
-    )
+    existing_servers = _existing_servers(existing)
     existing_servers.update(build_mcp_servers(servers))
-    existing_timeout = (
-        dict(existing.get("timeout", {})) if isinstance(existing, dict) else {}
-    )
+    legacy_timeout = _migrate_legacy_timeout(merged)
+    timeout = _build_timeout_map(existing, legacy_timeout)
+    merged["mcp"] = {"servers": existing_servers, "timeout": timeout}
+    return merged
 
-    # Timeout V1 legado (experimental.mcp_timeout) -> canonical V2 mcp.timeout.
+
+def _existing_servers(existing: Any) -> dict[str, Any]:
+    """Extrae el mapa de servidores existente de la seccion mcp.
+
+    Args:
+        existing: Valor actual de ``mcp`` en la config (puede no ser dict).
+
+    Returns:
+        Copia mutable de ``servers`` o dict vacio.
+    """
+    if isinstance(existing, dict):
+        return dict(existing.get("servers", {}))
+    return {}
+
+
+def _migrate_legacy_timeout(merged: dict[str, Any]) -> int:
+    """Migra ``experimental.mcp_timeout`` al timeout canonico V2.
+
+    Args:
+        merged: Config mutable donde se limpia el campo legado.
+
+    Returns:
+        Timeout legado en ms o 0 si no existe o es invalido.
+    """
     experimental = dict(merged.get("experimental") or {})
     legacy_raw = experimental.pop("mcp_timeout", 0)
     try:
@@ -162,7 +181,22 @@ def merge_into_config(
         merged["experimental"] = experimental
     else:
         merged.pop("experimental", None)
+    return legacy_timeout
 
+
+def _build_timeout_map(existing: Any, legacy_timeout: int) -> dict[str, int]:
+    """Calcula ``mcp.timeout`` respetando valores existentes y minimo.
+
+    Args:
+        existing: Seccion ``mcp`` actual (puede no ser dict).
+        legacy_timeout: Timeout legado migrado en ms.
+
+    Returns:
+        Mapa con claves ``catalog`` y ``execution``.
+    """
+    existing_timeout = (
+        dict(existing.get("timeout", {})) if isinstance(existing, dict) else {}
+    )
     timeout: dict[str, int] = {}
     for key in ("catalog", "execution"):
         try:
@@ -170,8 +204,7 @@ def merge_into_config(
         except (TypeError, ValueError):
             current = 0
         timeout[key] = max(current, legacy_timeout, MCP_TIMEOUT_MS)
-    merged["mcp"] = {"servers": existing_servers, "timeout": timeout}
-    return merged
+    return timeout
 
 
 def load_servers(path: Path) -> list[dict[str, Any]]:
@@ -210,17 +243,9 @@ def sync_config_file(
         True si el archivo quedo (o quedaria) en sync; False si no se pudo leer
         un JSON valido (se conserva sin tocar).
     """
-    if path.is_file():
-        try:
-            current = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.warning(
-                "mcp_opencode: %s ilegible (%s); conservo sin tocar. "
-                "WHERE: sync_config_file", path, exc,
-            )
-            return False
-    else:
-        current = {}
+    current = _load_existing_config(path)
+    if current is None:
+        return False
     desired = merge_into_config(current, servers)
     if current == desired:
         return True
@@ -231,3 +256,24 @@ def sync_config_file(
             encoding="utf-8",
         )
     return True
+
+
+def _load_existing_config(path: Path) -> dict[str, Any] | None:
+    """Lee la config actual; ``None`` si existe pero no es JSON valido.
+
+    Args:
+        path: Ruta del archivo de configuracion.
+
+    Returns:
+        Config parseada (``{}`` si no existe) o ``None`` si es ilegible.
+    """
+    if not path.is_file():
+        return {}
+    try:
+        return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "mcp_opencode: %s ilegible (%s); conservo sin tocar. "
+            "WHERE: sync_config_file", path, exc,
+        )
+        return None

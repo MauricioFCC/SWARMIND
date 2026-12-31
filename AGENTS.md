@@ -21,6 +21,7 @@ ARQ: hexagonal + DI | KISS | DRY | type hints | pathlib
 SEG: 0 secrets | validate input | mask logs | parametriza SQL
 DOC: docstrings ES OBLIGATORIAS | 0 funciones sin docstring
 TST: core >=80% | pre-commit gates | 0 except silenciosos
+CPL: Compila al final | escribe codigo+tests completos y compila una vez al cerrar la unidad de trabajo | prohibido compilar por paso
 CMT: conventional commit type(scope): descripcion
 TKN: Cache-Shape | Structured Compact | Failure-Spend
 AGR: Guardrails | layers | type hints | tamano | imports prohibidos
@@ -28,6 +29,41 @@ UPG: Upgrade Continuo | ultimas versiones estables | investigar antes
 FRS: Frontier Research | web research SIEMPRE antes de resolver
 VER: Verificacion autonoma | SIEMPRE ejecuta el check y muestra evidencia
 ```
+
+## Principios de simplicidad (SMP, siempre activos)
+
+> Destilados de `RuscaDB/docs/research/frontier-2026-11-30-write-path-2.md`
+> (research de SPEC-0211/0212: prepared, HNSW por lotes, Arrow, spill JSONL).
+> Aplican a cualquier feature del harness, no solo al motor.
+
+```
+SMP1 : opcion mas simple que cumple el AC | H1 antes que H2/H3 | complejidad extra exige medicion
+SMP2 : una unidad por lote | 1 reserva + 1 build de indice + 1 transaccion + 1 commit | nunca fsync por fila
+SMP3 : no cambiar la asintota sin medir | O(n log n) con menos constantes antes que paralelismo | benchmark o nada
+SMP4 : validar antes de mutar | dimensiones/esquema/tipos primero | cero filas parciales
+SMP5 : atomicidad por defecto | lote = transaccion con rollback completo | prohibido "insertar y reparar"
+SMP6 : memoria acotada por diseno | streaming O(chunk) | nunca cargar el archivo entero
+SMP7 : equivalencia con el camino simple | lote == inserciones individuales | test de equivalencia obligatorio
+SMP8 : estado con un solo dueno | handle/sesion explicita | un modulo stateless no inventa sesion
+SMP9 : una convencion por borde | reutilizar formato/API existente | no crear un segundo protocolo
+SMP10: lo no viable se documenta | WASM prepared, AST completo, Arrow Flight | "no aplicado" con motivo
+```
+
+## Alcance de esta sesión: SWARMIND-only
+
+Esta sesión trabaja **solo** sobre SWARMIND. Los demás proyectos del DEV-SPACE
+(RuscaDB, core-quant-engine, Misellium, Historia Clínica...) son **solo
+lectura**: se pueden leer, citar y consultar, pero no se modifican desde aquí.
+
+- Código, tests, docs, commits y `python scripts/publish.py` → solo en SWARMIND.
+- Si otro proyecto necesita una mejora, el entregable es una **spec** (y el
+  research si aplica) escrita en la carpeta de ese proyecto (`specs/`,
+  `docs/research/`). Ahí termina esta sesión: no se implementa en ese repo.
+- Prohibido desde aquí: editar código ajeno, commitear o pushear en otro repo,
+  ni revertir cambios de otra sesión. Los commits de otros repos los decide su
+  dueño.
+- Los gates (`scripts/xtask.py`, pytest, ruff...) y la propagación global
+  (`publish.py`) aplican solo a SWARMIND.
 
 ## Verificación autónoma obligatoria (VER)
 
@@ -45,37 +81,65 @@ nunca afirma, verifica**. Al completar cualquier cambio:
 5. **Checks de código**: tras tocar `harness/`, ejecuta los tests del módulo
    afectado (p. ej. `pytest harness/tests/test_<modulo>.py -q`) + ruff.
 
+## Compilación diferida (CPL — obligatoria en lenguajes compilados)
+
+Durante la fase de escritura NO se compila por archivo ni por paso: se
+escriben el código y los tests en su totalidad y se compila **una sola vez**
+al cerrar la unidad de trabajo (tarea/crate/PR). Al compilar, comando
+acotado: `cargo check -p <crate>` → `cargo clippy -p <crate> -- -D warnings`
+→ `cargo test -p <crate>`; nunca `build` ni `--all-features` de rutina.
+
+Por qué: cada compilación intermedia es un round-trip agéntico; en Rust el
+coste de compilación domina y los errores del compilador al final son una
+cola de trabajo, no un desastre (evidencia: migración Bun 2026,
+`docs/research/frontier-2026-12-22-compile-last-agents.md`).
+
+Excepciones:
+
+- Fase de corrección: un error a la vez, `cargo check` tras cada fix;
+  prohibido corregir en lote y recompilar una sola vez.
+- Lotes masivos/migraciones: escribir todo sin compilar, luego check por
+  crate con gates automatizables (escalera de fases).
+- Python y lenguajes interpretados: no compilan; el análogo es correr
+  tests/lint al final de la unidad (ya lo exigen TST/VER).
+
+## Revisión ciega antes de pedir revisión (política)
+
+Un agente **no** pide revisión con la conversación del autor: quien revisa con
+todo el contexto hereda los mismos puntos ciegos (EGM). El paquete se genera
+con gates deterministas y solo entonces se envía:
+
+```bash
+git diff | python scripts/blind_review.py --spec docs/specs/<feature>.md --git-diff
+```
+
+- **Exit 0** = paquete aprobado; **exit 1** = bloqueado (secretos, rutas
+  personales, diff truncado o alcance excesivo). Un paquete bloqueado no se
+  revisa: primero se limpia el diff.
+- El autor no aprueba su propio diff (maker-checker / Binnacle).
+- Los checks deterministas van antes que cualquier juez de modelo.
+- El fan-out de subagentes se justifica por tarea: un equipo de agentes puede
+  consumir ~7× los tokens de una sesión; el coste se paga con resultado.
+
 ## Ciclo Frontera (petición explícita)
 
-Cuando el usuario pida algo como:
+Si el usuario pide «carga skills/agentes + **<tarea>**, research SOTA,
+`O(n²)→O(n)`, spec/SDD, TDD adversarial, docs», ejecuta el ciclo completo. Atajo:
+`/frontera <tarea>`. Procedimiento canónico (SSOT):
+`.opencode/skills/frontier-engineering/SKILL.md`.
 
-> "Carga skills, agentes, **<tarea explícita>**. Investigación web frontera,
-> estado del arte; papers, artículos, técnicas, arquitecturas óptimas,
-> algoritmos, complejidad O(n²)→O(n), fórmulas; spec (mejorar/reimplementar si
-> aplica), SDD, TDD adversarial mutante, actualiza Docs."
+| Fase | Gate |
+|---|---|
+| **Load** | manifest de skills/agentes/specs/memoria + IDP (auditar antes de reimplementar) |
+| **Research** | `docs/research/frontier-<fecha>-<tema>.md`; ≥3 hipótesis, URLs o `[UNVERIFIED]`, gap analysis |
+| **Design** | trade-offs, fórmulas y complejidad `O(·)` antes→después |
+| **Spec** | `docs/specs/` con ACs testeables; solo si `Δquality > 0 ∧ Δcost < 0` |
+| **TDD** | oráculo congelado, rojo→verde, PBT + mutantes; gates: ruff, vulture, arquitectura+ratchet, complejidad, ruff-ratchet, preview, pep649, skills |
+| **Docs** | CHANGELOG + roadmap + MEJORAS + ADR; commit en español y `python scripts/publish.py` |
 
-…se ejecuta el ciclo completo, no una respuesta superficial. Atajo en OpenCode:
-`/frontera <tarea explícita>`. Procedimiento canónico: skill
-`frontier-engineering` (`.opencode/skills/frontier-engineering/SKILL.md`).
+Cierre obligatorio: evidencia real (pytest, exit codes) y declaración honesta de
+lo no aplicado y por qué.
 
-Fases (en orden, sin saltar gates):
-
-1. **Load** — manifest de skills/agentes/specs/memoria; IDP: si existe, mejorar
-   y reimplementar solo con mejora medible (`Δquality > 0 ∧ Δcost < 0`).
-2. **Research SOTA** — web + papers; paper trail en
-   `docs/research/frontier-<fecha>-<tema>.md` con URLs leídas o `[UNVERIFIED]`;
-   ≥3 hipótesis comparadas.
-3. **Design** — arquitectura + trade-offs + fórmulas y complejidad `O(·)`
-   antes→después.
-4. **Spec/SDD** — spec nueva o diff con rationale; ACs testeables.
-5. **TDD adversarial mutante** — oráculo congelado, rojo→verde, PBT, mutantes;
-   el `O(n²)→O(n)` se **mide** (gate N/2N/4N + test de equivalencia).
-6. **Docs** — CHANGELOG + roadmap + MEJORAS + ADR; commit convencional en
-   español y `python scripts/publish.py`.
-
-Cierre obligatorio: gates verdes con evidencia real (pytest, ruff, vulture,
-arquitectura+ratchet, complejidad, ruff-ratchet, preview, pep649, skills) y
-declaración honesta de lo no aplicado y por qué.
 
 ## Catálogo de conocimiento (MEM — obligatorio)
 
@@ -137,6 +201,10 @@ práctica pero -17% examen al delegar), Anthropic 2026 (delegación <40% vs
 6. **Commits**: conventional commit en español (`feat(scope): mensaje`).
 7. **Push**: los ADR (docs/src/es/adr/) se versionan localmente pero NO se
    pushean (`.githooks/pre-push` lo bloquea — permite solo borrados).
+8. **Entrega por feature** (`FIC`/`DOM`/`HIT`/`OWN`/`DEC`): una feature se
+   trabaja con ficha en `docs/fdd/`, mapa de dominio vivo y dueño de archivo;
+   *integrado* solo lo marca una persona. Un bug puntual no necesita ficha
+   completa, pero tampoco se sale de la constitución (`FRC`).
 
 ## Referencias rápidas
 
@@ -145,4 +213,5 @@ práctica pero -17% examen al delegar), Anthropic 2026 (delegación <40% vs
 - Agentes: `.opencode/agents/` (26 agentes, `mode` declarado; flota del
   coordinator sincronizada por contrato en `test_opencode_runtime_contract.py`)
 - Registry de skills: `.opencode/skills/skills_registry.yaml`
+- Capa de entrega FDD: `docs/fdd/` (dominio, ficha, estado)
 - Principios completos: `.opencode/core/base_principles.md`

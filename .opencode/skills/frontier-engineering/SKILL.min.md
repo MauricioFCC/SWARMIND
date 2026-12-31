@@ -17,19 +17,21 @@ Atajo: `/frontera <tarea explícita>`.
 
 ## Fases (no saltar gates)
 
-1. **Load** — manifest de skills/agentes/specs/memoria; IDP: si existe, mejorar, no duplicar.
-2. **Research** — `docs/research/frontier-<fecha>-<tema>.md`; URLs leídas o `[UNVERIFIED]`; ≥3 hipótesis comparadas.
-3. **Design** — arquitectura + trade-offs + pseudocódigo con `O(·)` y fórmulas.
-4. **Spec/SDD** — spec nueva o diff + rationale; ACs testeables.
-5. **TDD adversarial** — rojo→verde, oráculo congelado, mutantes, gates verdes.
-6. **Docs** — CHANGELOG + roadmap + MEJORAS + ADR; `publish.py`.
+1. **Load** — detecta stack/lenguaje y convenciones (`AGENTS.md`, CI, docs, manifiestos); manifest de skills/agentes/specs/memoria; IDP.
+2. **Research** — `docs/research/frontier-<fecha>-<tema>.md` o docs del proyecto; URLs leídas o `[UNVERIFIED]`; ≥3 hipótesis comparadas.
+3. **Design** — arquitectura + trade-offs + invariantes; `O(·)`/fórmulas solo si aplica (algorítmico/numérico).
+4. **Spec/SDD** — spec/ADR/FDD o diff + rationale según convención del repo; ACs testeables.
+5. **TDD adversarial** — gates del stack y de AGENTS/CI; rojo→verde, oráculo congelado, mutantes si aplica; no corras gates de otro lenguaje.
+6. **Docs** — README/docs reales; CHANGELOG/roadmap/MEJORAS/ADR solo si existen; `publish.py`/CI/push si existe.
+
+Detalle de adaptación: `reference/project-adaptation.md`.
 
 ## Reglas duras
 
 - RSF/FRS: sin fuente no hay claim.
-- VER: el `O(n²)→O(n)` se mide (gate N/2N/4N) y se prueba contra el oráculo anterior.
+- VER: gates/evidencia real del stack; el `O(n²)→O(n)` se mide (N/2N/4N) y se prueba contra oráculo si aplica.
 - Si el test de equivalencia falla, auditar el oráculo **antes** que la implementación.
-- Alcance honesto: técnica no aplicable se documenta con motivo.
+- Alcance honesto: técnica o gate no aplicable se documenta con motivo.
 
 ## Checklist
 

@@ -330,27 +330,29 @@ def create_gateway(gateway_type: str, config: dict[str, Any] | None = None) -> M
         ValueError: If the gateway type is unknown.
     """
     config = config or {}
+    return _build_gateway(gateway_type, config)
 
+
+def _build_gateway(
+    gateway_type: str, config: dict[str, Any]
+) -> MessageGateway:
+    """Construye el gateway concreto segun tipo; ValueError si es desconocido."""
     if gateway_type == "cli":
         return CliGateway()
-
-    elif gateway_type == "slack":
+    if gateway_type == "slack":
         return SlackGateway(
             token=config.get("token", ""),
             channel=config.get("channel", "#dev"),
         )
-
-    elif gateway_type == "telegram":
+    if gateway_type == "telegram":
         return TelegramGateway(
             token=config.get("token", ""),
             chat_id=config.get("chat_id", ""),
         )
-
-    else:
-        raise ValueError(
-            f"Unknown gateway type '{gateway_type}'. "
-            f"Valid options: 'cli', 'slack', 'telegram'."
-        )
+    raise ValueError(
+        f"Unknown gateway type '{gateway_type}'. "
+        f"Valid options: 'cli', 'slack', 'telegram'."
+    )
 
 
 # ---------------------------------------------------------------------------

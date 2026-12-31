@@ -9,6 +9,7 @@ fanout_gate degrada voting/estrategia multi cuando el baseline >= 80%.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from harness.context.skill_composition import resolve_composition
 from harness.model_router.multi_provider_types import ExecutionResult
@@ -112,6 +113,31 @@ class _FakeRouter:
         )()
 
 
+def _record_strategy_feedback(
+    planner: Any,
+    strategy: Any,
+    count: int,
+    *,
+    prefix: str,
+    success: bool,
+    subtask_count: int = 1,
+    duration_ms: float = 50.0,
+) -> None:
+    """Registra feedback sintetico de una estrategia en el planner."""
+    from harness.orchestrator.adaptive_planner.models import PlanFeedback
+
+    for i in range(count):
+        planner.record_feedback(PlanFeedback(
+            session_id="s", task_hash=f"{prefix}{i}", task_type="implement",
+            strategy_used=strategy,
+            subtask_count=subtask_count, level_count=1,
+            success_count=1 if success else 0,
+            failure_count=0 if success else 1,
+            total_duration_ms=duration_ms,
+            success_rate=1.0 if success else 0.0,
+        ))
+
+
 class TestFanoutGateWiring:
     """Wiring 3: fanout_gate en executor (voting) y planner (estrategia)."""
 
@@ -139,39 +165,18 @@ class TestFanoutGateWiring:
         """
         from harness.failure_registry import FailureRegistry
         from harness.orchestrator import adaptive_planner as ap_pkg
-        from harness.orchestrator.adaptive_planner.core import (
-            AdaptivePlanner,
-            PlanStrategy,
-        )
-        from harness.orchestrator.adaptive_planner.models import PlanFeedback
+        from harness.orchestrator.adaptive_planner.core import AdaptivePlanner, PlanStrategy
 
-        # Registry aislado: el feedback con rate=0.0 dispara el drain de
-        # fallos; inyectarlo evita escribir en el db/failures.jsonl real.
         planner = AdaptivePlanner(
             failure_registry=FailureRegistry(path=tmp_path / "failures.jsonl"),
         )
-        for i in range(8):
-            planner.record_feedback(PlanFeedback(
-                session_id="s", task_hash=f"b{i}", task_type="implement",
-                strategy_used=PlanStrategy.SINGLE_AGENT,
-                subtask_count=1, level_count=1,
-                success_count=1, failure_count=0,
-                total_duration_ms=50.0, success_rate=1.0,
-            ))
-        for i in range(2):
-            planner.record_feedback(PlanFeedback(
-                session_id="s", task_hash=f"bf{i}", task_type="implement",
-                strategy_used=PlanStrategy.SINGLE_AGENT,
-                subtask_count=1, level_count=1,
-                success_count=0, failure_count=1,
-                total_duration_ms=50.0, success_rate=0.0,
-            ))
+        _record_strategy_feedback(planner, PlanStrategy.SINGLE_AGENT, 8, prefix="b", success=True)
+        _record_strategy_feedback(planner, PlanStrategy.SINGLE_AGENT, 2, prefix="bf", success=False)
         real_rate = planner._strategy_stats["single_agent"].avg_success_rate
         assert 0.79 <= real_rate <= 0.81
         monkeypatch.setattr(ap_pkg.core, "SINGLE_AGENT_THRESHOLD", real_rate)
         result = planner._degrade_if_strong(PlanStrategy.HYBRID)
         assert result is PlanStrategy.SINGLE_AGENT
-        # y el caso trivial: SINGLE se mantiene SINGLE
         assert planner._degrade_if_strong(PlanStrategy.SINGLE_AGENT) is PlanStrategy.SINGLE_AGENT
 
     def test_vote_on_task_without_probe_unchanged(self) -> None:
@@ -187,31 +192,16 @@ class TestFanoutGateWiring:
 
     def test_planner_degrades_strong_multi(self) -> None:
         """Planner: baseline SINGLE >= 0.8 degrada la multi a SINGLE_AGENT."""
-        from harness.orchestrator.adaptive_planner.core import (
-            AdaptivePlanner,
-            PlanStrategy,
-        )
-        from harness.orchestrator.adaptive_planner.models import PlanFeedback
+        from harness.orchestrator.adaptive_planner.core import AdaptivePlanner, PlanStrategy
 
         planner = AdaptivePlanner()
         # Baseline single-agent fuerte (probe con exito) + multi con exito:
         # el gate compara contra el BASELINE single (no contra el multi).
-        for i in range(10):
-            planner.record_feedback(PlanFeedback(
-                session_id="s", task_hash=f"h{i}", task_type="implement",
-                strategy_used=PlanStrategy.SINGLE_AGENT,
-                subtask_count=1, level_count=1,
-                success_count=1, failure_count=0,
-                total_duration_ms=50.0, success_rate=1.0,
-            ))
-        for i in range(10):
-            planner.record_feedback(PlanFeedback(
-                session_id="s", task_hash=f"m{i}", task_type="implement",
-                strategy_used=PlanStrategy.HYBRID,
-                subtask_count=2, level_count=1,
-                success_count=1, failure_count=0,
-                total_duration_ms=100.0, success_rate=1.0,
-            ))
+        _record_strategy_feedback(planner, PlanStrategy.SINGLE_AGENT, 10, prefix="h", success=True)
+        _record_strategy_feedback(
+            planner, PlanStrategy.HYBRID, 10, prefix="m", success=True,
+            subtask_count=2, duration_ms=100.0,
+        )
         strategy = planner.choose_strategy(
             "implementa el modulo completo con arquitectura", task_type="implement"
         )

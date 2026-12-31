@@ -28,11 +28,12 @@ Diseno:
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from harness.common import env_float, env_int
 from harness.evolve_loop.skill_utility import SkillUtility, SkillUtilityTracker
 
 logger = logging.getLogger(__name__)
@@ -53,44 +54,8 @@ DEFAULT_MAX_ACTIVE = 50
 DriftDecision = Literal["keep", "retire", "protect"]
 
 
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("library_drift: %s=%r no es entero; uso %s", name, raw, default)
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    """Lee un flotante de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable de entorno.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Flotante leido o ``default``; nunca lanza.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        logger.warning("library_drift: %s=%r no es flotante; uso %s", name, raw, default)
-        return default
+_env_int = partial(env_int, source="library_drift", log=logger)
+_env_float = partial(env_float, source="library_drift", log=logger)
 
 
 def _net_utility(util: SkillUtility) -> float:
@@ -241,12 +206,7 @@ class LibraryDriftManager:
             used: ``True`` si el skill fue efectivamente recuperado/invocado.
         """
         try:
-            if used:
-                self._tracker.mark_retrieval(skill_name)
-            if success:
-                self._tracker.mark_helpful(skill_name)
-            else:
-                self._tracker.mark_hurt(skill_name)
+            self._apply_outcome(skill_name, success=success, used=used)
         except OSError as exc:
             logger.warning(
                 "library_drift: WHAT: no se pudo registrar el outcome de '%s': %s. "
@@ -255,6 +215,21 @@ class LibraryDriftManager:
                 skill_name,
                 exc,
             )
+
+    def _apply_outcome(self, skill_name: str, *, success: bool, used: bool) -> None:
+        """Marca recuperacion y resultado del skill en el tracker.
+
+        Args:
+            skill_name: Nombre del skill.
+            success: True si la trayectoria fue correcta.
+            used: True si el skill fue recuperado/invocado.
+        """
+        if used:
+            self._tracker.mark_retrieval(skill_name)
+        if success:
+            self._tracker.mark_helpful(skill_name)
+        else:
+            self._tracker.mark_hurt(skill_name)
 
     # -- Evaluacion --------------------------------------------------------
 
@@ -275,37 +250,39 @@ class LibraryDriftManager:
         util = self._tracker.get(skill_name)
         trials = util.retrievals
         net = _net_utility(util)
+        decision, reason = self._decide(trials, net)
+        return DriftVerdict(
+            name=skill_name, trials=trials, net_utility=net,
+            decision=decision, reason=reason,
+        )
+
+    def _decide(self, trials: int, net: float) -> tuple[DriftDecision, str]:
+        """Decide la accion de drift y su motivo legible.
+        Args:
+            trials: Trials de evidencia observados.
+            net: Utilidad neta normalizada.
+        Returns:
+            Tupla ``(decision, reason)``.
+        """
         if trials < self._policy.min_trials:
-            return DriftVerdict(
-                name=skill_name,
-                trials=trials,
-                net_utility=net,
-                decision="protect",
-                reason=(
+            return (
+                "protect",
+                (
                     f"trials={trials} < N_min={self._policy.min_trials}: "
                     "no se retira antes de acumular evidencia (evita el dano)"
                 ),
             )
         if net < -self._policy.tau:
-            return DriftVerdict(
-                name=skill_name,
-                trials=trials,
-                net_utility=net,
-                decision="retire",
-                reason=(
+            return (
+                "retire",
+                (
                     f"net={net:.3f} < -tau={-self._policy.tau:.3f}: "
                     "utilidad neta negativa con evidencia suficiente"
                 ),
             )
-        return DriftVerdict(
-            name=skill_name,
-            trials=trials,
-            net_utility=net,
-            decision="keep",
-            reason=(
-                f"net={net:.3f} >= -tau={-self._policy.tau:.3f}: "
-                "utilidad neta dentro del margen"
-            ),
+        return "keep", (
+            f"net={net:.3f} >= -tau={-self._policy.tau:.3f}: "
+            "utilidad neta dentro del margen"
         )
 
     # -- Barrido y cap activo ---------------------------------------------

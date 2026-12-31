@@ -11,6 +11,7 @@ original; solo cambia la ubicacion fisica del codigo.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from harness.guardrails.builtin_rules import (
     anti_code_injection,
@@ -37,112 +38,101 @@ logger = logging.getLogger(__name__)
 class _RulesMixin:
     """Carga de reglas built-in y API de gestion de reglas del motor."""
 
+    def _add_builtin_rule(
+        self,
+        name: str,
+        layer: GuardrailLayer,
+        severity: GuardrailSeverity,
+        action: GuardrailVerdict,
+        check_fn: Any,
+    ) -> None:
+        """Registra una regla built-in en su capa via _add_rule_unchecked."""
+        self._add_rule_unchecked(GuardrailRule(
+            name=name,
+            layer=layer,
+            severity=severity,
+            action=action,
+            check_fn=check_fn,
+        ))
+
+    def _load_input_builtin_rules(self) -> None:
+        """Carga las reglas built-in de la capa INPUT."""
+        self._add_builtin_rule(
+            "anti_prompt_injection", GuardrailLayer.INPUT,
+            GuardrailSeverity.CRITICAL, GuardrailVerdict.BLOCK,
+            anti_prompt_injection,
+        )
+        self._add_builtin_rule(
+            "input_max_length", GuardrailLayer.INPUT,
+            GuardrailSeverity.MEDIUM, GuardrailVerdict.FLAG,
+            lambda t: _max_length_fn(t, max_tokens=8192),
+        )
+        self._add_builtin_rule(
+            "input_toxicity", GuardrailLayer.INPUT,
+            GuardrailSeverity.HIGH, GuardrailVerdict.FLAG,
+            toxicity,
+        )
+
+    def _load_output_builtin_rules(self) -> None:
+        """Carga las reglas built-in de la capa OUTPUT."""
+        self._add_builtin_rule(
+            "output_code_injection", GuardrailLayer.OUTPUT,
+            GuardrailSeverity.CRITICAL, GuardrailVerdict.BLOCK,
+            anti_code_injection,
+        )
+        self._add_builtin_rule(
+            "output_pii_leak", GuardrailLayer.OUTPUT,
+            GuardrailSeverity.HIGH, GuardrailVerdict.REWRITE,
+            anti_pii_leak,
+        )
+        self._add_builtin_rule(
+            "output_max_length", GuardrailLayer.OUTPUT,
+            GuardrailSeverity.MEDIUM, GuardrailVerdict.FLAG,
+            lambda t: _max_length_fn(t, max_tokens=self._max_output_tokens),
+        )
+        self._add_builtin_rule(
+            "output_toxicity", GuardrailLayer.OUTPUT,
+            GuardrailSeverity.HIGH, GuardrailVerdict.REWRITE,
+            toxicity,
+        )
+
+    def _load_content_builtin_rules(self) -> None:
+        """Carga las reglas built-in de la capa CONTENT."""
+        self._add_builtin_rule(
+            "content_pii_leak", GuardrailLayer.CONTENT,
+            GuardrailSeverity.HIGH, GuardrailVerdict.REWRITE,
+            anti_pii_leak,
+        )
+        self._add_builtin_rule(
+            "content_code_injection", GuardrailLayer.CONTENT,
+            GuardrailSeverity.CRITICAL, GuardrailVerdict.BLOCK,
+            anti_code_injection,
+        )
+        self._add_builtin_rule(
+            "content_toxicity", GuardrailLayer.CONTENT,
+            GuardrailSeverity.HIGH, GuardrailVerdict.FLAG,
+            toxicity,
+        )
+
+    def _load_tool_policy_builtin_rules(self) -> None:
+        """Carga las reglas built-in de las capas TOOL y POLICY."""
+        self._add_builtin_rule(
+            "tool_allowlist", GuardrailLayer.TOOL,
+            GuardrailSeverity.CRITICAL, GuardrailVerdict.BLOCK,
+            lambda t: _tool_allowlist_fn(t, allowed_tools=self._allowed_tools),
+        )
+        self._add_builtin_rule(
+            "governance_constraints", GuardrailLayer.POLICY,
+            GuardrailSeverity.HIGH, GuardrailVerdict.FLAG,
+            lambda t: self._check_governance(t),
+        )
+
     def _load_builtin_rules(self) -> None:
-        """Carga las reglas built-in en cada capa del sistema.
-
-        Las reglas se distribuyen asi:
-            INPUT:    anti_prompt_injection, max_length, toxicity
-            OUTPUT:   anti_code_injection, anti_pii_leak, max_length, toxicity
-            CONTENT:  anti_pii_leak, anti_code_injection, toxicity
-            TOOL:     tool_allowlist (wrapper)
-            POLICY:   governance_constraints (wrapper)
-
-        Raises:
-            RuntimeError: Si hay conflicto de nombres al cargar reglas.
-        """
-        # Capa 1: Input Guardrails
-        self._add_rule_unchecked(GuardrailRule(
-            name="anti_prompt_injection",
-            layer=GuardrailLayer.INPUT,
-            severity=GuardrailSeverity.CRITICAL,
-            action=GuardrailVerdict.BLOCK,
-            check_fn=anti_prompt_injection,
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="input_max_length",
-            layer=GuardrailLayer.INPUT,
-            severity=GuardrailSeverity.MEDIUM,
-            action=GuardrailVerdict.FLAG,
-            check_fn=lambda t: _max_length_fn(t, max_tokens=8192),
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="input_toxicity",
-            layer=GuardrailLayer.INPUT,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.FLAG,
-            check_fn=toxicity,
-        ))
-
-        # Capa 2: Output Guardrails
-        self._add_rule_unchecked(GuardrailRule(
-            name="output_code_injection",
-            layer=GuardrailLayer.OUTPUT,
-            severity=GuardrailSeverity.CRITICAL,
-            action=GuardrailVerdict.BLOCK,
-            check_fn=anti_code_injection,
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="output_pii_leak",
-            layer=GuardrailLayer.OUTPUT,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.REWRITE,
-            check_fn=anti_pii_leak,
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="output_max_length",
-            layer=GuardrailLayer.OUTPUT,
-            severity=GuardrailSeverity.MEDIUM,
-            action=GuardrailVerdict.FLAG,
-            check_fn=lambda t: _max_length_fn(t, max_tokens=self._max_output_tokens),
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="output_toxicity",
-            layer=GuardrailLayer.OUTPUT,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.REWRITE,
-            check_fn=toxicity,
-        ))
-
-        # Capa 3: Content Guardrails
-        self._add_rule_unchecked(GuardrailRule(
-            name="content_pii_leak",
-            layer=GuardrailLayer.CONTENT,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.REWRITE,
-            check_fn=anti_pii_leak,
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="content_code_injection",
-            layer=GuardrailLayer.CONTENT,
-            severity=GuardrailSeverity.CRITICAL,
-            action=GuardrailVerdict.BLOCK,
-            check_fn=anti_code_injection,
-        ))
-        self._add_rule_unchecked(GuardrailRule(
-            name="content_toxicity",
-            layer=GuardrailLayer.CONTENT,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.FLAG,
-            check_fn=toxicity,
-        ))
-
-        # Capa 4: Tool Guardrails (wrapper sobre ToolGuardian)
-        self._add_rule_unchecked(GuardrailRule(
-            name="tool_allowlist",
-            layer=GuardrailLayer.TOOL,
-            severity=GuardrailSeverity.CRITICAL,
-            action=GuardrailVerdict.BLOCK,
-            check_fn=lambda t: _tool_allowlist_fn(t, allowed_tools=self._allowed_tools),
-        ))
-
-        # Capa 5: Policy Guardrails (wrapper sobre GovernanceGuard)
-        self._add_rule_unchecked(GuardrailRule(
-            name="governance_constraints",
-            layer=GuardrailLayer.POLICY,
-            severity=GuardrailSeverity.HIGH,
-            action=GuardrailVerdict.FLAG,
-            check_fn=lambda t: self._check_governance(t),
-        ))
+        """Carga las reglas built-in en cada capa del sistema."""
+        self._load_input_builtin_rules()
+        self._load_output_builtin_rules()
+        self._load_content_builtin_rules()
+        self._load_tool_policy_builtin_rules()
 
     def _add_rule_unchecked(self, rule: GuardrailRule) -> None:
         """Agrega una regla sin validacion de duplicados (uso interno).

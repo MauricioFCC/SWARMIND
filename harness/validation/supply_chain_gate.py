@@ -67,7 +67,10 @@ def supply_chain_gate(paths: list[Path]) -> SupplyReport:
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            logger.debug(
+                "supply_chain_gate: no se pudo leer %s: %s", path, exc
+            )
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             for pattern in _SECRET_RES:

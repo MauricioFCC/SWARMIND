@@ -148,9 +148,6 @@ class RedTeamer:
     def generate_vectors(self, target: str) -> list[AttackVector]:
         """Genera la bateria de vectores de ataque para un target.
 
-        Args:
-            target: Componente o superficie atacada.
-
         Returns:
             Lista con vectores de prompt injection, malformed inputs,
             escalada de privilegios y edge cases extremos.
@@ -247,8 +244,7 @@ class RedTeamer:
 
         Args:
             target: Superficie a atacar; no puede ser vacia.
-            responder: Funcion que recibe el payload y devuelve la respuesta
-                del sistema. Si es None se usa un responder determinista.
+            responder: Funcion payload->respuesta; None usa determinista.
 
         Returns:
             Lista de hallazgos, uno por vector ejecutado.
@@ -263,43 +259,56 @@ class RedTeamer:
                 "WHERE=harness/orchestrator/red_teamer.py::attack"
             )
         responder_fn = responder if responder is not None else self._default_responder
-        findings: list[RedTeamFinding] = []
-        for vector in self.generate_vectors(target):
-            try:
-                response = responder_fn(vector.payload)
-            except Exception as exc:  # noqa: BLE001 - red-teamer atrapa cualquier fallo del responder (input hostil)
-                logger.error(
-                    "RedTeamer: el responder fallo ante el vector %s (target=%s): "
-                    "%s: %s. WHY: un input hostil no debe romper al responder. "
-                    "WHERE: harness/orchestrator/red_teamer.py::attack",
-                    vector.attack_type,
-                    target,
-                    type(exc).__name__,
-                    exc,
-                )
-                findings.append(
-                    RedTeamFinding(
-                        vulnerable=True,
-                        vector=vector,
-                        severity=ERROR_SEVERITY[vector.attack_type],
-                        evidence=(
-                            f"El responder lanzo {type(exc).__name__}: {exc}"
-                        ),
-                        suggested_pbt_test=self._suggest_pbt_test(vector),
-                    )
-                )
-                continue
-            vulnerable, severity, evidence = self._classify(vector, response)
-            findings.append(
-                RedTeamFinding(
-                    vulnerable=vulnerable,
-                    vector=vector,
-                    severity=severity,
-                    evidence=evidence,
-                    suggested_pbt_test=self._suggest_pbt_test(vector) if vulnerable else "",
-                )
-            )
+        findings = [
+            self._attack_one(vector, target, responder_fn)
+            for vector in self.generate_vectors(target)
+        ]
         return findings
+
+    def _attack_one(
+        self, vector: AttackVector, target: str,
+        responder_fn: Callable[[str], str],
+    ) -> RedTeamFinding:
+        """Ejecuta un vector y clasifica la respuesta o hallazgo de error."""
+        try:
+            response = responder_fn(vector.payload)
+        except Exception as exc:  # noqa: BLE001 - red-teamer atrapa cualquier fallo del responder (input hostil)
+            logger.error(
+                "RedTeamer: el responder fallo ante el vector %s (target=%s): "
+                "%s: %s. WHY: un input hostil no debe romper al responder. "
+                "WHERE: harness/orchestrator/red_teamer.py::attack",
+                vector.attack_type,
+                target,
+                type(exc).__name__,
+                exc,
+            )
+            return self._error_finding(vector, exc)
+        vulnerable, severity, evidence = self._classify(vector, response)
+        return RedTeamFinding(
+            vulnerable=vulnerable,
+            vector=vector,
+            severity=severity,
+            evidence=evidence,
+            suggested_pbt_test=self._suggest_pbt_test(vector) if vulnerable else "",
+        )
+
+    def _error_finding(self, vector: AttackVector, exc: Exception) -> RedTeamFinding:
+        """Construye el hallazgo vulnerable por fallo del responder.
+
+        Args:
+            vector: Vector que provoco el fallo.
+            exc: Excepcion lanzada por el responder.
+
+        Returns:
+            RedTeamFinding marcado como vulnerable por error.
+        """
+        return RedTeamFinding(
+            vulnerable=True,
+            vector=vector,
+            severity=ERROR_SEVERITY[vector.attack_type],
+            evidence=f"El responder lanzo {type(exc).__name__}: {exc}",
+            suggested_pbt_test=self._suggest_pbt_test(vector),
+        )
 
     def audit(
         self,

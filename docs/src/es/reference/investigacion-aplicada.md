@@ -1,5 +1,7 @@
 # Investigación Aplicada — Swarmind 2026
 
+> Nota de vigencia (2026-12-23): resumen de tecnicas aplicadas; metricas y backend actualizados al estado vigente.
+
 Técnicas frontera 2026 investigadas e implementadas en el sistema multi-agente.
 
 ## Creative AI (ReDNA pipeline)
@@ -53,11 +55,9 @@ Grafo local-first (NetworkX + JSON) que conecta: skills con agentes, decisiones 
 | Agent Boundaries | Builder no deploya, Guardian no bypass, Evolve no modifica prompts |
 | Runtime Security | Comandos peligrosos (rm -rf), SSRF a metadata endpoints |
 
-## Persistent Memory
-**Inspiración:** Engram (ASDT project)
-**Implementación:** `harness/memory_rag/persistent_memory.py`
-
-Memoria cross-session en JSON local. Métodos: store(), recall(), get_session(), get_agent_memory().
+> Nota (11.137): `persistent_memory.py` y `strategic_memory.py` (stores JSON
+> locales sin uso en produccion) fueron retirados; la memoria central RuscaDB
+> con `knowledge_catalog`, `memory_heat` y `dreaming` es la SSOT.
 
 ## Epic Mode
 **Inspiración:** Traycer Epic mode
@@ -154,17 +154,6 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 | Communication Protocols | Protocolos de comunicacion formalizados entre unidades organizacionales |
 | Performance Feedback | Retroalimentacion de desempeno organizacional con metricas de eficiencia |
 
-## Learned Adaptive Memory (arXiv:2607.13591)
-**Paper:** arXiv:2607.13591 (Learned Adaptive Memory for LLM Agents, 2026)
-**Implementacion:** `harness/memory_rag/strategic_memory.py` (integrado con SF-AMS)
-
-| Capacidad | Descripcion |
-|-----------|-------------|
-| Adaptive Retention | Retencion adaptativa basada en relevancia aprendida en lugar de heuristicas fijas |
-| Memory Consolidation | Consolidacion de recuerdos dispersos en representaciones compactas |
-| Forgetting Curve | Curva de olvido modelada dinamicamente segun patrones de acceso |
-| Context-Aware Recall | Recuperacion contextual que prioriza memorias segun la tarea actual |
-
 ## AgentCostController
 **Implementación:** `harness/orchestrator/agent_cost_controller.py`
 
@@ -210,25 +199,23 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 
 | Backend | Estado |
 |---------|--------|
-| LanceDB | Producción (implementación completa) |
-| Chroma | Soporte experimental |
-| Qdrant | Soporte experimental |
+| RuscaDB | Producción local-first (backend unico del runtime) |
+| SQLite-vec | Soporte edge/offline |
+| Adaptador legacy | Importacion/migracion de formato antiguo |
 
-**API unificada:** create_collection, add, search, delete, list_tables, clear — independientemente del backend subyacente.
+**API unificada:** create_collection, add, search, delete, list_tables, clear sobre RuscaDB.
 
 ## Metricas del Sistema
 
 | Componente | Test | Estado |
 |-----------|------|--------|
-| Tests totales | 3,350+ | ✅ |
-| Skills | 30 (100% SKILL.md + SKILL.min.md) | ✅ |
-| Agentes | 20 (100% perfiles) | ✅ |
-| Proyectos | 6 activos | ✅ |
-| Modulos Orchestrator | 142 | ✅ |
-| Modulos Memory/RAG | 109 | ✅ |
-| GPU | RTX 4060 8GB (6x search, 3.2x embedding) | ✅ |
+| Tests totales | 8.8k+ en la suite local | ✅ |
+| Skills | 50 (100% SKILL.md + SKILL.min.md) | ✅ |
+| Agentes | 26 (100% perfiles) | ✅ |
+| Modulos publicos documentados | 694 (API generada) | ✅ |
+| GPU | NVIDIA CUDA opcional | ✅ |
 | Token savings | -51% capsulas, -40% structured output | ✅ |
-| Vector stores | 3 (LanceDB, Chroma, Qdrant) | ✅ |
+| Memoria | RuscaDB local-first + SQLite-vec + federacion | ✅ |
 | Observabilidad | OpenTelemetry (trazas, metricas, OTLP) | ✅ |
 | Benchmarks | AgentBenchmark (4 metricas) | ✅ |
 | Papers implementados | 15 (Gap Analysis 2026) | ✅ |
@@ -238,12 +225,6 @@ Keywords largas tienen más peso que cortas (evita falsos positivos). Dos nivele
 **Implementacion:** harness/orchestrator/tool_guardian.py (50 tests)
 
 Seguridad declarativa para interacciones agente-herramienta con 4-stage progressive characterization pipeline. Alcanza 88% accuracy en deteccion de comportamiento malicioso.
-
-## StrategicMemory
-**Paper:** arXiv:2607.22562 (SF-AMS)
-**Implementacion:** harness/memory_rag/strategic_memory.py (38 tests)
-
-Memoria con forget estrategico basado en utilidad. +9.65 F1 en multi-hop reasoning. Reemplaza decaimiento heuristico por scoring compuesto (importancia 40%, acceso 30%, entidades 20%, tags 10%).
 
 ## RiskAnalyzer
 **Framework:** CRO Forum 2026 � Emerging Risks Initiative

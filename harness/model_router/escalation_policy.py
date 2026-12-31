@@ -163,14 +163,45 @@ def decide(
     """
     verdict = verify_structural(output, expect_json=expect_json)
     if verdict.ok:
-        confidence = parse_confidence(output)
-        if confidence is None or confidence >= confidence_threshold:
-            return EscalationDecision(
-                "accept", None, verdict,
-                f"salida valida ({verdict.verifier})"
-                + ("" if confidence is None else f", confianza {confidence:.2f}"),
-            )
+        accepted = _accept_if_confident(verdict, output, confidence_threshold)
+        if accepted is not None:
+            return accepted
+    return _escalation_for(tier, verdict)
 
+
+def _accept_if_confident(
+    verdict: Verdict, output: str, confidence_threshold: float
+) -> EscalationDecision | None:
+    """Devuelve aceptación si la confianza verbalizada alcanza el umbral.
+
+    Args:
+        verdict: Verificador estructural ya aprobado.
+        output: Texto generado.
+        confidence_threshold: Umbral de confianza verbalizada.
+
+    Returns:
+        EscalationDecision de aceptación, o None si hay que escalar.
+    """
+    confidence = parse_confidence(output)
+    if confidence is not None and confidence < confidence_threshold:
+        return None
+    return EscalationDecision(
+        "accept", None, verdict,
+        f"salida valida ({verdict.verifier})"
+        + ("" if confidence is None else f", confianza {confidence:.2f}"),
+    )
+
+
+def _escalation_for(tier: str, verdict: Verdict) -> EscalationDecision:
+    """Construye la decisión de escalar dentro de la flota o a cloud.
+
+    Args:
+        tier: Tier que produjo la salida.
+        verdict: Verificador estructural aplicado.
+
+    Returns:
+        EscalationDecision con acción "escalate" o "cloud".
+    """
     reason = (
         f"salida invalida ({verdict.detail})" if not verdict.ok
         else "confianza verbalizada baja"

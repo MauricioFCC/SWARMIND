@@ -48,6 +48,35 @@ def register_layer_evals(layer: str, *evals: Callable[[], list[EvalResult]]) -> 
     )
 
 
+def _run_single_eval(
+    layer: str, eval_fn: Callable[[], list[EvalResult]]
+) -> list[EvalResult]:
+    """Ejecuta una funcion de evaluacion y normaliza su resultado.
+
+    Args:
+        layer: Capa a la que pertenece la evaluacion.
+        eval_fn: Funcion de evaluacion registrada.
+
+    Returns:
+        Lista de EvalResult (vacia si falla o retorna tipo invalido).
+    """
+    try:
+        partial = eval_fn()
+        if isinstance(partial, list):
+            return partial
+        logger.warning(
+            "[EvalFactory] Funcion '%s' retorno tipo %s, se esperaba list[EvalResult]. "
+            "WHERE: run_layer() | WHAT: tipo de retorno inesperado.",
+            getattr(eval_fn, "__name__", "?"), type(partial).__name__)
+        return []
+    except Exception:
+        logger.exception(
+            "[EvalFactory] Error ejecutando evaluacion para capa '%s' en funcion '%s'. "
+            "WHERE: run_layer() | WHAT: fallo durante evaluacion | WHY: excepcion.",
+            layer, getattr(eval_fn, "__name__", "?"))
+        return []
+
+
 def run_layer(layer: str) -> list[EvalResult]:
     """Ejecuta todas las evaluaciones registradas para una capa especifica.
 
@@ -67,26 +96,9 @@ def run_layer(layer: str) -> list[EvalResult]:
             "Use register_layer_evals() o builtin_evals para registrarlas. "
             "WHERE: run_layer()"
         )
-
     results: list[EvalResult] = []
     for eval_fn in evals:
-        try:
-            partial = eval_fn()
-            if isinstance(partial, list):
-                results.extend(partial)
-            else:
-                logger.warning(
-                    "[EvalFactory] Funcion '%s' retorno tipo %s, se esperaba list[EvalResult]. "
-                    "WHERE: run_layer() | WHAT: tipo de retorno inesperado.",
-                    getattr(eval_fn, "__name__", "?"), type(partial).__name__,
-                )
-        except Exception:
-            logger.exception(
-                "[EvalFactory] Error ejecutando evaluacion para capa '%s' en funcion '%s'. "
-                "WHERE: run_layer() | WHAT: fallo durante evaluacion | WHY: excepcion.",
-                layer, getattr(eval_fn, "__name__", "?"),
-            )
-
+        results.extend(_run_single_eval(layer, eval_fn))
     return results
 
 

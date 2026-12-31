@@ -188,53 +188,35 @@ class FailurePredictor:
         Raises:
             ValueError: Si algun parametro numerico esta fuera de [0, 1].
         """
-        for nombre, valor in [("complexity", complexity), ("churn", churn), ("coverage", coverage)]:
-            if not (0.0 <= valor <= 1.0):
-                raise ValueError(
-                    f"[L1][FailurePredictor] Parametro '{nombre}'={valor} fuera de rango [0,1]. "
-                    f"WHY: invariante de normalizacion. "
-                    f"WHERE: predict(target={target})."
-                )
+        _validate_predict_params(target, complexity, churn, coverage)
+        penalidad, prob, detalles = self._compute_inputs(
+            target, complexity, churn, coverage
+        )
+        _log_prediction(target, prob)
+        return _build_risk_score(
+            target, prob, complexity, churn, penalidad, detalles, self._metadata.execution_id,
+        )
 
+    def _compute_inputs(
+        self, target: str, complexity: float, churn: float, coverage: float
+    ) -> tuple[float, float, dict[str, float]]:
+        """Calcula penalidad de cobertura, probabilidad y desglose.
+
+        Args:
+            target: Identificador del elemento a evaluar.
+            complexity: Complejidad normalizada [0, 1].
+            churn: Ratio de cambios recientes [0, 1].
+            coverage: Cobertura de codigo [0, 1].
+
+        Returns:
+            Tuple ``(penalidad_cobertura, prob, detalles)``.
+        """
         historial = self._historial.get(target)
         tasa_fallo_hist = historial.failure_rate if historial else 0.0
         penalidad_cobertura = 1.0 - coverage
-
-        prob = (
-            _PESO_HISTORIAL * tasa_fallo_hist
-            + _PESO_COMPLEJIDAD * complexity
-            + _PESO_CHURN * churn
-            + _PESO_COBERTURA * penalidad_cobertura
-        )
-        prob = max(0.0, min(1.0, prob))
-
-        detalles = {
-            "tasa_historial": tasa_fallo_hist,
-            "complejidad": complexity,
-            "churn": churn,
-            "cobertura": coverage,
-            "peso_historial": _PESO_HISTORIAL,
-            "peso_complejidad": _PESO_COMPLEJIDAD,
-            "peso_churn": _PESO_CHURN,
-            "peso_cobertura": _PESO_COBERTURA,
-        }
-
-        logger.info(
-            f"[L1][FailurePredictor] Prediccion completada: "
-            f"target={target}, prob={prob:.4f}, nivel={RiskScore(target=target, probability=prob).nivel}. "
-            f"WHY: resultado de analisis multi-factor. "
-            f"WHERE: predict."
-        )
-
-        return RiskScore(
-            target=target,
-            probability=prob,
-            complexity_score=complexity,
-            churn_score=churn,
-            coverage_penalty=penalidad_cobertura,
-            details=detalles,
-            execution_id=self._metadata.execution_id,
-        )
+        prob = _compute_probability(tasa_fallo_hist, complexity, churn, penalidad_cobertura)
+        detalles = _build_details(tasa_fallo_hist, complexity, churn, coverage)
+        return penalidad_cobertura, prob, detalles
 
     def predecir_lote(self, targets: list[tuple[str, float, float, float]]) -> list[RiskScore]:
         """Ejecuta prediccion en lote para multiples targets.
@@ -256,17 +238,139 @@ class FailurePredictor:
             )
         resultados: list[RiskScore] = []
         for target, comp, churn_val, cov in targets:
-            try:
-                riesgo = self.predict(target, comp, churn_val, cov)
-                resultados.append(riesgo)
-            except (ValueError, TypeError) as exc:
-                logger.error(
-                    f"[L1][FailurePredictor] Error en prediccion de lote para target={target}. "
-                    f"WHAT: {exc}. "
-                    f"WHY: fallo en calculo de riesgo. "
-                    f"WHERE: predecir_lote."
-                )
-                resultados.append(
-                    RiskScore(target=target, probability=0.5, details={"error": str(exc)})
-                )
+            resultados.append(self._predecir_unico(target, comp, churn_val, cov))
         return resultados
+
+    def _predecir_unico(
+        self, target: str, comp: float, churn_val: float, cov: float
+    ) -> RiskScore:
+        """Predice un target y degrada a riesgo neutro si falla.
+
+        Args:
+            target: Identificador del elemento a evaluar.
+            comp: Complejidad normalizada.
+            churn_val: Ratio de cambios recientes.
+            cov: Cobertura de codigo.
+
+        Returns:
+            ``RiskScore`` del target o uno neutro con detalle de error.
+        """
+        try:
+            return self.predict(target, comp, churn_val, cov)
+        except (ValueError, TypeError) as exc:
+            logger.error(
+                f"[L1][FailurePredictor] Error en prediccion de lote para target={target}. "
+                f"WHAT: {exc}. "
+                f"WHY: fallo en calculo de riesgo. "
+                f"WHERE: predecir_lote."
+            )
+            return RiskScore(target=target, probability=0.5, details={"error": str(exc)})
+
+
+def _validate_predict_params(
+    target: str, complexity: float, churn: float, coverage: float
+) -> None:
+    """Valida que los parametros numericos esten en [0, 1].
+
+    Args:
+        target: Identificador usado en el mensaje de error.
+        complexity: Complejidad normalizada.
+        churn: Ratio de cambios recientes.
+        coverage: Cobertura de codigo.
+
+    Raises:
+        ValueError: Si algun parametro queda fuera de [0, 1].
+    """
+    for nombre, valor in [("complexity", complexity), ("churn", churn), ("coverage", coverage)]:
+        if not (0.0 <= valor <= 1.0):
+            raise ValueError(
+                f"[L1][FailurePredictor] Parametro '{nombre}'={valor} fuera de rango [0,1]. "
+                f"WHY: invariante de normalizacion. "
+                f"WHERE: predict(target={target})."
+            )
+
+
+def _compute_probability(
+    tasa_fallo_hist: float, complexity: float, churn: float, penalidad_cobertura: float
+) -> float:
+    """Combina los factores ponderados y limita la probabilidad a [0, 1].
+
+    Args:
+        tasa_fallo_hist: Tasa de fallo historica.
+        complexity: Complejidad normalizada.
+        churn: Ratio de cambios recientes.
+        penalidad_cobertura: Penalizacion por baja cobertura.
+
+    Returns:
+        Probabilidad estimada en [0, 1].
+    """
+    prob = (
+        _PESO_HISTORIAL * tasa_fallo_hist
+        + _PESO_COMPLEJIDAD * complexity
+        + _PESO_CHURN * churn
+        + _PESO_COBERTURA * penalidad_cobertura
+    )
+    return max(0.0, min(1.0, prob))
+
+
+def _build_details(
+    tasa_fallo_hist: float, complexity: float, churn: float, coverage: float
+) -> dict[str, float]:
+    """Construye el desglose de factores del calculo de riesgo.
+
+    Args:
+        tasa_fallo_hist: Tasa de fallo historica.
+        complexity: Complejidad normalizada.
+        churn: Ratio de cambios recientes.
+        coverage: Cobertura de codigo.
+
+    Returns:
+        Diccionario con valores y pesos usados.
+    """
+    return {
+        "tasa_historial": tasa_fallo_hist,
+        "complejidad": complexity,
+        "churn": churn,
+        "cobertura": coverage,
+        "peso_historial": _PESO_HISTORIAL,
+        "peso_complejidad": _PESO_COMPLEJIDAD,
+        "peso_churn": _PESO_CHURN,
+        "peso_cobertura": _PESO_COBERTURA,
+    }
+
+
+def _log_prediction(target: str, prob: float) -> None:
+    """Registra la prediccion completada con su nivel de riesgo.
+
+    Args:
+        target: Identificador evaluado.
+        prob: Probabilidad estimada.
+    """
+    nivel = RiskScore(target=target, probability=prob).nivel
+    logger.info(
+        f"[L1][FailurePredictor] Prediccion completada: "
+        f"target={target}, prob={prob:.4f}, nivel={nivel}. "
+        f"WHY: resultado de analisis multi-factor. "
+        f"WHERE: predict."
+    )
+
+
+def _build_risk_score(
+    target: str,
+    prob: float,
+    complexity: float,
+    churn: float,
+    penalidad_cobertura: float,
+    detalles: dict[str, float],
+    execution_id: str,
+) -> RiskScore:
+    """Construye el ``RiskScore`` final con todos sus componentes."""
+    return RiskScore(
+        target=target,
+        probability=prob,
+        complexity_score=complexity,
+        churn_score=churn,
+        coverage_penalty=penalidad_cobertura,
+        details=detalles,
+        execution_id=execution_id,
+    )

@@ -213,15 +213,27 @@ class TestNoneSafe:
         assert health.consistency_score is None
         assert health.lift_harmful is None
         assert health.verdict == "healthy"
+        assert health.gate_status["token"] == "pass"
+        assert health.gate_status["harmful"] == "unknown"
+        assert health.gate_status["consistency"] == "unknown"
 
     def test_sin_ningun_medidor_no_lanza(self) -> None:
-        """(d') reporter sin medidores: no lanza; campos None; no healthy."""
+        """(d') reporter sin medidores: no lanza; campos None; verdict unknown."""
         reporter = HarnessHealthReporter()
         health = reporter.collect()
         assert health.consistency_score is None
         assert health.lift_harmful is None
-        assert health.skills_total == 0
-        assert health.verdict in {"degraded", "unhealthy"}
+        assert health.skills_total is None
+        assert health.skills_retired is None
+        assert health.skills_at_risk is None
+        assert health.token_hit_rate is None
+        assert health.token_gate_ok is None
+        assert health.verdict == "unknown"
+        assert health.gate_status == {
+            "token": "unknown",
+            "harmful": "unknown",
+            "consistency": "unknown",
+        }
 
 
 # ===========================================================================
@@ -259,10 +271,12 @@ class TestReportAndPersistence:
         assert reporter.to_json(path) is True
         loaded = json.loads(path.read_text(encoding="utf-8"))
 
+        assert loaded["version"] == 2
         assert loaded["verdict"] == health.verdict
         assert loaded["token_hit_rate"] == pytest.approx(health.token_hit_rate)
         assert loaded["skills_total"] == health.skills_total
         assert loaded["consistency_score"] == health.consistency_score
+        assert loaded["gate_status"] == dict(health.gate_status)
 
     def test_to_json_oserror_es_best_effort(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -374,6 +388,27 @@ class TestThresholdsFromEnv:
 # ===========================================================================
 
 
+def _write_telemetry_ruin(telemetry_path: Path) -> None:
+    """Escribe telemetria con 0 tokens cacheados (gate token falla)."""
+    telemetry_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "records": [
+                    {
+                        "role": "coder",
+                        "cached_tokens": 0,
+                        "input_tokens": 100,
+                        "output_tokens": 0,
+                        "timestamp": "2026-10-13T00:00:00+00:00",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 class TestCliExitCode:
     """El CLI devuelve 0 (healthy/degraded) y 1 (unhealthy) para CI."""
 
@@ -382,23 +417,7 @@ class TestCliExitCode:
     ) -> None:
         """(g) telemetria ruin + consistencia flaky -> unhealthy -> exit 1."""
         telemetry_path = tmp_path / "telemetry.json"
-        telemetry_path.write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "records": [
-                        {
-                            "role": "coder",
-                            "cached_tokens": 0,
-                            "input_tokens": 100,
-                            "output_tokens": 0,
-                            "timestamp": "2026-10-13T00:00:00+00:00",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
+        _write_telemetry_ruin(telemetry_path)
         code = cli.main(
             [
                 "--telemetry",
@@ -414,10 +433,10 @@ class TestCliExitCode:
         )
         assert code == 1
 
-    def test_degraded_devuelve_exit_0(
+    def test_sin_telemetria_da_unknown_exit_0(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Sin telemetria (hit_rate 0) pero resto sano -> degraded -> exit 0."""
+        """(SP-19) Sin telemetria pero resto sano -> unknown -> exit 0."""
         code = cli.main(
             [
                 "--telemetry",
@@ -427,4 +446,10 @@ class TestCliExitCode:
                 "--json",
             ]
         )
+        payload = json.loads(capsys.readouterr().out)
         assert code == 0
+        assert payload["verdict"] == "unknown"
+        assert payload["token_hit_rate"] is None
+        assert payload["token_gate_ok"] is None
+        assert payload["gate_status"]["token"] == "unknown"
+        assert payload["failures"] == []

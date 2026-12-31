@@ -175,6 +175,29 @@ class MCPGovernor:
         Returns:
             Decisión con veredicto y motivo.
         """
+        policy_denial = self._check_policy(agent_id, tool_name)
+        if policy_denial is not None:
+            return policy_denial
+        if not self._consume_quota(agent_id):
+            return GovernanceDecision(
+                allowed=False,
+                reason=(
+                    f"Cuota excedida para '{agent_id}' "
+                    f"(>{self._policies[agent_id].max_calls_per_minute}/min)"
+                ),
+            )
+        return GovernanceDecision(allowed=True, reason="Autorizado por política")
+
+    def _check_policy(self, agent_id: str, tool_name: str) -> GovernanceDecision | None:
+        """Valida politica registrada y allowlist antes de consumir cuota.
+
+        Args:
+            agent_id: Identificador del agente.
+            tool_name: Nombre de la tool solicitada.
+
+        Returns:
+            Decision denegatoria o None si la policy permite la tool.
+        """
         policy = self._policies.get(agent_id)
         if policy is None:
             return GovernanceDecision(
@@ -189,15 +212,7 @@ class MCPGovernor:
                     f"'{agent_id}' (mínimo privilegio)"
                 ),
             )
-        if not self._consume_quota(agent_id):
-            return GovernanceDecision(
-                allowed=False,
-                reason=(
-                    f"Cuota excedida para '{agent_id}' "
-                    f"(>{policy.max_calls_per_minute}/min)"
-                ),
-            )
-        return GovernanceDecision(allowed=True, reason="Autorizado por política")
+        return None
 
     def execute(
         self,

@@ -143,6 +143,22 @@ def verify_fix_evidence(
     Returns:
         FixEvidenceReport con passed y razones accionables (WHAT+WHERE).
     """
+    reasons = _evidence_reasons(
+        spec_path, repro_test, failed_before, passed_after,
+        old_test_text, new_test_text,
+    )
+    return FixEvidenceReport(passed=not reasons, reasons=tuple(reasons))
+
+
+def _evidence_reasons(
+    spec_path: str,
+    repro_test: str,
+    failed_before: bool,
+    passed_after: bool,
+    old_test_text: str,
+    new_test_text: str,
+) -> list[str]:
+    """Recolecta las razones de fallo del gate de evidencia de fix."""
     reasons: list[str] = []
     spec_reason = _check_spec(spec_path)
     if spec_reason is not None:
@@ -159,4 +175,4 @@ def verify_fix_evidence(
         )
     for finding in check_test_weakening(old_test_text, new_test_text):
         reasons.append(f"debilitamiento de test: {finding} (WHERE: diff de tests)")
-    return FixEvidenceReport(passed=not reasons, reasons=tuple(reasons))
+    return reasons

@@ -45,12 +45,13 @@
   ],
   "postconditions": [
     "Tarea explícita confirmada y acotada",
-    "Activ os cargados listados; no duplicado (IDP)",
+    "Stack/lenguaje y convenciones del proyecto detectados (AGENTS.md, CI, docs, manifiestos)",
+    "Activos cargados listados; no duplicado (IDP)",
     "Investigación con URLs verificadas y ≥3 hipótesis comparadas",
-    "Complejidad antes→después justificada y medida",
-    "Spec nueva o diff con rationale",
-    "TDD adversarial + mutantes + gates verdes",
-    "Docs (CHANGELOG/roadmap/MEJORAS/ADR) y publish.py",
+    "Complejidad antes→después justificada solo si aplica",
+    "Spec/decisión en la convención real del proyecto o diff con rationale",
+    "TDD adversarial + mutantes/gates del stack (o no aplicable con motivo)",
+    "Docs reales actualizadas + cierre (publish.py/CI/push si existe)",
     "Sin datos privados ni rutas personales en el diff"
   ],
   "invariants": [
@@ -67,17 +68,17 @@
       "Usar cuando el usuario pida ciclo frontera: cargar skills/agentes + tarea explícita, investigación web SOTA/papers, arquitecturas y algoritmos O(n²)→O(n), fórmulas, spec/SDD, TDD adversarial mutante y docs"
     ],
     "body_keywords": [
-      "publish",
       "diff",
+      "stack",
+      "convención",
+      "publish",
+      "motivo",
+      "aplica",
       "oráculo",
-      "research",
-      "mutantes",
-      "frontier",
-      "complejidad",
-      "changelog"
+      "research"
     ]
   },
-  "source_sha256": "0debaa95a6035f15b58dc73a7d53406d0201c0816a243cc2fcfc0951174f151c",
+  "source_sha256": "4975c9beb35bd9582798c2222b9c037c735ea15429ad08c546bc91ce7331ce07",
   "provenance": {
     "generator": "scripts/generate_skill_specs.py",
     "generator_version": "1.0.0",

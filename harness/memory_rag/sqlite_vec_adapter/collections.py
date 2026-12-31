@@ -26,6 +26,8 @@ logger = logging.getLogger("harness.memory_rag.sqlite_vec_adapter")
 class _CollectionOpsMixin:
     """Metodos de gestion de colecciones para ``SQLiteVecAdapter``."""
 
+    _conn: Any
+
     def create_collection(
         self,
         name: str,
@@ -46,36 +48,59 @@ class _CollectionOpsMixin:
         dim = dimension if dimension is not None else self._default_dim
         if dim < 1:
             raise ValueError(f"Dimension debe ser >= 1, got {dim}")
-
         with self._lock:
             self._assert_initialized()
             if self._collection_exists(name):
                 raise SQLiteVecError(f"Coleccion '{name}' ya existe")
-            try:
-                assert self._conn is not None
-                now = time.time()
-                self._conn.execute(
-                    # tabla interna constante, valores parametrizados
-                    f"INSERT INTO {_META_TABLE} (name, dimension, created_at) VALUES (?, ?, ?)",  # nosec B608
-                    (name, dim, now),
-                )
-                tbl = self._vec_table_name(name)
-                self._conn.execute(
-                    f"CREATE TABLE {tbl} ("
-                    "  id         TEXT PRIMARY KEY,"
-                    "  vector     BLOB NOT NULL,"
-                    "  metadata   TEXT DEFAULT '{}',"
-                    "  created_at REAL NOT NULL"
-                    ")"
-                )
-                self._conn.commit()
-                logger.info("[SQLiteVec] Coleccion '%s' creada (dim=%d)", name, dim)
-                return CollectionMeta(name=name, dimension=dim, size=0, created_at=now)
-            except sqlite3.Error as exc:
-                self._conn.rollback()
-                raise SQLiteVecError(
-                    f"[SQLiteVec::create_collection] Error creando '{name}': {exc}"
-                ) from exc
+            return self._persist_new_collection(name, dim)
+
+    def _persist_new_collection(self, name: str, dim: int) -> CollectionMeta:
+        """Inserta metadatos y crea la tabla vectorial con rollback en error.
+
+        Args:
+            name: Nombre de la coleccion.
+            dim: Dimension validada (>=1).
+
+        Returns:
+            CollectionMeta de la coleccion creada.
+
+        Raises:
+            SQLiteVecError: Si falla una operacion SQLite.
+        """
+        try:
+            assert self._conn is not None
+            now = time.time()
+            self._conn.execute(
+                # tabla interna constante, valores parametrizados
+                f"INSERT INTO {_META_TABLE} (name, dimension, created_at) VALUES (?, ?, ?)",  # nosec B608
+                (name, dim, now),
+            )
+            self._create_vector_table(name)
+            self._conn.commit()
+            logger.info("[SQLiteVec] Coleccion '%s' creada (dim=%d)", name, dim)
+            return CollectionMeta(name=name, dimension=dim, size=0, created_at=now)
+        except sqlite3.Error as exc:
+            self._conn.rollback()
+            raise SQLiteVecError(
+                f"[SQLiteVec::create_collection] Error creando '{name}': {exc}"
+            ) from exc
+
+    def _create_vector_table(self, name: str) -> None:
+        """Crea la tabla de vectores de una coleccion.
+
+        Args:
+            name: Nombre de la coleccion (tabla validada por allowlist).
+        """
+        assert self._conn is not None
+        tbl = self._vec_table_name(name)
+        self._conn.execute(
+            f"CREATE TABLE {tbl} ("
+            "  id         TEXT PRIMARY KEY,"
+            "  vector     BLOB NOT NULL,"
+            "  metadata   TEXT DEFAULT '{}',"
+            "  created_at REAL NOT NULL"
+            ")"
+        )
 
     def delete_collection(self, name: str) -> bool:
         """Elimina una coleccion y todos sus vectores.
@@ -190,9 +215,7 @@ class _CollectionOpsMixin:
     def export_records(
         self, collection: str, include_vectors: bool = True
     ) -> list[dict[str, Any]]:
-        """Exporta los registros de una coleccion como dicts.
-
-        Util para backup o migracion.
+        """Exporta los registros de una coleccion como dicts serializables.
 
         Args:
             collection: Nombre de la coleccion.
@@ -212,24 +235,34 @@ class _CollectionOpsMixin:
                 # tbl validado por allowlist y citado con comillas dobles
                 f"SELECT id, vector, metadata, created_at FROM {tbl}"  # nosec B608
             )
-            records: list[dict[str, Any]] = []
-            for row in cursor.fetchall():
-                vid, blob, meta_json, created = row
-                rec: dict[str, Any] = {
-                    "id": vid,
-                    "metadata": json.loads(meta_json) if isinstance(meta_json, str) else {},
-                    "created_at": created,
-                }
-                if include_vectors:
-                    vec = np.frombuffer(blob, dtype=np.float32)
-                    rec["vector"] = vec.tolist()
-                    rec["dimension"] = len(vec)
-                records.append(rec)
-            return records
+            return [self._row_to_record(row, include_vectors) for row in cursor.fetchall()]
         except sqlite3.Error as exc:
             raise SQLiteVecError(
                 f"[SQLiteVec::export_collection] Error exportando '{collection}': {exc}"
             ) from exc
+
+    @staticmethod
+    def _row_to_record(row: tuple[Any, ...], include_vectors: bool) -> dict[str, Any]:
+        """Convierte una fila SQLite en dict de registro serializable.
+
+        Args:
+            row: Fila (id, vector, metadata, created_at).
+            include_vectors: Si incluye vector y dimension.
+
+        Returns:
+            Dict de registro serializable.
+        """
+        vid, blob, meta_json, created = row
+        rec: dict[str, Any] = {
+            "id": vid,
+            "metadata": json.loads(meta_json) if isinstance(meta_json, str) else {},
+            "created_at": created,
+        }
+        if include_vectors:
+            vec = np.frombuffer(blob, dtype=np.float32)
+            rec["vector"] = vec.tolist()
+            rec["dimension"] = len(vec)
+        return rec
 
     def import_collection(
         self,

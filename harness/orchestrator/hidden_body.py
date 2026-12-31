@@ -89,10 +89,8 @@ def read_skill_body(path: str) -> str:
 
     Returns:
         Contenido del ``.min.md`` si existe; si no, el del ``.md``; ``""`` si
-        ninguno existe o la ruta es vacia. Nunca lanza.
-
-    Raises:
-        No aplica: los errores de I/O se capturan y degradan a ``""``.
+        ninguno existe o la ruta es vacia. Nunca lanza (errores de I/O se
+        capturan y degradan a ``""``).
     """
     if not path:
         return ""

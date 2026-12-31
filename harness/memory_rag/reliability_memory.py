@@ -77,21 +77,60 @@ class ReliabilityMemory:
         agent: str,
         task_type: str,
         success: bool,
-        meta: dict | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> None:
         """Registra una evidencia de competencia (exito o fallo) para un agente.
 
         Args:
-            agent: Identificador del agente (non-empty string).
-            task_type: Tipo de tarea evaluado (non-empty string).
-            success: True si el outcome fue exitoso, False en caso contrario.
-            meta: Metadatos opcionales del outcome (JSON-serializable).
+            agent: Identificador del agente.
+            task_type: Tipo de tarea evaluado.
+            success: True si el outcome fue exitoso.
+            meta: Metadatos opcionales (JSON-serializable).
 
         Raises:
-            ValueError: Si ``agent`` o ``task_type`` son vacios o no string.
+            ValueError: Si ``agent`` o ``task_type`` son vacios/no string.
             TypeError: Si ``success`` no es bool.
         """
         self._ensure_loaded()
+        self._validate_outcome_args(agent, task_type, success)
+        with self._lock:
+            self._record_state(agent, task_type, success, meta)
+            self._dirty = True
+            self._save_if_dirty()
+
+    def _record_state(
+        self, agent: str, task_type: str, success: bool, meta: dict[str, Any] | None
+    ) -> None:
+        """Actualiza contadores e historial acotado del agente (bajo lock).
+
+        Args:
+            agent: Identificador del agente.
+            task_type: Tipo de tarea evaluado.
+            success: True si el outcome fue exitoso.
+            meta: Metadatos opcionales del outcome.
+        """
+        state = self._agents.setdefault(
+            agent, {"successes": {}, "failures": {}, "events": []}
+        )
+        counter = state["successes" if success else "failures"]
+        counter[task_type] = counter.get(task_type, 0) + 1
+        state["events"] = self._bounded_events(
+            state.get("events", []), success, task_type, meta
+        )
+
+    @staticmethod
+    def _validate_outcome_args(agent: object, task_type: object, success: object) -> None:
+        """Valida agente, tipo de tarea y flag de exito del outcome.
+
+        Args:
+            agent: Identificador del agente.
+            task_type: Tipo de tarea evaluado.
+            success: Flag de exito del outcome.
+
+        Raises:
+            ValueError: Si ``agent`` o ``task_type`` son vacios/no string.
+            TypeError: Si ``success`` no es bool.
+        """
         if not isinstance(agent, str) or not agent.strip():
             raise ValueError(
                 "ReliabilityMemory.record_outcome | WHAT=argumento_invalido | "
@@ -107,15 +146,6 @@ class ReliabilityMemory:
                 "ReliabilityMemory.record_outcome | WHAT=argumento_invalido | "
                 f"WHY=success_no_bool | WHERE=record_outcome | success={success!r}"
             )
-        with self._lock:
-            state = self._agents.setdefault(
-                agent, {"successes": {}, "failures": {}, "events": []}
-            )
-            counter = state["successes" if success else "failures"]
-            counter[task_type] = counter.get(task_type, 0) + 1
-            state["events"] = self._bounded_events(state.get("events", []), success, task_type, meta)
-            self._dirty = True
-            self._save_if_dirty()
 
     def get_reliability(self, agent: str, task_type: str | None = None) -> float:
         """Retorna el success-rate con suavizado Laplace para un agente.
@@ -172,8 +202,7 @@ class ReliabilityMemory:
         """Resumen estadistico de la memoria de confiabilidad.
 
         Returns:
-            dict con version del storage, total de agentes, total de eventos y
-            desglose por agente (exitos/fallos/score) y por tipo de tarea.
+            dict con version, agentes, eventos, desglose por agente/tarea y path.
         """
         self._ensure_loaded()
         with self._lock:
@@ -188,12 +217,7 @@ class ReliabilityMemory:
                     "failures": failures,
                     "score": self._laplace(successes, failures),
                 }
-                for counter_name in ("successes", "failures"):
-                    for task, count in state[counter_name].items():
-                        bucket = per_task.setdefault(
-                            task, {"successes": 0, "failures": 0}
-                        )
-                        bucket[counter_name] += count
+                self._accumulate_task_counts(state, per_task)
             return {
                 "version": _STORAGE_VERSION,
                 "agents": len(self._agents),
@@ -202,6 +226,21 @@ class ReliabilityMemory:
                 "per_task_type": per_task,
                 "path": str(self._path),
             }
+
+    @staticmethod
+    def _accumulate_task_counts(
+        state: dict[str, Any], per_task: dict[str, dict[str, int]]
+    ) -> None:
+        """Acumula successes/failures por tipo de tarea en ``per_task``.
+
+        Args:
+            state: Estado interno de un agente.
+            per_task: Acumulador mutable por tipo de tarea.
+        """
+        for counter_name in ("successes", "failures"):
+            for task, count in state[counter_name].items():
+                bucket = per_task.setdefault(task, {"successes": 0, "failures": 0})
+                bucket[counter_name] += count
 
     def clear(self) -> None:
         """Limpia toda la evidencia registrada y persiste el estado vacio."""
@@ -233,7 +272,7 @@ class ReliabilityMemory:
         return successes, failures
 
     def _bounded_events(
-        self, events: list[dict[str, Any]], success: bool, task_type: str, meta: dict | None
+        self, events: list[dict[str, Any]], success: bool, task_type: str, meta: dict[str, Any] | None
     ) -> list[dict[str, Any]]:
         """Agrega un evento al historial acotado (FIFO, max ``_MAX_EVENTS_PER_AGENT``)."""
         buffer = deque(events, maxlen=_MAX_EVENTS_PER_AGENT)
@@ -262,26 +301,30 @@ class ReliabilityMemory:
         with self._lock:
             if self._loaded:
                 return
-            if self._path.exists():
-                try:
-                    raw = self._path.read_text(encoding="utf-8")
-                    data = json.loads(raw)
-                    self._agents = data.get("agents", {})
-                    self._sanitize_loaded_state()
-                    logger.info(
-                        "ReliabilityMemory._ensure_loaded | Cargados %d agentes desde %s",
-                        len(self._agents),
-                        self._path,
-                    )
-                except (OSError, json.JSONDecodeError, AttributeError, TypeError) as exc:
-                    logger.warning(
-                        "ReliabilityMemory._ensure_loaded | Archivo corrupto o ilegible: %s | "
-                        "WHAT=carga_fallida | WHY=json_invalido | WHERE=_ensure_loaded | error=%s",
-                        self._path,
-                        exc,
-                    )
-                    self._agents = {}
+            self._load_locked()
             self._loaded = True
+
+    def _load_locked(self) -> None:
+        """Carga y sanitiza el estado desde disco bajo el lock (uso interno)."""
+        if not self._path.exists():
+            return
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+            self._agents = data.get("agents", {})
+            self._sanitize_loaded_state()
+            logger.info(
+                "ReliabilityMemory._ensure_loaded | Cargados %d agentes desde %s",
+                len(self._agents),
+                self._path,
+            )
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError) as exc:
+            logger.warning(
+                "ReliabilityMemory._ensure_loaded | Archivo corrupto o ilegible: %s | "
+                "WHAT=carga_fallida | WHY=json_invalido | WHERE=_ensure_loaded | error=%s",
+                self._path,
+                exc,
+            )
+            self._agents = {}
 
     def _sanitize_loaded_state(self) -> None:
         """Normaliza el estado cargado: descarta agentes sin estructura valida."""

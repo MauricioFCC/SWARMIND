@@ -101,6 +101,36 @@ def _content_hash(source: str) -> str:
     return short_hash(basis, _HASH_LEN)
 
 
+def _validate_register_args(
+    cue: str, source: str, valid_from: str | None, valid_to: str | None,
+) -> None:
+    """Valida cue, source y rango bitemporal de registro.
+
+    Args:
+        cue: Hecho corto a registrar.
+        source: Procedencia del hecho.
+        valid_from: Inicio de validez ISO (opcional).
+        valid_to: Fin de validez ISO (opcional).
+
+    Raises:
+        ValueError: Si cue/source vacios o el rango es invalido.
+    """
+    if not cue.strip():
+        raise ValueError(
+            "WHAT: cue vacio. WHY: un cue vacio no aporta atencion al indice. WHERE: CueLedger.register"
+        )
+    if not source.strip():
+        raise ValueError(
+            "WHAT: source vacio. WHY: la procedencia es la clave del staleness check. "
+            "WHERE: CueLedger.register"
+        )
+    if valid_from is not None and valid_to is not None and valid_to < valid_from:
+        raise ValueError(
+            f"WHAT: rango invalido ({valid_from}..{valid_to}). "
+            "WHY: valid_to anterior a valid_from no cubre ningun dia. WHERE: CueLedger.register"
+        )
+
+
 class CueLedger:
     """Ledger cue-anchored: indice compacto, dedup, staleness y reset.
 
@@ -146,37 +176,15 @@ class CueLedger:
         """Registra un hecho con su procedencia, TTL y validez bitemporal.
 
         Args:
-            cue: Hecho corto (no vacio).
-            source: Ruta o id de procedencia (no vacio).
-            ttl_s: Tiempo de vida en segundos (None = no expira).
-            valid_from: Inicio de validez ISO (None = siempre).
-            valid_to: Fin de validez ISO (None = vigente).
-
+            cue: Hecho corto; source: ruta o id de procedencia.
+            ttl_s: TTL en segundos (None = no expira).
+            valid_from: Inicio de validez ISO; valid_to: fin ISO.
         Returns:
             CueEntry registrado.
-
         Raises:
-            ValueError: Si cue/source vacios o el rango es invalido
-                (WHAT+WHY+WHERE).
+            ValueError: Si cue/source vacios o el rango es invalido.
         """
-        if not cue.strip():
-            raise ValueError(
-                "WHAT: cue vacio. "
-                "WHY: un cue vacio no aporta atencion al indice. "
-                "WHERE: CueLedger.register"
-            )
-        if not source.strip():
-            raise ValueError(
-                "WHAT: source vacio. "
-                "WHY: la procedencia es la clave del staleness check. "
-                "WHERE: CueLedger.register"
-            )
-        if valid_from is not None and valid_to is not None and valid_to < valid_from:
-            raise ValueError(
-                f"WHAT: rango invalido ({valid_from}..{valid_to}). "
-                "WHY: valid_to anterior a valid_from no cubre ningun dia. "
-                "WHERE: CueLedger.register"
-            )
+        _validate_register_args(cue, source, valid_from, valid_to)
         entry = CueEntry(
             cue=cue.strip(),
             source=source.strip(),

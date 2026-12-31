@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import harness.run_commands as _rc
 
 
-def _parse_iteration_flags(cmd: str) -> dict:
+def _parse_iteration_flags(cmd: str) -> dict[str, bool]:
     """Parse flags from a !iteration end command."""
     flags = {
         "skip_bugs": False, "skip_sec": False, "skip_docs": False,
@@ -27,7 +28,7 @@ def _parse_iteration_flags(cmd: str) -> dict:
         flags["auto"] = True
     return flags
 
-def _handle_iteration_end(cmd: str, harness_root, quick_fn=None, auto_fn=None) -> None:
+def _handle_iteration_end(cmd: str, harness_root: Any, quick_fn: Any = None, auto_fn: Any = None) -> None:
     """Handle ``!iteration end [--dry-run] [--skip-bugs] [--skip-sec] [--skip-docs] [--quick] [--auto]``.
 
     Args:
@@ -39,13 +40,25 @@ def _handle_iteration_end(cmd: str, harness_root, quick_fn=None, auto_fn=None) -
             default: el real del modulo).
     """
     flags = _parse_iteration_flags(cmd)
+    if _dispatch_iteration_shortcut(flags, cmd, harness_root, quick_fn, auto_fn):
+        return
+    _log_iteration_plan(flags)
+    _rc.sys.path.insert(1, str(harness_root.parent))
+    from harness.scripts.end_of_iteration import run_pipeline
+    run_pipeline(
+        skip_bugs=flags["skip_bugs"], skip_security=flags["skip_sec"],
+        skip_docs=flags["skip_docs"], dry_run=flags["dry_run"],
+    )
 
-    # Redirect to quick/auto mode if flagged. Resolucion en 2 niveles:
-    # 1) DI (quick_fn/auto_fn inyectados, tests hermeticos, sin mocks);
-    # 2) late-binding via _get_pkg_attr (respeta
-    #    patch("harness.run_commands._handle_iteration_quick/auto") y es
-    #    robusto a re-imports/purgas de sys.modules como las de
-    #    test_lazy_loading: _get_pkg_attr lee sys.modules al llamar).
+
+def _dispatch_iteration_shortcut(
+    flags: dict[str, bool],
+    cmd: str,
+    harness_root: Any,
+    quick_fn: Any,
+    auto_fn: Any,
+) -> bool:
+    """Ejecuta quick/auto (DI o late-binding); True si manejo el comando."""
     if flags["quick"]:
         if quick_fn is not None:
             quick_fn(cmd, harness_root)
@@ -53,7 +66,7 @@ def _handle_iteration_end(cmd: str, harness_root, quick_fn=None, auto_fn=None) -
             _rc._get_pkg_attr(
                 "_handle_iteration_quick", _handle_iteration_quick
             )(cmd, harness_root)
-        return
+        return True
     if flags["auto"]:
         if auto_fn is not None:
             auto_fn(cmd, harness_root)
@@ -61,8 +74,16 @@ def _handle_iteration_end(cmd: str, harness_root, quick_fn=None, auto_fn=None) -
             _rc._get_pkg_attr(
                 "_handle_iteration_auto", _handle_iteration_auto
             )(cmd, harness_root)
-        return
+        return True
+    return False
 
+
+def _log_iteration_plan(flags: dict[str, bool]) -> None:
+    """Registra el plan de ejecucion de fin de iteracion.
+
+    Args:
+        flags: Flags parseados por ``_parse_iteration_flags``.
+    """
     _rc.logger.info("[Harness] Iniciando pipeline de fin de iteracion...")
     if flags["dry_run"]:
         _rc.logger.info("[Harness] Modo DRY-RUN — no se modificaran archivos")
@@ -75,14 +96,8 @@ def _handle_iteration_end(cmd: str, harness_root, quick_fn=None, auto_fn=None) -
         if flags["skip_docs"]:
             skips.append("docs")
         _rc.logger.info(f"[Harness] Fases saltadas: {', '.join(skips)}")
-    _rc.sys.path.insert(1, str(harness_root.parent))
-    from harness.scripts.end_of_iteration import run_pipeline
-    run_pipeline(
-        skip_bugs=flags["skip_bugs"], skip_security=flags["skip_sec"],
-        skip_docs=flags["skip_docs"], dry_run=flags["dry_run"],
-    )
 
-def _handle_iteration_quick(cmd: str = "", harness_root=None) -> None:
+def _handle_iteration_quick(cmd: str = "", harness_root: Any = None) -> None:
     """Handle ``!iteration quick`` or ``!iteration end --quick``.
 
     Modo rápido: solo bugs + tokens, salta security y docs.
@@ -91,7 +106,7 @@ def _handle_iteration_quick(cmd: str = "", harness_root=None) -> None:
     from harness.scripts.end_of_iteration import run_quick_pipeline
     run_quick_pipeline()
 
-def _handle_iteration_auto(cmd: str = "", harness_root=None) -> None:
+def _handle_iteration_auto(cmd: str = "", harness_root: Any = None) -> None:
     """Handle ``!iteration auto`` or ``!iteration end --auto``.
 
     Modo automático: pipeline completo + commit si no hay criticals.

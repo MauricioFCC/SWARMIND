@@ -58,25 +58,75 @@ def vibe_review_gate(    diff: str,
     Raises:
         ValueError: Si el diff esta vacio (WHAT+WHY+WHERE).
     """
+    _validate_diff(diff)
+    perf, sec, approved = _run_scans(diff, perf_scan_fn, sec_scan_fn, second_agent_fn)
+    passed = _check_passed(perf, sec, approved)
+    return VibeReport(
+        passed=passed, perf_findings=perf,
+        sec_findings=sec, second_agent_approved=approved,
+    )
+
+
+def _validate_diff(diff: str) -> None:
+    """Valida que el diff no este vacio.
+
+    Args:
+        diff: Diff a auditar.
+
+    Raises:
+        ValueError: Si el diff esta vacio.
+    """
     if not diff.strip():
         raise ValueError(
             "WHAT: diff vacio. "
             "WHY: sin diff no hay nada que auditar. "
             "WHERE: vibe_review_gate"
         )
+
+
+def _run_scans(
+    diff: str,
+    perf_scan_fn: Callable[[str], list[str]],
+    sec_scan_fn: Callable[[str], list[str]],
+    second_agent_fn: Callable[[str], bool],
+) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
+    """Ejecuta los scans de performance/seguridad y el 2o agente.
+
+    Args:
+        diff: Diff a auditar.
+        perf_scan_fn: Scan de performance.
+        sec_scan_fn: Scan de seguridad.
+        second_agent_fn: Veredicto del segundo agente.
+
+    Returns:
+        Tuple ``(perf, sec, approved)``.
+    """
     perf = tuple(perf_scan_fn(diff))
     sec = tuple(sec_scan_fn(diff))
     approved = bool(second_agent_fn(diff))
+    return perf, sec, approved
+
+
+def _check_passed(
+    perf: tuple[str, ...], sec: tuple[str, ...], approved: bool
+) -> bool:
+    """Calcula el veredicto y loggea el bloqueo si corresponde.
+
+    Args:
+        perf: Hallazgos de performance.
+        sec: Hallazgos de seguridad.
+        approved: Veredicto del segundo agente.
+
+    Returns:
+        True solo si no hay hallazgos y el segundo agente aprueba.
+    """
     passed = not perf and not sec and approved
     if not passed:
         logger.warning(
             "vibe_review_gate: BLOQUEO (perf=%d, sec=%d, 2o=%s)",
             len(perf), len(sec), approved,
         )
-    return VibeReport(
-        passed=passed, perf_findings=perf,
-        sec_findings=sec, second_agent_approved=approved,
-    )
+    return passed
 
 
 #: Cliches tipicos de slop generativo (delve/tapestry/landscape...).

@@ -6,8 +6,7 @@ Unified scheduler — BaseScheduler ABC + JobStore mixin + concrete implementati
 
 ## Submódulos
 
-- [`harness.scheduler.base`](harness.scheduler.base.md)
 - [`harness.scheduler.job_store`](harness.scheduler.job_store.md)
 - [`harness.scheduler.lance`](harness.scheduler.lance.md)
-- [`harness.scheduler.scheduled_job`](harness.scheduler.scheduled_job.md)
+- [`harness.scheduler.models`](harness.scheduler.models.md)
 - [`harness.scheduler.simple`](harness.scheduler.simple.md)

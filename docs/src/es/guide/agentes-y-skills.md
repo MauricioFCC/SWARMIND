@@ -1,6 +1,6 @@
 # Agentes y Skills — Sistema Multi-Agente Swarmind
 
-> **Version:** Septiembre 2026 | **23 agentes** | **35 skills** | **principios v3.3.0** | **ADRs 0065-0097**
+> **Version:** Diciembre 2026 | **26 agentes** | **50 skills** | **principios v4.3.0**
 
 Este documento es la **fuente unica de verdad (SSOT)** para la composicion del sistema: lista completa de agentes, skills, modulos nuevos, papers 2026, asignaciones y ejemplos. Otros documentos referencian aqui en lugar de duplicar contenido.
 
@@ -63,13 +63,13 @@ El sistema Swarmind opera con **22 perfiles de agente** organizados en 4 categor
 
 ---
 
-## Skills (35)
+## Skills (50)
 
-El sistema cuenta con **35 skills** (PEC universal) organizadas en categorias funcionales. La lista completa con descripciones esta en [Skills Registry](../skills/registry.md) y los tiers de residencia en [Tiers](../skills/tiers.md).
+El sistema cuenta con **50 skills** (PEC universal) organizadas en dominios funcionales. La lista completa con descripciones esta en [Skills Registry](../skills/registry.md), el registro y los digests en `.opencode/skills/skills_registry.yaml`, y los tiers de residencia en [Tiers](../skills/tiers.md).
 
 **PEC universal (ADR-0072, 2026-09-07):** toda skill envebe una seccion `## PERSONA & CANON` — persona experta (rol senior + años + especializacion), canon de referencias frontera por especialidad (OWASP para security, HL7 FHIR para healthtech, Rust API Guidelines, RICOUI Brands para UI...) y regla ANTI-HEDGING. Generadas por `scripts/apply_pec.py` (SSOT); gate con 176 tests.
 
-**Categorias:** Desarrollo y Tecnologia (6), Seguridad (1), Negocio y Estrategia (4), Finanzas y Trading (3), Ciencia e Investigacion (4), Humanidades y Ciencias Sociales (6), Salud (1), Legal (1), Retail (1), Marketing (1), Riesgo (1), Sostenibilidad (1), Meta (1).
+**Dominios:** los declara cada entrada del registro (`domain` en `skills_registry.yaml`); consulta el registry para el conteo vigente.
 
 Cada skill tiene formato dual: `SKILL.md` (completo) y `SKILL.min.md` (minificado). El registro central esta en `.opencode/skills/skills_registry.yaml`.
 
@@ -155,7 +155,7 @@ Modelo de **confianza cero** donde cada agente debe autenticarse, tener permisos
 
 **Ubicacion:** `harness/orchestrator/federated_memory.py`
 
-Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantiene su base LanceDB local pero puede exportar/importar conocimiento federado.
+Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantiene su base local RuscaDB pero puede exportar/importar conocimiento federado.
 
 | Tipo | Descripcion |
 |------|-------------|
@@ -169,7 +169,7 @@ Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantien
 
 ```
   Proyecto A         Proyecto B         Proyecto C
-  LanceDB_A          LanceDB_B          LanceDB_C
+  RuscaDB_A          RuscaDB_B          RuscaDB_C
        \                 |                 /
         \                |                /
          ┌───────────────┴───────────────┐
@@ -181,7 +181,7 @@ Sincronizacion automatica de conocimiento entre proyectos. Cada proyecto mantien
 **Funcionalidades:**
 - Exportacion/importacion automatica via `FederatedMemory`.
 - Sincronizacion en segundo plano con `BackgroundSync`.
-- Busqueda paralela en 3 backends: LanceDB local, Federated Store, SQLite-vec.
+- Busqueda paralela en 3 backends: RuscaDB local, Federated Store, SQLite-vec.
 - Vectores semanticos compartidos entre proyectos del mismo ecosistema.
 
 ### SQLite-vec Backend
@@ -209,7 +209,7 @@ Backend vectorial **portable** basado en sqlite-vec (extension vectorial para SQ
 
 TaskOrchestrator refactorizado a **asyncio completo** con 4.8x speedup. Integracion con `AsyncAgentBus` y debate async.
 
-### 15 Papers 2026 Implementados (Gap Analysis)
+### 13 Papers 2026 Implementados (Gap Analysis)
 
 | Gap | Paper | Implementacion |
 |-----|-------|---------------|
@@ -217,9 +217,7 @@ TaskOrchestrator refactorizado a **asyncio completo** con 4.8x speedup. Integrac
 | Natural Language Tools | arXiv:2607.03953 | NaturalLanguageToolkit |
 | Multi-User Governance | arXiv:2606.21856 | MultiUserGovernance |
 | Organizational Science | arXiv:2607.25446 | OrganizationalLayer |
-| Learned Adaptive Memory | arXiv:2607.13591 | StrategicMemory |
 | ToolGuardian Security | arXiv:2607.21835 | ToolGuardian |
-| Strategic Forgetting | arXiv:2607.22562 | StrategicMemory (SF-AMS) |
 | Agent Capsules | arXiv:2605.00410 | AgentCapsules (-51% tokens) |
 | ReDNA Creative AI | arXiv:2605.28465 | CreativeWorktable |
 | Diversity Collapse | arXiv:2604.18005 | Worktable config |
@@ -406,7 +404,7 @@ bundle = bundler.compose("Desarrollar API REST en Rust con PostgreSQL")
 │   ├── evolve-engineer.md
 │   ├── evolve-analyzer.md
 │   └── auto/              # (agentes generados por evolve)
-├── skills/              # 35 skills (SKILL.md + SKILL.min.md)
+├── skills/              # 50 skills (SKILL.md + SKILL.min.md)
 │   ├── skills_registry.yaml
 │   ├── architecture/
 │   ├── rust-lang/
@@ -494,7 +492,7 @@ harness/
 > **fuente unica de verdad** del cerebro (agents, skills, core, registry). Se
 > sincroniza automaticamente al global `~/.config/opencode/` en **cada commit**
 > (pre-commit hook → `scripts/sync_opencode_global.py`) y se propaga como
-> **mirror local** completo a todos los proyectos de <workspace>
+> **mirror local** completo a todos los proyectos de DEV-SPACE
 > (`scripts/deploy_all.py`, preservando la config propia de cada uno). Guia
 > completa: [Opcion A — SSOT Global OpenCode](opcion-a-ssot-global.md).
 
@@ -556,45 +554,33 @@ compendio = wt.debate("Disenar una API innovadora", creative_mode=True)
 
 ---
 
-## Command Reference
+## Referencia de comandos
 
-```bash
-# Gestion de agentes
-harness agent list                          # Listar agentes disponibles
-harness agent show <nombre>                 # Mostrar detalle de agente
-harness agent compile                       # Compilar agentes (minificacion)
+### CLI y scripts
 
-# Gestion de skills
-harness skill list                          # Listar skills disponibles
-harness skill show <nombre>                 # Mostrar detalle de skill
-harness skill compile                       # Compilar skills (minificacion)
+| Comando | Para qué |
+|---|---|
+| `python -m harness` | Menú interactivo |
+| `python harness/run.py "@builder: <tarea>"` | Delegación directa a un agente |
+| `python scripts/swarmind.py doctor` | Salud del entorno en un comando |
+| `python scripts/swarmind.py plan "<tarea>"` | Playbook, agentes y pasos sugeridos |
+| `python scripts/swarmind.py map "<consulta>"` | Mapa de símbolos acotado por tokens |
+| `python scripts/swarmind.py run -- <cmd>` | Ejecuta y comprime la salida |
+| `python scripts/swarmind.py test --changed` | Solo tests afectados por cambios locales |
+| `python scripts/validate_skills.py --strict` | Valida skills, registry y referencias |
+| `python scripts/xtask.py check --skip tests` | Gates estáticos de calidad (21) |
+| `python scripts/publish.py` | Push + sync global OpenCode + verificación |
 
-# Multi-harness
-harness multi detect                        # Detectar runtime activo
-harness multi convert <origen> <destino>    # Convertir entre formatos de harness
+### Comandos slash de OpenCode
 
-# Hooks
-harness hooks list                          # Listar hooks registrados
-harness hooks test                          # Ejecutar test de hooks
+`/frontera`, `/dispatch`, `/memoria`, `/map`, `/run`, `/mcp`, `/ver`, `/re`,
+`/patch-free`. La tabla de uso está en [Cómo usar Swarmind](como-usar.md).
 
-# Memoria federada
-harness memory federated export             # Exportar conocimiento local
-harness memory federated import             # Importar conocimiento federado
+### Comandos de consola del harness
 
-# Auto-mejora (Evolve)
-!evolve run --mode research --domain <dominio>
-!evolve run --mode engineer --candidate <id>
-!evolve run --mode analyze --experiment <id>
-
-# Zero Trust
-harness security identity list              # Listar identidades de agentes
-harness security identity create <agent>    # Crear identidad para agente
-
-# Debate
-harness debate <topic>                      # Ejecutar debate critico
-harness debate <topic> --creative           # Ejecutar debate creativo
-```
+`!health`, `!metrics`, `!skill list`, `!session`, `!reset`, `!help`
+(ejecutados con `python harness/run.py "!..."`).
 
 ---
 
-*Documentacion actualizada el 8 Septiembre 2026. Sistema Swarmind — 22 agentes, 35 skills (PEC universal), principios v3.1.0, ADRs 0065-0080.*
+*Documentacion actualizada el 23 Diciembre 2026. Sistema Swarmind - 26 agentes, 50 skills (PEC universal), principios v4.2.0.*

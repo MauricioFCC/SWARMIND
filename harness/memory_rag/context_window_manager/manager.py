@@ -84,13 +84,9 @@ class ContextWindowManager(StatsMixin):
     """
 
     def __init__(
-        self,
-        total_budget: int = 12000,
-        sliding_window_size: int = SLIDING_WINDOW_SIZE,
-        summary_fn: Callable[[str], str] | None = None,
-        model_family: str = "claude",
-        use_real_tokenizer: bool = True,
-        use_observation_masking: bool | None = None,
+        self, total_budget: int = 12000, sliding_window_size: int = SLIDING_WINDOW_SIZE,
+        summary_fn: Callable[[str], str] | None = None, model_family: str = "claude",
+        use_real_tokenizer: bool = True, use_observation_masking: bool | None = None,
     ) -> None:
         """Inicializa el gestor de ventana de contexto.
 
@@ -100,11 +96,7 @@ class ContextWindowManager(StatsMixin):
             summary_fn: Funcion de resumen personalizada.
             model_family: Familia de modelo para TokenEstimator.
             use_real_tokenizer: Usar tokenizador real (tiktoken) si esta disponible.
-            use_observation_masking: Usar Observation Masking en tool outputs.
-                ``None`` (default) resuelve el valor desde el entorno via
-                ``observation_masking_default()`` (FR-A3: default ON, salvo
-                ``SWARMIND_OBS_MASKING_DISABLE=1``). Un booleano explicito
-                siempre gana al entorno.
+            use_observation_masking: Usar Observation Masking en tool outputs (None = entorno).
         """
         super().__init__()
         self._total_budget = total_budget
@@ -114,10 +106,18 @@ class ContextWindowManager(StatsMixin):
         if use_observation_masking is None:
             use_observation_masking = observation_masking_default()
         self._use_observation_masking = use_observation_masking
-
         self._token_estimator = TokenEstimator(model_family=model_family)
+        self._stats: dict[str, Any] = self._initial_stats()
+        logger.info(
+            "ContextWindowManager initialized (budget=%d, sliding=%d, "
+            "model=%s, real_tokenizer=%s, obs_mask=%s)",
+            total_budget, sliding_window_size, model_family, use_real_tokenizer, use_observation_masking,
+        )
 
-        self._stats: dict[str, Any] = {
+    @staticmethod
+    def _initial_stats() -> dict[str, Any]:
+        """Retorna el diccionario inicial de estadisticas del gestor."""
+        return {
             "optimizations": 0,
             "truncations": 0,
             "summarizations": 0,
@@ -126,13 +126,6 @@ class ContextWindowManager(StatsMixin):
             "tokens_after": 0,
             "tokens_saved": 0,
         }
-
-        logger.info(
-            "ContextWindowManager initialized (budget=%d, sliding=%d, "
-            "model=%s, real_tokenizer=%s, obs_mask=%s)",
-            total_budget, sliding_window_size,
-            model_family, use_real_tokenizer, use_observation_masking,
-        )
 
     # ------------------------------------------------------------------
     # Helpers de tokenizacion
@@ -199,33 +192,8 @@ class ContextWindowManager(StatsMixin):
         """
         return ContextWindow(total_budget=self._total_budget)
 
-    def optimize(self, window: ContextWindow) -> ContextWindow:
-        """Optimize a context window to fit within budget.
-
-        Strategies applied in order:
-          1. Truncate over-budget sections (lowest priority first)
-          2. Summarize conversation history if still over budget
-          3. Compress tool outputs (observation masking + fallback truncation)
-          4. Drop lowest-priority sections if still over budget
-          5. Last resort: hard truncate at token limit
-
-        Args:
-            window: The context window to optimize.
-
-        Returns:
-            Optimized window (same object, modified in place).
-        """
-        self._inject_estimator(window)
-
-        before = self._window_total_tokens(window)
-        self._stats["optimizations"] += 1
-        self._stats["tokens_before"] += before
-
-        if not self._window_over_budget(window):
-            self._stats["tokens_after"] += before
-            return window
-
-        # Strategy 1: Truncate over-budget sections (lowest priority first)
+    def _truncate_over_budget_sections(self, window: ContextWindow) -> None:
+        """Trunca secciones sobre presupuesto (menor prioridad primero)."""
         over_budget_sections = sorted(
             [s for s in window.sections.values()
              if self._count_tokens(s.content) > s.max_tokens and not s.frozen],
@@ -239,53 +207,93 @@ class ContextWindowManager(StatsMixin):
                 self._stats["truncations"] += 1
                 logger.debug("Truncated section '%s' to budget", section.name)
 
-        # Strategy 2: Summarize conversation history
+    def _summarize_history(self, window: ContextWindow) -> None:
+        """Resume el historial de conversacion si aun excede el presupuesto."""
         conv_section = window.get_section("conversation_history")
-        if conv_section and self._window_over_budget(window) and not conv_section.frozen and summarize_conversation(self, conv_section):
+        if (
+            conv_section and self._window_over_budget(window)
+            and not conv_section.frozen and summarize_conversation(self, conv_section)
+        ):
             self._stats["summarizations"] += 1
 
-        # Strategy 3: Compress tool outputs
+    def _compress_tools(self, window: ContextWindow) -> None:
+        """Comprime tool outputs si aun excede el presupuesto."""
         tool_section = window.get_section("tool_outputs")
         if tool_section and self._window_over_budget(window) and not tool_section.frozen:
             compress_tool_outputs(self, tool_section)
 
-        # Strategy 4: Drop lowest-priority non-frozen sections
-        if self._window_over_budget(window):
-            droppable = sorted(
-                [
-                    (name, s) for name, s in window.sections.items()
-                    if not s.frozen and s.priority >= PRIORITY_LOW
-                ],
-                key=lambda x: x[1].priority,
-                reverse=True,
-            )
-            for name, section in droppable:
-                if not self._window_over_budget(window):
-                    break
-                if section.content:
-                    if self._count_tokens(section.content) > 50:
-                        section.content = aggressive_compress(section.content)
-                        logger.debug("Compressed section '%s' aggressively", name)
-                    else:
-                        window.remove_section(name)
-                        self._stats["sections_dropped"] += 1
-                        logger.debug("Dropped section '%s'", name)
+    def _drop_low_priority_sections(self, window: ContextWindow) -> None:
+        """Comprime o elimina secciones de baja prioridad no congeladas."""
+        if not self._window_over_budget(window):
+            return
+        droppable = sorted(
+            [
+                (name, s) for name, s in window.sections.items()
+                if not s.frozen and s.priority >= PRIORITY_LOW
+            ],
+            key=lambda x: x[1].priority,
+            reverse=True,
+        )
+        for name, section in droppable:
+            if not self._window_over_budget(window):
+                break
+            if section.content:
+                if self._count_tokens(section.content) > 50:
+                    section.content = aggressive_compress(section.content)
+                    logger.debug("Compressed section '%s' aggressively", name)
+                else:
+                    window.remove_section(name)
+                    self._stats["sections_dropped"] += 1
+                    logger.debug("Dropped section '%s'", name)
 
-        # Strategy 5: Hard truncate (last resort)
-        if self._window_over_budget(window):
-            window = hard_truncate(self, window)
-
+    def _record_optimization(self, before: int, window: ContextWindow) -> None:
+        """Actualiza estadisticas y registra la compresion lograda."""
         after = self._window_total_tokens(window)
         self._stats["tokens_after"] += after
         self._stats["tokens_saved"] += (before - after)
-
         pct = compression_pct(before, after)
         logger.debug(
             "ContextWindow optimized: %d -> %d tokens (%.1f%% compression)",
             before, after, pct,
         )
 
+    def optimize(self, window: ContextWindow) -> ContextWindow:
+        """Optimize a context window to fit within budget.
+
+        Strategies in order: truncate sections, summarize history, compress
+        tool outputs, drop low-priority sections, hard truncate as last resort.
+
+        Args:
+            window: The context window to optimize.
+
+        Returns:
+            Optimized window (same object, modified in place).
+        """
+        self._inject_estimator(window)
+        before = self._window_total_tokens(window)
+        self._stats["optimizations"] += 1
+        self._stats["tokens_before"] += before
+        if not self._window_over_budget(window):
+            self._stats["tokens_after"] += before
+            return window
+        self._truncate_over_budget_sections(window)
+        self._summarize_history(window)
+        self._compress_tools(window)
+        self._drop_low_priority_sections(window)
+        if self._window_over_budget(window):
+            window = hard_truncate(self, window)
+        self._record_optimization(before, window)
         return window
+
+    @staticmethod
+    def _build_summary_message(summary_text: str, original_count: int) -> dict[str, Any]:
+        """Construye el mensaje system que resume los turnos comprimidos."""
+        return {
+            "role": "system",
+            "content": f"[COMPACTED] {summary_text}",
+            "compressed": True,
+            "original_messages": original_count,
+        }
 
     def compact_history(
         self,
@@ -303,22 +311,13 @@ class ContextWindowManager(StatsMixin):
         """
         if not history or len(history) <= max_messages:
             return history
-
         keep = history[-self._sliding_window_size:]
         compress = history[:-self._sliding_window_size]
-
         summary_text = summarize_messages(compress)
-
         compacted: list[dict] = [
-            {
-                "role": "system",
-                "content": f"[COMPACTED] {summary_text}",
-                "compressed": True,
-                "original_messages": len(compress),
-            }
+            self._build_summary_message(summary_text, len(compress))
         ]
         compacted.extend(keep)
-
         logger.debug(
             "History compaction: %d -> %d messages",
             len(history), len(compacted),

@@ -170,18 +170,30 @@ class ProviderConfig:
                 "WHY: Sin modelos no hay ejecución posible. "
                 "WHERE: ProviderConfig.__post_init__"
             )
-        if self.max_retries < 0:
-            raise ValueError(
-                f"Provider '{self.name}' max_retries cannot be negative ({self.max_retries}). "
-                "WHY: Los reintentos deben ser un número no negativo. "
-                "WHERE: ProviderConfig.__post_init__"
-            )
-        if self.timeout_ms <= 0:
-            raise ValueError(
-                f"Provider '{self.name}' timeout_ms must be > 0 ({self.timeout_ms}). "
-                "WHY: El timeout debe ser un valor positivo. "
-                "WHERE: ProviderConfig.__post_init__"
-            )
+        _validate_provider_limits(self)
+
+
+def _validate_provider_limits(config: ProviderConfig) -> None:
+    """Valida max_retries y timeout_ms positivos del proveedor.
+
+    Args:
+        config: Configuración del proveedor ya construida.
+
+    Raises:
+        ValueError: Si max_retries es negativo o timeout_ms no es positivo.
+    """
+    if config.max_retries < 0:
+        raise ValueError(
+            f"Provider '{config.name}' max_retries cannot be negative ({config.max_retries}). "
+            "WHY: Los reintentos deben ser un número no negativo. "
+            "WHERE: ProviderConfig.__post_init__"
+        )
+    if config.timeout_ms <= 0:
+        raise ValueError(
+            f"Provider '{config.name}' timeout_ms must be > 0 ({config.timeout_ms}). "
+            "WHY: El timeout debe ser un valor positivo. "
+            "WHERE: ProviderConfig.__post_init__"
+        )
 
 
 @dataclass

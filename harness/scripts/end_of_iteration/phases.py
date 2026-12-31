@@ -27,26 +27,14 @@ from .phase4_tokens import calculate_iteration_cost
 from .phase5_commit import interactive_commit, prepare_commit
 
 
-def _phase_bugs(context: dict[str, Any]) -> dict[str, Any]:
-    """Phase 1: Bug Hunting."""
-    report = context["report"]
-    dry_run = context.get("dry_run", False)
-    skip = context.get("skip_bugs", False)
-    changed_files = context.get("changed_files", [])
-    auto_commit = context.get("auto_commit", False)
-
-    _print_banner("FASE 1: Bug Hunting", "\U0001F50D")
-    if skip:
-        _safe_print(f"    {_warn('[SKIP]')} Bug hunting omitido.")
-        return context
-
-    bugs = scan_for_bugs(directory=".", dry_run=dry_run, changed_files=changed_files)
-    bugs = auto_fix_bugs(bugs, dry_run=dry_run)
-    criticals = [b for b in bugs if b.severity == "critical"]
-    majors = [b for b in bugs if b.severity == "major"]
-    fixed = [b for b in bugs if b.status == "fixed"]
-    needs_review = [b for b in bugs if b.status == "needs_review"]
-
+def _print_bug_findings(
+    bugs: list[Any],
+    criticals: list[Any],
+    majors: list[Any],
+    fixed: list[Any],
+    needs_review: list[Any],
+) -> None:
+    """Imprime el resumen y los hallazgos de bugs."""
     _safe_print(f"    {len(bugs)} bugs encontrados "
           f"({len(criticals)} critical, {len(majors)} major, "
           f"{len(bugs) - len(criticals) - len(majors)} minor)")
@@ -58,6 +46,11 @@ def _phase_bugs(context: dict[str, Any]) -> dict[str, Any]:
     for b in needs_review[:5]:
         _safe_print(f"    {_warn('[REVIEW]')} {b.file}:{b.line} - {b.message}")
 
+
+def _handle_critical_bugs(
+    criticals: list[Any], dry_run: bool, auto_commit: bool
+) -> None:
+    """Aborta o bloquea el commit segun bugs criticos."""
     if criticals and not dry_run:
         if auto_commit:
             _safe_print(f"\n    {_err('[BLOCKED]')} {len(criticals)} bug(s) critico(s) - se omite commit automatico.")
@@ -65,33 +58,41 @@ def _phase_bugs(context: dict[str, Any]) -> dict[str, Any]:
             _safe_print(f"\n    {_err('[ABORT]')} {len(criticals)} bug(s) critico(s) encontrados.")
             sys.exit(1)
 
+
+def _phase_bugs(context: dict[str, Any]) -> dict[str, Any]:
+    """Phase 1: Bug Hunting."""
+    report = context["report"]
+    dry_run = context.get("dry_run", False)
+    skip = context.get("skip_bugs", False)
+    changed_files = context.get("changed_files", [])
+    auto_commit = context.get("auto_commit", False)
+    _print_banner("FASE 1: Bug Hunting", "\U0001F50D")
+    if skip:
+        _safe_print(f"    {_warn('[SKIP]')} Bug hunting omitido.")
+        return context
+    bugs = scan_for_bugs(directory=".", dry_run=dry_run, changed_files=changed_files)
+    bugs = auto_fix_bugs(bugs, dry_run=dry_run)
+    criticals = [b for b in bugs if b.severity == "critical"]
+    majors = [b for b in bugs if b.severity == "major"]
+    fixed = [b for b in bugs if b.status == "fixed"]
+    needs_review = [b for b in bugs if b.status == "needs_review"]
+    _print_bug_findings(bugs, criticals, majors, fixed, needs_review)
+    _handle_critical_bugs(criticals, dry_run, auto_commit)
     report.bugs_found = len(bugs)
     report.bugs_critical = len(criticals)
     report.bugs_major = len(majors)
     report.bugs_fixed = len(fixed)
     report.bugs_needs_review = len(needs_review)
-
     context["bugs"] = bugs
     context["sec_findings"] = context.get("sec_findings", [])
     return context
 
 
-def _phase_security(context: dict[str, Any]) -> dict[str, Any]:
-    """Phase 2: Security Review."""
-    report = context["report"]
-    skip = context.get("skip_security", False)
-    changed_files = context.get("changed_files", [])
-
-    _print_banner("FASE 2: Security Scan", "\U0001F6E1\uFE0F")
-    if skip:
-        _safe_print(f"    {_warn('[SKIP]')} Security scan omitido.")
-        return context
-
-    sec_findings = security_scan(directory=".", changed_files=changed_files)
-    critical_sec = [s for s in sec_findings if s.severity == "critical"]
-    major_sec = [s for s in sec_findings if s.severity == "major"]
-    minor_sec = [s for s in sec_findings if s.severity == "minor"]
-
+def _print_security_findings(
+    sec_findings: list[Any], critical_sec: list[Any],
+    major_sec: list[Any], minor_sec: list[Any],
+) -> None:
+    """Imprime el resumen y hallazgos del escaneo de seguridad."""
     _safe_print(f"    {len(sec_findings)} hallazgos de seguridad "
           f"({len(critical_sec)} critical, {len(major_sec)} major, {len(minor_sec)} minor)")
     if critical_sec:
@@ -103,10 +104,24 @@ def _phase_security(context: dict[str, Any]) -> dict[str, Any]:
         _safe_print(f"    {_warn('[MAJOR]')} {s.file}:{s.line} - {s.message}")
     for s in minor_sec:
         _safe_print(f"    {'[MINOR]'} {s.file}:{s.line} - {s.message}")
-
     if critical_sec:
         _safe_print(f"\n    {_warn('[WARN]')} Secretos encontrados pero NO se bloquea el pipeline.")
 
+
+def _phase_security(context: dict[str, Any]) -> dict[str, Any]:
+    """Phase 2: Security Review."""
+    report = context["report"]
+    skip = context.get("skip_security", False)
+    changed_files = context.get("changed_files", [])
+    _print_banner("FASE 2: Security Scan", "\U0001F6E1\uFE0F")
+    if skip:
+        _safe_print(f"    {_warn('[SKIP]')} Security scan omitido.")
+        return context
+    sec_findings = security_scan(directory=".", changed_files=changed_files)
+    critical_sec = [s for s in sec_findings if s.severity == "critical"]
+    major_sec = [s for s in sec_findings if s.severity == "major"]
+    minor_sec = [s for s in sec_findings if s.severity == "minor"]
+    _print_security_findings(sec_findings, critical_sec, major_sec, minor_sec)
     report.security_issues = len(sec_findings)
     report.secrets_found = len(critical_sec)
     context["sec_findings"] = sec_findings

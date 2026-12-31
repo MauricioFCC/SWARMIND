@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from .components import HarnessTree
+
+logger = logging.getLogger(__name__)
 
 
 class HarnessLibrary:
@@ -42,7 +45,12 @@ class HarnessLibrary:
             return None
         try:
             return HarnessTree.from_dict(json.loads(p.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "library: WHAT=no se pudo leer harness; WHY=%s; WHERE=get; id=%s",
+                exc,
+                harness_id,
+            )
             return None
 
     def list_ids(self) -> list[str]:

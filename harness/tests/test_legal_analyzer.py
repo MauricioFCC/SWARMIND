@@ -251,6 +251,19 @@ class TestSummarize:
 # ---------------------------------------------------------------------------
 
 
+def _compare_documents_fixtures() -> tuple[str, str]:
+    """Devuelve dos documentos legales que comparten la Corte Constitucional."""
+    doc1 = (
+        "La Corte Constitucional en Sentencia C-123 de 2024 "
+        "aplico la Ley 100 de 1993."
+    )
+    doc2 = (
+        "La Corte Constitucional en Sentencia T-456 de 2024 "
+        "aplico el Decreto 410 de 1971."
+    )
+    return doc1, doc2
+
+
 class TestCompareDocuments:
     """Suite de pruebas para comparacion de documentos."""
 
@@ -265,14 +278,7 @@ class TestCompareDocuments:
         - similarity (float)
         - type_1 y type_2 (str)
         """
-        doc1 = (
-            "La Corte Constitucional en Sentencia C-123 de 2024 "
-            "aplico la Ley 100 de 1993."
-        )
-        doc2 = (
-            "La Corte Constitucional en Sentencia T-456 de 2024 "
-            "aplico el Decreto 410 de 1971."
-        )
+        doc1, doc2 = _compare_documents_fixtures()
         result = analyzer.compare_documents(doc1, doc2)
 
         assert "shared_entities" in result

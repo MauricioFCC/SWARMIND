@@ -12,15 +12,23 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .models import AuditEntry, ExecutionHooks
+from .models import AuditEntry, ExecutionHooks, PreExecHook
+
+if TYPE_CHECKING:
+    from .models import User
 
 logger = logging.getLogger(__name__)
 
 
 class _PermissionsMixin:
     """Mixin con verificacion de permisos y execution hooks."""
+
+    if TYPE_CHECKING:
+        _users: dict[str, User]
+        _audit_log: list[AuditEntry]
+        _hooks: ExecutionHooks
 
     # ------------------------------------------------------------------
     # Verificacion de permisos
@@ -30,77 +38,106 @@ class _PermissionsMixin:
                          context: dict[str, Any] | None = None) -> bool:
         """Verificar si un usuario tiene un permiso especifico.
 
-        Evalua la cadena completa: usuario existe -> habilitado -> hook
-        pre_exec -> permiso en lista -> audit trail. Invoca los hooks
-        correspondientes en cada etapa.
-
-        Args:
-            username: Nombre del usuario.
-            permission: Permiso a verificar (ej: 'delete_agent').
-            context: Contexto opcional de la operacion para los hooks.
+        Cadena: usuario existe -> habilitado -> pre_exec -> permiso ->
+        audit trail, invocando hooks en cada etapa.
 
         Returns:
             bool: True si el usuario tiene el permiso, False en caso contrario.
         """
         context = context or {}
         user = self._users.get(username)
-
-        # 1. Verificar que el usuario exista
         if user is None:
-            self._audit(
-                "DENIED",
+            return self._deny_permission(
+                username, permission, context,
                 f"Usuario '{username}' no existe (permiso={permission})",
+                "usuario no existe",
             )
-            self._invoke_on_deny(username, permission, context,
-                                 "usuario no existe")
-            self._invoke_post_exec(username, permission, context, granted=False)
-            return False
-
-        # 2. Verificar que el usuario este habilitado
         if not user.enabled:
+            return self._deny_permission(
+                username, permission, context,
+                f"Usuario '{username}' deshabilitado (permiso={permission})",
+                "usuario deshabilitado",
+            )
+        pre_exec = self._hooks.pre_exec
+        if pre_exec is not None:
+            pre_result = self._run_pre_exec(pre_exec, username, permission, context)
+            if pre_result is not None:
+                return pre_result
+        return self._finalize_permission(username, permission, context, user)
+
+    def _deny_permission(self, username: str, permission: str,
+                         context: dict[str, Any], detail: str,
+                         deny_reason: str) -> bool:
+        """Registra una denegacion, invoca hooks y retorna False.
+
+        Args:
+            username: Usuario afectado.
+            permission: Permiso denegado.
+            context: Contexto de la operacion.
+            detail: Detalle para el audit trail.
+            deny_reason: Razon para el hook on_deny.
+
+        Returns:
+            bool: Siempre False.
+        """
+        self._audit("DENIED", detail)
+        self._invoke_on_deny(username, permission, context, deny_reason)
+        self._invoke_post_exec(username, permission, context, granted=False)
+        return False
+
+    def _run_pre_exec(self, pre_exec: PreExecHook, username: str,
+                      permission: str,
+                      context: dict[str, Any]) -> bool | None:
+        """Ejecuta el hook pre_exec; retorna False si deniega o falla.
+
+        Returns:
+            bool | None: False si bloquea/falla, None si permite continuar.
+        """
+        try:
+            pre_result = pre_exec(username, permission, context)
+        except Exception as exc:  # noqa: BLE001 - se registra y se deniega
+            return self._handle_pre_exec_error(username, permission, context, exc)
+        if pre_result is False:
             self._audit(
                 "DENIED",
-                f"Usuario '{username}' deshabilitado (permiso={permission})",
+                f"Usuario '{username}' bloqueado por pre_exec "
+                f"(permiso={permission})",
             )
             self._invoke_on_deny(username, permission, context,
-                                 "usuario deshabilitado")
-            self._invoke_post_exec(username, permission, context, granted=False)
+                                 "bloqueado por pre_exec hook")
+            self._invoke_post_exec(username, permission, context,
+                                   granted=False)
             return False
+        return None
 
-        # 3. Hook pre_exec — permite denegar antes de la verificacion
-        if self._hooks.pre_exec is not None:
-            try:
-                pre_result = self._hooks.pre_exec(username, permission, context)
-                if pre_result is False:
-                    self._audit(
-                        "DENIED",
-                        f"Usuario '{username}' bloqueado por pre_exec "
-                        f"(permiso={permission})",
-                    )
-                    self._invoke_on_deny(username, permission, context,
-                                         "bloqueado por pre_exec hook")
-                    self._invoke_post_exec(username, permission, context,
-                                           granted=False)
-                    return False
-            except Exception as exc:
-                logger.exception(
-                    "MultiUserGovernance: pre_exec hook fallo para "
-                    "usuario='%s' permiso='%s'",
-                    username, permission,
-                )
-                self._audit(
-                    "HOOK_ERROR",
-                    f"pre_exec hook error para '{username}': {exc}",
-                )
-                # Denegar por seguridad ante fallo del hook
-                self._invoke_post_exec(username, permission, context,
-                                       granted=False)
-                return False
+    def _handle_pre_exec_error(self, username: str, permission: str,
+                               context: dict[str, Any], exc: Exception) -> bool:
+        """Registra fallo del pre_exec, audita y deniega por seguridad.
 
-        # 4. Verificar permiso en la lista
+        Returns:
+            bool: Siempre False.
+        """
+        logger.exception(
+            "MultiUserGovernance: pre_exec hook fallo para "
+            "usuario='%s' permiso='%s'",
+            username, permission,
+        )
+        self._audit(
+            "HOOK_ERROR",
+            f"pre_exec hook error para '{username}': {exc}",
+        )
+        self._invoke_post_exec(username, permission, context, granted=False)
+        return False
+
+    def _finalize_permission(self, username: str, permission: str,
+                             context: dict[str, Any],
+                             user: Any) -> bool:
+        """Verifica el permiso en lista, audita e invoca post_exec.
+
+        Returns:
+            bool: True si tiene el permiso, False en caso contrario.
+        """
         has_perm = permission in user.permissions
-
-        # 5. Audit trail y hooks post ejecucion
         if has_perm:
             self._audit(
                 "GRANTED",
@@ -114,7 +151,6 @@ class _PermissionsMixin:
             )
             self._invoke_on_deny(username, permission, context,
                                  "permiso no asignado")
-
         self._invoke_post_exec(username, permission, context,
                                granted=has_perm)
         return has_perm

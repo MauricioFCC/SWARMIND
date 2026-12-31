@@ -295,18 +295,10 @@ class FederationBus:
             TaskState.COMPLETED if success else TaskState.FAILED
         )
         if not success:
-            stderr_tail = stderr.strip().splitlines()
-            detail = stderr_tail[-1] if stderr_tail else "sin stderr"
-            final = replace(final, error=(
-                f"FederationBus: el agente destino terminó con exit code "
-                f"{exit_code}. WHY: {detail[:200]}. WHERE: subprocess en "
-                f"'{final.target_project}'."
-            ))
+            final = replace(final, error=_failure_detail(final, exit_code, stderr))
         final = replace(final, artifacts=(f"exit_code={exit_code}",))
         self._store.save(final)
-        self._audit_log(
-            final, "complete" if success else "fail", f"exit={exit_code}"
-        )
+        self._audit_log(final, "complete" if success else "fail", f"exit={exit_code}")
         return SendResult(task=final, stdout_preview=stdout[:200], exit_code=exit_code)
 
     def send_task(self, task: FederatedTask) -> SendResult:
@@ -334,6 +326,17 @@ class FederationBus:
             working, "send",
             f"skill={working.skill_id} prompt={_mask_prompt(working.prompt)}",
         )
+        return self._execute_working(working)
+
+    def _execute_working(self, working: FederatedTask) -> SendResult:
+        """Ejecuta el subproceso remoto y finaliza la tarea WORKING.
+
+        Args:
+            working: Tarea en estado WORKING.
+
+        Returns:
+            SendResult con estado terminal.
+        """
         started = time.perf_counter()
         try:
             exit_code, stdout, stderr = self._run_remote(working)
@@ -349,3 +352,23 @@ class FederationBus:
             working.task_id, exit_code, elapsed,
         )
         return self._finalize(working, exit_code, stdout, stderr)
+
+
+def _failure_detail(task: FederatedTask, exit_code: int, stderr: str) -> str:
+    """Construye el mensaje WHAT+WHY+WHERE de una tarea fallida.
+
+    Args:
+        task: Tarea en estado terminal FAILED.
+        exit_code: Codigo de salida del proceso remoto.
+        stderr: Salida de error del proceso remoto.
+
+    Returns:
+        Mensaje de error accionable.
+    """
+    stderr_tail = stderr.strip().splitlines()
+    detail = stderr_tail[-1] if stderr_tail else "sin stderr"
+    return (
+        f"FederationBus: el agente destino terminó con exit code "
+        f"{exit_code}. WHY: {detail[:200]}. WHERE: subprocess en "
+        f"'{task.target_project}'."
+    )

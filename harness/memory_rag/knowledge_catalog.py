@@ -34,6 +34,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from harness.memory_rag.embeddings import make_embedding
+from harness.memory_rag.knowledge_catalog_lifecycle import CatalogLifecycleMixin
 from harness.memory_rag.knowledge_catalog_types import (
     CatalogEntry,
     CatalogLink,
@@ -53,6 +54,7 @@ from harness.memory_rag.knowledge_catalog_usage import (
     usage_path,
 )
 from harness.memory_rag.knowledge_graph import KnowledgeGraph
+from harness.memory_rag.ruscadb import RuscadbError
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +105,7 @@ class CatalogStore(Protocol):
         """Estadísticas de la colección."""
 
 
-class KnowledgeCatalog:
+class KnowledgeCatalog(CatalogLifecycleMixin):
     """Catálogo dual-store: colección RuscaDB + grafo tipado.
 
     Args:
@@ -193,13 +195,19 @@ class KnowledgeCatalog:
             entries: Entradas validadas a indexar.
 
         Returns:
-            Reporte ``{"inserted", "updated", "skipped", "errors"}``.
+            Reporte ``{"inserted", "updated", "refreshed", "skipped", "errors"}``.
         """
-        report: dict[str, Any] = {"inserted": 0, "updated": 0, "skipped": 0, "errors": []}
+        report: dict[str, Any] = {
+            "inserted": 0,
+            "updated": 0,
+            "refreshed": 0,
+            "skipped": 0,
+            "errors": [],
+        }
         for entry in entries:
             try:
                 self._index_one(entry, report)
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuscadbError) as exc:
                 report["errors"].append(f"{entry.url}: {exc}")
         self._save_index()
         self._save_graph()
@@ -209,26 +217,18 @@ class KnowledgeCatalog:
         """Indexa una entrada y actualiza contadores del reporte."""
         cid = entry.catalog_id
         huella = content_hash(entry)
+        meta = entry_metadata(entry)
         previo = self._index.get(cid)
         if previo is not None and previo.get("content_hash") == huella:
-            report["skipped"] += 1
+            if previo.get("metadata") == meta:
+                report["skipped"] += 1
+                return
+            self._refresh_entry(cid, previo, entry, meta, report)
             return
         if previo is not None:
-            self.store.delete(self.collection, [str(previo["row_id"])])
-            self._row_to_cid.pop(str(previo["row_id"]), None)
-        texto = catalog_text(entry)
-        vector = np.asarray(self._embed(texto), dtype=np.float32).reshape(1, -1)
-        meta = entry_metadata(entry)
-        fila = self.store.insert(self.collection, vector, [meta], texts=[texto])[0]
-        self._index[cid] = {
-            "row_id": fila,
-            "content_hash": huella,
-            "version": int(previo.get("version", 0)) + 1 if previo else 1,
-            "metadata": meta,
-        }
-        self._row_to_cid[fila] = cid
-        self._graph_entry(entry)
-        report["updated" if previo else "inserted"] += 1
+            self._replace_entry(cid, previo, entry, huella, meta, report)
+            return
+        self._insert_entry(cid, entry, huella, meta, report)
 
     def _graph_entry(self, entry: CatalogEntry) -> None:
         """Añade la entrada y sus aristas al grafo tipado."""

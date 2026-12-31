@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from .cognitive import CognitiveState
 from .models import HealthStatus
@@ -19,6 +20,9 @@ logger = logging.getLogger("harness.orchestrator.health")
 class _CognitiveMixin:
     """Mixin con el check cognitivo y la gestion de sesiones."""
 
+    _cognitive_states: dict[str, CognitiveState]
+    _telemetry_tracker: Any
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -27,62 +31,78 @@ class _CognitiveMixin:
         """
         Nivel 3: Cognitive Check.
 
-        Verifica que las sesiones activas esten progresando:
-          - No hay Repeater (misma subtask repetida)
-          - No hay Wanderer (sin progreso)
-          - No hay Looper (alternancia sin avance)
-          - No hay Timeout (nivel muy largo)
+        Verifica que las sesiones activas esten progresando (sin Repeater,
+        Wanderer, Looper ni Timeout).
 
         Args:
             session_id: Si se especifica, solo checkea esa sesion.
                         Si es None, checkea todas las sesiones trackeadas.
         """
-        issues = []
-        sessions_to_check = []
-
-        if session_id:
-            state = self._cognitive_states.get(session_id)
-            if state:
-                sessions_to_check = [state]
-            else:
-                issues.append(f"Session '{session_id}' no encontrada")
-        else:
-            sessions_to_check = list(self._cognitive_states.values())
+        issues: list[str] = []
+        sessions_to_check = self._resolve_sessions(session_id, issues)
 
         if not sessions_to_check:
             # No hay sesiones activas — es normal si esta ocioso
             return HealthStatus(
-                healthy=True,
-                level="cognitive",
-                status="ok",
+                healthy=True, level="cognitive", status="ok",
                 message="Sin sesiones activas (sistema ocioso)",
                 details={"active_sessions": 0},
             )
 
-        all_healthy = True
-        session_details = {}
-        for state in sessions_to_check:
-            health = state.get_health()
-            session_details[state.session_id] = health
-            if not health["healthy"]:
-                all_healthy = False
-                issues.extend(health["issues"])
+        healthy, session_details = self._aggregate_cognitive(
+            sessions_to_check, issues,
+        )
+        return self._build_cognitive_status(
+            sessions_to_check, session_details, issues, healthy,
+        )
 
-        healthy = all_healthy and len(issues) == 0
+    @staticmethod
+    def _build_cognitive_status(
+        sessions: list[CognitiveState],
+        session_details: dict[str, dict[str, Any]],
+        issues: list[str], healthy: bool,
+    ) -> HealthStatus:
+        """Construye el HealthStatus cognitivo con mensaje y detalles."""
         return HealthStatus(
             healthy=healthy,
             level="cognitive",
             status="ok" if healthy else "warning",
             message=(
-                f"{len(sessions_to_check)} sesiones OK"
+                f"{len(sessions)} sesiones OK"
                 if healthy else f"Issues: {'; '.join(issues[:3])}"
             ),
             details={
-                "active_sessions": len(sessions_to_check),
+                "active_sessions": len(sessions),
                 "sessions": session_details,
                 "issues": issues,
             },
         )
+
+    def _resolve_sessions(
+        self, session_id: str | None, issues: list[str],
+    ) -> list[CognitiveState]:
+        """Resuelve las sesiones a evaluar y registra una sesion ausente."""
+        if not session_id:
+            return list(self._cognitive_states.values())
+        state = self._cognitive_states.get(session_id)
+        if state:
+            return [state]
+        issues.append(f"Session '{session_id}' no encontrada")
+        return []
+
+    def _aggregate_cognitive(
+        self, sessions: list[CognitiveState], issues: list[str],
+    ) -> tuple[bool, dict[str, dict[str, Any]]]:
+        """Evalua la salud de cada sesion y agrega detalles e issues."""
+        all_healthy = True
+        session_details: dict[str, dict[str, Any]] = {}
+        for state in sessions:
+            health = state.get_health()
+            session_details[state.session_id] = health
+            if not health["healthy"]:
+                all_healthy = False
+                issues.extend(health["issues"])
+        return all_healthy and len(issues) == 0, session_details
 
     def check_all(self) -> dict[str, HealthStatus]:
         """

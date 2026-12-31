@@ -1,5 +1,5 @@
 """
-Harness — Multi-agent orchestration engine with LanceDB memory.
+Harness — Motor de orquestacion multi-agente con memoria RuscaDB.
 
 Entry points:
     python -m harness           -> run.main()

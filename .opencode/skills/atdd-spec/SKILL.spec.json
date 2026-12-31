@@ -5,19 +5,43 @@
   "contract": {
     "input": {
       "type": "object",
-      "required": ["requirement"],
+      "required": [
+        "requirement"
+      ],
       "properties": {
-        "requirement": {"type": "string", "description": "Requerimiento de la feature en lenguaje natural"},
-        "language": {"type": "string", "description": "Lenguaje objetivo (default: Python)"}
+        "requirement": {
+          "type": "string",
+          "description": "Requerimiento de la feature en lenguaje natural"
+        },
+        "language": {
+          "type": "string",
+          "description": "Lenguaje objetivo (default: Python)"
+        }
       }
     },
     "output": {
       "type": "object",
-      "required": ["spec", "tests", "code"],
+      "required": [
+        "spec",
+        "tests",
+        "code"
+      ],
       "properties": {
-        "spec": {"type": "string", "description": "Acceptance criteria en lenguaje natural + ejemplos"},
-        "tests": {"type": "array", "items": {"type": "string"}, "description": "Tests escritos ANTES del codigo"},
-        "code": {"type": "string", "description": "Implementacion minima que pasa los tests"}
+        "spec": {
+          "type": "string",
+          "description": "Acceptance criteria en lenguaje natural + ejemplos"
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tests escritos ANTES del codigo"
+        },
+        "code": {
+          "type": "string",
+          "description": "Implementacion minima que pasa los tests"
+        }
       }
     }
   },
@@ -36,5 +60,27 @@
     "Ningun test se parchea para 'pintar verde'",
     "El ciclo siempre es RED -> GREEN -> REFACTOR"
   ],
-  "failing_test": "tests/test_atdd_spec_example.py"
+  "failing_test": "tests/test_atdd_spec_example.py",
+  "source_sha256": "b02dd882bbc09ace1424edfad0a4651b73e5435310e23f37d73435c2cb15cd28",
+  "provenance": {
+    "generator": "scripts/generate_skill_specs.py",
+    "generator_version": "1.0.0",
+    "source": "SKILL.md",
+    "contract": "manual"
+  },
+  "routing": {
+    "triggers": [
+      "Usar cuando se desarrolla una feature con ciclo Spec→Test→Code: especificación de comportamiento primero, tests como prompt+verificación, implementación mínima, refactor"
+    ],
+    "body_keywords": [
+      "implementacion",
+      "minima",
+      "green",
+      "atdd",
+      "concretos",
+      "verdes",
+      "correcto",
+      "email"
+    ]
+  }
 }

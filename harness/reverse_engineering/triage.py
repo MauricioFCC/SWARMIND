@@ -217,25 +217,48 @@ def inventory_archive(path: Path, limit: int = 200) -> list[dict[str, Any]]:
     Raises:
         ValueError: Si el archivo no es ZIP ni TAR.
     """
-    entries: list[dict[str, Any]] = []
     if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as archive:
-            entries.extend(
-                {"name": info.filename, "size": info.file_size}
-                for info in archive.infolist()[:limit]
-            )
-        return entries
+        return _zip_entries(path, limit)
     if tarfile.is_tarfile(path):
-        with tarfile.open(path) as archive:
-            entries.extend(
-                {"name": member.name, "size": member.size}
-                for member in archive.getmembers()[:limit]
-            )
-        return entries
+        return _tar_entries(path, limit)
     raise ValueError(
         f"WHAT: {path} no es un ZIP ni TAR WHY: inventario solo para archivos soportados "
         f"WHERE: triage.inventory_archive"
     )
+
+
+def _zip_entries(path: Path, limit: int) -> list[dict[str, Any]]:
+    """Lista entradas de un archivo ZIP sin extraerlas.
+
+    Args:
+        path: Archivo ZIP.
+        limit: Maximo de entradas a listar.
+
+    Returns:
+        Lista de ``{"name", "size"}``.
+    """
+    with zipfile.ZipFile(path) as archive:
+        return [
+            {"name": info.filename, "size": info.file_size}
+            for info in archive.infolist()[:limit]
+        ]
+
+
+def _tar_entries(path: Path, limit: int) -> list[dict[str, Any]]:
+    """Lista entradas de un archivo TAR sin extraerlas.
+
+    Args:
+        path: Archivo TAR.
+        limit: Maximo de entradas a listar.
+
+    Returns:
+        Lista de ``{"name", "size"}``.
+    """
+    with tarfile.open(path) as archive:
+        return [
+            {"name": member.name, "size": member.size}
+            for member in archive.getmembers()[:limit]
+        ]
 
 
 def triage_evidence(path: Path, mode: Mode = Mode.CLEAN_ROOM) -> Evidence:

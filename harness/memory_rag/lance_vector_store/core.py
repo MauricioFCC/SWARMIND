@@ -61,6 +61,22 @@ def _resolve_backend(backend: str | None, config: Any = None) -> str:
     return str(backend or DEFAULT_BACKEND).lower()
 
 
+def _load_ruscadb_library() -> bool:
+    """Carga la libreria dinamica de RuscaDB; False si no esta disponible.
+
+    Returns:
+        True si la libreria cargo, False si fallo (se degrada a LanceDB).
+    """
+    try:
+        from ..ruscadb import load_library
+
+        load_library()
+    except (ImportError, OSError) as exc:
+        logger.warning("RuscaDB no instalado (%s); backend efectivo = lancedb", exc)
+        return False
+    return True
+
+
 class LanceVectorStore(_LanceDBBackendMixin, _LifecycleMixin):
     """
     Unified vector store that wraps LanceDB.
@@ -79,61 +95,69 @@ class LanceVectorStore(_LanceDBBackendMixin, _LifecycleMixin):
         config: MemoryConfig | None = None,
         backend: str | None = None,
     ) -> Any:
-        """Devuelve el adaptador que corresponde al backend efectivo.
-
-        Con backend ``ruscadb`` (default) se construye y devuelve un
-        :class:`RuscaDBStore`; Python no invoca ``__init__`` de esta clase
-        porque el objeto devuelto no es una instancia de ``cls``. Si RuscaDB
-        no esta disponible se degrada a LanceDB/in-memory con warning.
+        """Devuelve el adaptador del backend efectivo (RuscaDB o LanceDB).
 
         Args:
-            db_path: Ruta de la base.
-            allow_fallback: Habilita fallback in-memory (LanceDB).
-            config: MemoryConfig opcional.
-            backend: Backend pedido.
+            db_path: Ruta de la base; allow_fallback: fallback in-memory.
+            config: MemoryConfig opcional; backend: backend pedido.
 
         Returns:
             Instancia de RuscaDBStore o de LanceVectorStore.
+        """
+        if cls is not LanceVectorStore or _resolve_backend(backend, config) != "ruscadb":
+            return super().__new__(cls)
+        if not _load_ruscadb_library():
+            return super().__new__(cls)
+        try:
+            return cls._open_ruscadb(db_path, allow_fallback, config)
+        except (ImportError, OSError, RuntimeError) as exc:
+            return cls._ruscadb_failed(exc, allow_fallback)
+
+    @staticmethod
+    def _open_ruscadb(
+        db_path: str | None,
+        allow_fallback: bool,
+        config: MemoryConfig | None,
+    ) -> Any:
+        """Construye un RuscaDBStore para el backend efectivo.
+
+        Args:
+            db_path: Ruta de la base.
+            allow_fallback: Fallback in-memory solicitado.
+            config: MemoryConfig opcional.
+
+        Returns:
+            Instancia de RuscaDBStore.
 
         Raises:
-            No propaga errores de RuscaDB: los convierte en fallback a LanceDB.
+            ImportError, OSError, RuntimeError: Si RuscaDB no puede abrirse.
         """
-        if cls is not LanceVectorStore:
-            return super().__new__(cls)
-        if _resolve_backend(backend, config) != "ruscadb":
-            return super().__new__(cls)
-        try:
-            from ..ruscadb import load_library
+        from ..ruscadb_store import RuscaDBStore
 
-            load_library()
-        except (ImportError, OSError) as exc:
-            # El artefacto dinamico no esta en esta plataforma/instalacion:
-            # degradar es el unico camino (no hay motor que abrir).
-            logger.warning(
-                "RuscaDB no instalado (%s); backend efectivo = lancedb", exc
-            )
-            return super().__new__(cls)
-        try:
-            from ..ruscadb_store import RuscaDBStore
+        return RuscaDBStore(db_path=db_path, allow_fallback=allow_fallback, config=config)
 
-            return RuscaDBStore(
-                db_path=db_path, allow_fallback=allow_fallback, config=config
-            )
-        except (ImportError, OSError, RuntimeError) as exc:
-            if allow_fallback:
-                logger.warning(
-                    "RuscaDB fallo (%s) con allow_fallback=True; backend = lancedb",
-                    exc,
-                )
-                return super().__new__(cls)
-            # Fail-fast: desviar escrituras a otra base produce memoria
-            # partida y perdida silenciosa de persistencia (DB bloqueada,
-            # corrupta o lock de otro proceso).
-            raise RuntimeError(
-                "LanceVectorStore | WHAT=adaptador_ruscadb_no_disponible | "
-                f"WHY={exc} | WHERE=LanceVectorStore.__new__ | "
-                "sugerencia: allow_fallback=True o backend='lancedb'"
-            ) from exc
+    @classmethod
+    def _ruscadb_failed(cls, exc: Exception, allow_fallback: bool) -> Any:
+        """Decide fallback o error fail-fast tras fallo de RuscaDB.
+
+        Args:
+            exc: Excepcion original de RuscaDB.
+            allow_fallback: Si True degrada a LanceDB.
+
+        Returns:
+            Nueva instancia de LanceVectorStore si hay fallback.
+
+        Raises:
+            RuntimeError: Si no se permite fallback.
+        """
+        if allow_fallback:
+            logger.warning("RuscaDB fallo (%s) con allow_fallback=True; backend = lancedb", exc)
+            return super().__new__(cls)
+        raise RuntimeError(
+            "LanceVectorStore | WHAT=adaptador_ruscadb_no_disponible | "
+            f"WHY={exc} | WHERE=LanceVectorStore.__new__ | "
+            "sugerencia: allow_fallback=True o backend='lancedb'"
+        ) from exc
 
     def __init__(
         self,
@@ -145,45 +169,55 @@ class LanceVectorStore(_LanceDBBackendMixin, _LifecycleMixin):
         """Inicializa el vector store con conexion a LanceDB.
 
         Args:
-            db_path: Ruta a la base LanceDB. Si no se especifica, se usa
-                     la ruta por defecto o la del MemoryConfig.
-            allow_fallback: Permitir fallback a memoria en RAM si LanceDB falla.
-            config: MemoryConfig opcional. Si se provee, db_path y allow_fallback
-                    se toman del config si no se especifican explicitamente.
-            backend: Backend solicitado; ``ruscadb`` solo llega aqui si
-                    ``__new__`` no pudo construir el adaptador RuscaDB.
+            db_path: Ruta a la base LanceDB (default: config o memoria central).
+            allow_fallback: Permitir fallback a memoria en RAM.
+            config: MemoryConfig opcional.
+            backend: Backend solicitado.
+        """
+        resolved, allow_fallback, db_path = self._resolve_init_args(
+            db_path, allow_fallback, config, backend,
+        )
+        self._backend = resolved
+        self._rusca = None
+        self.db_path = db_path
+        self._lancedb_available = False
+        self._db: Any = None
+        self._mem_collections: dict[str, _Collection] = {}
+        self._embedding_dim: int = 384
+        self._allow_fallback = allow_fallback
+        self._init_storage()
+
+    @staticmethod
+    def _resolve_init_args(
+        db_path: str | None,
+        allow_fallback: bool,
+        config: MemoryConfig | None,
+        backend: str | None,
+    ) -> tuple[str, bool, str | None]:
+        """Resuelve backend, fallback y ruta efectiva de inicializacion.
+
+        Args:
+            db_path: Ruta explicita de la base.
+            allow_fallback: Fallback in-memory solicitado.
+            config: MemoryConfig opcional.
+            backend: Backend solicitado.
+
+        Returns:
+            Tupla ``(backend, allow_fallback, db_path)`` efectiva.
         """
         resolved = _resolve_backend(backend, config)
         if resolved == "ruscadb":
-            # __new__ ya habria devuelto el RuscaDBStore; llegar aqui implica
-            # que el motor no esta disponible y se degrada a LanceDB.
             logger.info("Fallback de backend: ruscadb no disponible, se usa lancedb")
             resolved = "lancedb"
         if resolved == "memory":
-            # El backend memory ES el fallback in-memory: no tiene sentido
-            # exigir lancedb para usarlo.
             allow_fallback = True
-        self._backend = resolved
-        self._rusca = None
         if config:
-            self.db_path = db_path or config.lancedb_path
+            path = db_path or config.lancedb_path
             if not allow_fallback:
                 allow_fallback = config.allow_fallback
         else:
-            # Default: memoria central (MemoryConfig resuelve env > .swarmind_config
-            # > legacy). Evita DBs paralelas en rutas relativas al codigo.
-            self.db_path = (
-                db_path
-                or _lance_vector_store.get_memory_config().lancedb_path
-                or LANCEDB_ROOT
-            )
-        self._lancedb_available = False
-        self._db: Any = None  # LanceDB connection or None
-        self._mem_collections: dict[str, _Collection] = {}
-        self._embedding_dim: int = 384  # default; adjusted on first insert
-        self._allow_fallback = allow_fallback
-
-        self._init_storage()
+            path = db_path or _lance_vector_store.get_memory_config().lancedb_path or LANCEDB_ROOT
+        return resolved, allow_fallback, path
 
     # ------------------------------------------------------------------
     # Initialisation
@@ -349,18 +383,10 @@ class LanceVectorStore(_LanceDBBackendMixin, _LifecycleMixin):
     # ------------------------------------------------------------------
 
     def hybrid_search(
-        self,
-        collection: str,
-        query_vector: np.ndarray,
-        query_text: str = "",
-        top_k: int = 5,
-        **kwargs: Any,
+        self, collection: str, query_vector: np.ndarray,
+        query_text: str = "", top_k: int = 5, **kwargs: Any,
     ) -> list[dict[str, Any]]:
-        """
-        Hybrid search combining vector similarity with keyword filtering.
-
-        The keyword filter is matched against the 'domain' and 'tags' fields
-        of stored metadata.
+        """Hybrid search: similitud vectorial + re-ranking por keyword.
 
         Args:
             collection: Collection name.
@@ -370,47 +396,56 @@ class LanceVectorStore(_LanceDBBackendMixin, _LifecycleMixin):
             **kwargs: ``keyword_filter`` se acepta como alias historico.
 
         Returns:
-            List of result dicts.
+            List of result dicts ordered by combined score.
         """
         alias = kwargs.pop("keyword_filter", None)
         if alias is not None:
             query_text = str(alias)
-        # Start with vector search, then re-rank by keyword presence
         vector_results = self.search(collection, query_vector, top_k * 3)
-
-        kw_lower = query_text.lower()
-
-        def _keyword_score(item: dict[str, Any]) -> float:
-            meta = item.get("metadata", {})
-            fields_to_check = [
-                str(meta.get("domain", "")),
-                str(meta.get("title", "")),
-                str(meta.get("chunk", "")),
-                " ".join(meta.get("tags", [])),
-            ]
-            text = " ".join(fields_to_check).lower()
-            return 1.0 if kw_lower in text else 0.0
-
-        for item in vector_results:
-            item["_keyword_bonus"] = _keyword_score(item)
-
-        # Combined score: 0.7 * vector_score + 0.3 * keyword_bonus
-        for item in vector_results:
-            score = item.get("score", 0.0)
-            bonus = item.get("_keyword_bonus", 0.0)
-            item["combined_score"] = 0.7 * score + 0.3 * bonus
-
+        self._apply_keyword_bonus(vector_results, query_text.lower())
         reranked = sorted(
-            vector_results,
-            key=lambda x: x.get("combined_score", 0.0),
-            reverse=True,
+            vector_results, key=lambda x: x.get("combined_score", 0.0), reverse=True,
         )
-
-        # Strip internal keys before returning
         for item in reranked:
             item.pop("_keyword_bonus", None)
-
         return reranked[:top_k]
+
+    @staticmethod
+    def _keyword_bonus(item: dict[str, Any], kw_lower: str) -> float:
+        """Puntua 1.0 si la keyword aparece en campos indexables del item.
+
+        Args:
+            item: Resultado de busqueda con metadata.
+            kw_lower: Keyword en minusculas.
+
+        Returns:
+            1.0 si aparece en domain/title/chunk/tags, 0.0 si no.
+        """
+        meta = item.get("metadata", {})
+        fields_to_check = [
+            str(meta.get("domain", "")),
+            str(meta.get("title", "")),
+            str(meta.get("chunk", "")),
+            " ".join(meta.get("tags", [])),
+        ]
+        text = " ".join(fields_to_check).lower()
+        return 1.0 if kw_lower in text else 0.0
+
+    def _apply_keyword_bonus(
+        self,
+        vector_results: list[dict[str, Any]],
+        kw_lower: str,
+    ) -> None:
+        """Anade ``_keyword_bonus`` y ``combined_score`` a cada resultado.
+
+        Args:
+            vector_results: Resultados del vector store (mutados in-place).
+            kw_lower: Keyword en minusculas.
+        """
+        for item in vector_results:
+            bonus = self._keyword_bonus(item, kw_lower)
+            item["_keyword_bonus"] = bonus
+            item["combined_score"] = 0.7 * item.get("score", 0.0) + 0.3 * bonus
 
     # ------------------------------------------------------------------
     # Stats

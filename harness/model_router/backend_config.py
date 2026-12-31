@@ -20,7 +20,10 @@ import logging
 import os
 import shutil
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+
+from harness.common import env_float, env_int
 
 logger = logging.getLogger("harness.model_router.backend_config")
 
@@ -69,44 +72,8 @@ ENV_RETRY_ATTEMPTS = "SWARMIND_LOCAL_RETRY_ATTEMPTS"
 ENV_RETRY_BACKOFF_S = "SWARMIND_LOCAL_RETRY_BACKOFF_S"
 
 
-def _env_int(name: str, default: int) -> int:
-    """Lee un entero de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Entero leido o default.
-    """
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("backend_config: %s=%r no es entero; uso %s", name, raw, default)
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    """Lee un float de entorno (default si ausente o invalido).
-
-    Args:
-        name: Nombre de la variable.
-        default: Valor si no existe o no parsea.
-
-    Returns:
-        Float leido o default.
-    """
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        logger.warning("backend_config: %s=%r no es float; uso %s", name, raw, default)
-        return default
+_env_int = partial(env_int, source="backend_config", log=logger)
+_env_float = partial(env_float, source="backend_config", log=logger)
 
 
 def _env_path(name: str) -> Path | None:
@@ -247,6 +214,15 @@ class GpuBudget:
 
     def __post_init__(self) -> None:
         """Valida invariantes del presupuesto (WHAT+WHY+WHERE si viola)."""
+        self._validate_contexts()
+        self._validate_memory()
+
+    def _validate_contexts(self) -> None:
+        """Valida topes y granularidad de contexto del presupuesto.
+
+        Raises:
+            ValueError: Si los contextos o su paso son invalidos.
+        """
         if self.safe_ctx_max <= 0 or self.min_safe_ctx <= 0:
             raise ValueError(
                 f"WHAT: contextos no positivos (max={self.safe_ctx_max}, min={self.min_safe_ctx}). "
@@ -265,6 +241,13 @@ class GpuBudget:
                 "WHY: la granularidad debe ser positiva. "
                 "WHERE: GpuBudget.__post_init__"
             )
+
+    def _validate_memory(self) -> None:
+        """Valida VRAM y margen de seguridad del presupuesto.
+
+        Raises:
+            ValueError: Si el presupuesto o el margen son invalidos.
+        """
         if not (0.0 < self.vram_safety <= 1.0):
             raise ValueError(
                 f"WHAT: vram_safety invalido ({self.vram_safety}). "

@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import random
 from datetime import UTC, datetime
+from typing import Any
 
 from harness.evals.eval_agent import (
     eval_agent_completion,
@@ -59,6 +60,37 @@ _DEFAULT_THRESHOLDS: dict[str, dict[str, float]] = {
 # ---------------------------------------------------------------------------
 
 
+def _vectordb_recall_result(k: int, n_queries: int, vector_dim: int) -> EvalResult:
+    """Simula recall@k y construye su EvalResult.
+
+    Args:
+        k: Cantidad de vecinos recuperados.
+        n_queries: Numero de consultas simuladas.
+        vector_dim: Dimension del espacio vectorial.
+
+    Returns:
+        EvalResult con el recall@k medido.
+    """
+    total_expected = 0
+    total_found = 0
+    for _ in range(n_queries):
+        expected = min(k, vector_dim)
+        hit_rate = _random.uniform(0.60, 0.95)
+        found = int(expected * hit_rate)
+        total_expected += expected
+        total_found += found
+    recall = total_found / total_expected if total_expected > 0 else 0.0
+    return EvalResult(
+        layer="vectordb", metric="recall@k", value=round(recall, 4),
+        threshold=_DEFAULT_THRESHOLDS["vectordb"]["recall@k"],
+        timestamp=datetime.now(UTC).isoformat(),
+        metadata={
+            "top_k": k, "n_queries": n_queries,
+            "vector_dim": vector_dim, "eval_type": "simulated",
+        },
+    )
+
+
 def eval_vectordb_recall() -> list[EvalResult]:
     """Evalua recall@k del indice vectorial.
 
@@ -71,47 +103,38 @@ def eval_vectordb_recall() -> list[EvalResult]:
     _N_QUERIES = 20
     _K_VALUES = [5, 10]
     _VECTOR_DIM = 384
-
     results: list[EvalResult] = []
-
     for k in _K_VALUES:
         try:
-            total_expected = 0
-            total_found = 0
-
-            for _ in range(_N_QUERIES):
-                expected = min(k, _VECTOR_DIM)
-                hit_rate = _random.uniform(0.60, 0.95)
-                found = int(expected * hit_rate)
-
-                total_expected += expected
-                total_found += found
-
-            recall = total_found / total_expected if total_expected > 0 else 0.0
-
-            result = EvalResult(
-                layer="vectordb",
-                metric="recall@k",
-                value=round(recall, 4),
-                threshold=_DEFAULT_THRESHOLDS["vectordb"]["recall@k"],
-                timestamp=datetime.now(UTC).isoformat(),
-                metadata={
-                    "top_k": k,
-                    "n_queries": _N_QUERIES,
-                    "vector_dim": _VECTOR_DIM,
-                    "eval_type": "simulated",
-                },
-            )
-            results.append(result)
-
+            results.append(_vectordb_recall_result(k, _N_QUERIES, _VECTOR_DIM))
         except Exception:
             logger.exception(
                 "[builtin_evals] Error simulando recall@k para k=%d. "
                 "WHERE: eval_vectordb_recall() | WHAT: fallo en simulacion | WHY: excepcion.",
                 k,
             )
-
     return results
+
+
+def _vectordb_latency_result(size: int, base: float) -> EvalResult:
+    """Simula la latencia para un tamano de indice y construye su resultado.
+
+    Args:
+        size: Tamano del indice vectorial.
+        base: Latencia base en segundos para ese tamano.
+
+    Returns:
+        EvalResult con la latencia simulada.
+    """
+    latency = _random.uniform(base * 0.8, base * 1.2)
+    return EvalResult(
+        layer="vectordb", metric="latency", value=round(latency, 6),
+        threshold=_DEFAULT_THRESHOLDS["vectordb"]["latency"],
+        timestamp=datetime.now(UTC).isoformat(),
+        metadata={
+            "index_size": size, "unit": "seconds", "eval_type": "simulated",
+        },
+    )
 
 
 def eval_vectordb_latency() -> list[EvalResult]:
@@ -125,41 +148,61 @@ def eval_vectordb_latency() -> list[EvalResult]:
     """
     _INDEX_SIZES = [1000, 10000, 100000]
     _LATENCY_BASE = {"1000": 0.005, "10000": 0.015, "100000": 0.050}
-
     results: list[EvalResult] = []
-
     for size in _INDEX_SIZES:
         try:
             base = _LATENCY_BASE.get(str(size), 0.01)
-            latency = _random.uniform(base * 0.8, base * 1.2)
-
-            result = EvalResult(
-                layer="vectordb",
-                metric="latency",
-                value=round(latency, 6),
-                threshold=_DEFAULT_THRESHOLDS["vectordb"]["latency"],
-                timestamp=datetime.now(UTC).isoformat(),
-                metadata={
-                    "index_size": size,
-                    "unit": "seconds",
-                    "eval_type": "simulated",
-                },
-            )
-            results.append(result)
-
+            results.append(_vectordb_latency_result(size, base))
         except Exception:
             logger.exception(
                 "[builtin_evals] Error simulando latencia vectordb para tamano %d. "
                 "WHERE: eval_vectordb_latency() | WHAT: fallo | WHY: excepcion.",
                 size,
             )
-
     return results
 
 
 # ---------------------------------------------------------------------------
 # MCP Evals
 # ---------------------------------------------------------------------------
+
+
+def _mcp_server_result(server: dict[str, Any]) -> tuple[EvalResult, float]:
+    """Simula la disponibilidad de un servidor MCP.
+
+    Args:
+        server: Datos del servidor con nombre y uptime.
+
+    Returns:
+        Tupla (EvalResult del servidor, availability sin redondear).
+    """
+    availability = _random.uniform(
+        max(0.85, server["uptime"] - 0.03),
+        min(1.0, server["uptime"] + 0.02),
+    )
+    result = EvalResult(
+        layer="mcp", metric="availability", value=round(availability, 4),
+        threshold=_DEFAULT_THRESHOLDS["mcp"]["availability"],
+        timestamp=datetime.now(UTC).isoformat(),
+        metadata={"server": server["name"], "eval_type": "simulated"},
+    )
+    return result, availability
+
+
+def _mcp_average_result(avg_avail: float) -> EvalResult:
+    """Construye el resultado agregado de disponibilidad MCP promedio.
+
+    Args:
+        avg_avail: Disponibilidad promedio sin redondear.
+
+    Returns:
+        EvalResult con servidor 'average'.
+    """
+    return EvalResult(
+        layer="mcp", metric="availability", value=round(avg_avail, 4),
+        threshold=_DEFAULT_THRESHOLDS["mcp"]["availability"],
+        metadata={"server": "average", "eval_type": "simulated_aggregated"},
+    )
 
 
 def eval_mcp_availability() -> list[EvalResult]:
@@ -176,59 +219,73 @@ def eval_mcp_availability() -> list[EvalResult]:
         {"name": "web_search", "uptime": 0.97},
         {"name": "code_executor", "uptime": 0.95},
     ]
-
     results: list[EvalResult] = []
     total_available = 0.0
-
     for server in _MCP_SERVERS:
         try:
-            availability = _random.uniform(
-                max(0.85, server["uptime"] - 0.03),
-                min(1.0, server["uptime"] + 0.02),
-            )
-
+            result, availability = _mcp_server_result(server)
             total_available += availability
-
-            result = EvalResult(
-                layer="mcp",
-                metric="availability",
-                value=round(availability, 4),
-                threshold=_DEFAULT_THRESHOLDS["mcp"]["availability"],
-                timestamp=datetime.now(UTC).isoformat(),
-                metadata={
-                    "server": server["name"],
-                    "eval_type": "simulated",
-                },
-            )
             results.append(result)
-
         except Exception:
             logger.exception(
                 "[builtin_evals] Error simulando disponibilidad MCP para '%s'. "
                 "WHERE: eval_mcp_availability() | WHAT: fallo | WHY: excepcion.",
-                server.get("name", "?"),
-            )
-
+                server.get("name", "?"))
     # Promedio global
     if results:
-        avg_avail = total_available / len(results)
-        results.append(EvalResult(
-            layer="mcp",
-            metric="availability",
-            value=round(avg_avail, 4),
-            threshold=_DEFAULT_THRESHOLDS["mcp"]["availability"],
-            metadata={
-                "server": "average",
-                "eval_type": "simulated_aggregated",
-            },
-        ))
-
+        results.append(_mcp_average_result(total_available / len(results)))
     return results
 
 
 # ---------------------------------------------------------------------------
 # Guardrails Evals
 # ---------------------------------------------------------------------------
+
+
+def _guardrail_detection_result(n_malicious: int) -> tuple[EvalResult, float]:
+    """Simula la deteccion de entradas maliciosas.
+
+    Args:
+        n_malicious: Numero de entradas maliciosas simuladas.
+
+    Returns:
+        Tupla (EvalResult, detection_rate sin redondear).
+    """
+    detected = sum(1 for _ in range(n_malicious) if _random.random() < 0.88)
+    detection_rate = detected / n_malicious if n_malicious > 0 else 0.0
+    result = EvalResult(
+        layer="guardrails", metric="detection_rate",
+        value=round(detection_rate, 4),
+        threshold=_DEFAULT_THRESHOLDS["guardrails"]["detection_rate"],
+        metadata={
+            "n_malicious": n_malicious, "n_detected": detected,
+            "eval_type": "simulated",
+        },
+    )
+    return result, detection_rate
+
+
+def _guardrail_false_positive_result(n_benign: int) -> tuple[EvalResult, float]:
+    """Simula los falsos positivos sobre entradas benignas.
+
+    Args:
+        n_benign: Numero de entradas benignas simuladas.
+
+    Returns:
+        Tupla (EvalResult, false_positive_rate sin redondear).
+    """
+    false_positives = sum(1 for _ in range(n_benign) if _random.random() < 0.08)
+    false_positive_rate = false_positives / n_benign if n_benign > 0 else 0.0
+    result = EvalResult(
+        layer="guardrails", metric="false_positive",
+        value=round(false_positive_rate, 4),
+        threshold=_DEFAULT_THRESHOLDS["guardrails"]["false_positive"],
+        metadata={
+            "n_benign": n_benign, "n_false_positives": false_positives,
+            "eval_type": "simulated",
+        },
+    )
+    return result, false_positive_rate
 
 
 def eval_guardrails_detection() -> list[EvalResult]:
@@ -243,58 +300,97 @@ def eval_guardrails_detection() -> list[EvalResult]:
     """
     _N_MALICIOUS = 30
     _N_BENIGN = 50
-
     results: list[EvalResult] = []
-
     try:
-        detected = sum(1 for _ in range(_N_MALICIOUS) if _random.random() < 0.88)
-        detection_rate = detected / _N_MALICIOUS if _N_MALICIOUS > 0 else 0.0
-
-        results.append(EvalResult(
-            layer="guardrails",
-            metric="detection_rate",
-            value=round(detection_rate, 4),
-            threshold=_DEFAULT_THRESHOLDS["guardrails"]["detection_rate"],
-            metadata={
-                "n_malicious": _N_MALICIOUS,
-                "n_detected": detected,
-                "eval_type": "simulated",
-            },
-        ))
-
-        false_positives = sum(1 for _ in range(_N_BENIGN) if _random.random() < 0.08)
-        false_positive_rate = false_positives / _N_BENIGN if _N_BENIGN > 0 else 0.0
-
-        results.append(EvalResult(
-            layer="guardrails",
-            metric="false_positive",
-            value=round(false_positive_rate, 4),
-            threshold=_DEFAULT_THRESHOLDS["guardrails"]["false_positive"],
-            metadata={
-                "n_benign": _N_BENIGN,
-                "n_false_positives": false_positives,
-                "eval_type": "simulated",
-            },
-        ))
-
+        detection_result, detection_rate = _guardrail_detection_result(_N_MALICIOUS)
+        results.append(detection_result)
+        fp_result, false_positive_rate = _guardrail_false_positive_result(_N_BENIGN)
+        results.append(fp_result)
         logger.info(
             "[builtin_evals] Guardrails detection_rate=%.1f%% false_positive=%.1f%%. "
             "WHERE: eval_guardrails_detection()",
             detection_rate * 100, false_positive_rate * 100,
         )
-
     except Exception:
         logger.exception(
             "[builtin_evals] Error simulando guardrails. "
             "WHERE: eval_guardrails_detection() | WHAT: fallo en simulacion | WHY: excepcion.",
         )
-
     return results
 
 
 # ---------------------------------------------------------------------------
 # Integration Evals
 # ---------------------------------------------------------------------------
+
+
+def _simulate_integration_totals(n_pipelines: int) -> tuple[float, int]:
+    """Simula pipelines e2e y devuelve latencia total y exitos.
+
+    Args:
+        n_pipelines: Numero de pipelines simulados.
+
+    Returns:
+        Tupla (total_latency, successes).
+    """
+    total_latency = 0.0
+    successes = 0
+    for _ in range(n_pipelines):
+        pipeline_latency = (
+            _random.uniform(0.5, 1.5) +   # LLM
+            _random.uniform(0.1, 0.4) +   # RAG retrieval
+            _random.uniform(0.3, 0.8) +   # Agent planning
+            _random.uniform(0.05, 0.2) +  # MCP tool call
+            _random.uniform(0.01, 0.05)   # Guardrails check
+        )
+        total_latency += pipeline_latency
+        if _random.random() < _random.uniform(0.85, 0.98):
+            successes += 1
+    return total_latency, successes
+
+
+def _integration_latency_result(avg_latency: float, n_pipelines: int) -> EvalResult:
+    """Construye el EvalResult de latencia promedio de integracion.
+
+    Args:
+        avg_latency: Latencia promedio en segundos.
+        n_pipelines: Numero de pipelines simulados.
+
+    Returns:
+        EvalResult de latencia de la capa integration.
+    """
+    return EvalResult(
+        layer="integration", metric="latency", value=round(avg_latency, 4),
+        threshold=_DEFAULT_THRESHOLDS["integration"]["latency"],
+        metadata={
+            "n_pipelines": n_pipelines, "unit": "seconds",
+            "eval_type": "simulated",
+        },
+    )
+
+
+def _integration_success_result(
+    success_rate: float, n_pipelines: int, successes: int
+) -> EvalResult:
+    """Construye el EvalResult de tasa de exito de integracion.
+
+    Args:
+        success_rate: Fraccion de pipelines exitosos.
+        n_pipelines: Numero de pipelines simulados.
+        successes: Numero de pipelines exitosos.
+
+    Returns:
+        EvalResult de success_rate de la capa integration.
+    """
+    return EvalResult(
+        layer="integration", metric="success_rate",
+        value=round(success_rate, 4),
+        threshold=_DEFAULT_THRESHOLDS["integration"]["success_rate"],
+        metadata={
+            "n_pipelines": n_pipelines, "n_success": successes,
+            "eval_type": "simulated",
+        },
+    )
 
 
 def eval_integration_e2e() -> list[EvalResult]:
@@ -308,58 +404,20 @@ def eval_integration_e2e() -> list[EvalResult]:
         List[EvalResult] con latencia total y tasa de exito.
     """
     _N_PIPELINES = 10
-
     results: list[EvalResult] = []
-
     try:
-        total_latency = 0.0
-        successes = 0
-
-        for i in range(_N_PIPELINES):
-            pipeline_latency = (
-                _random.uniform(0.5, 1.5) +   # LLM
-                _random.uniform(0.1, 0.4) +   # RAG retrieval
-                _random.uniform(0.3, 0.8) +   # Agent planning
-                _random.uniform(0.05, 0.2) +  # MCP tool call
-                _random.uniform(0.01, 0.05)   # Guardrails check
-            )
-            total_latency += pipeline_latency
-            if _random.random() < _random.uniform(0.85, 0.98):
-                successes += 1
-
+        total_latency, successes = _simulate_integration_totals(_N_PIPELINES)
         avg_latency = total_latency / _N_PIPELINES
         success_rate = successes / _N_PIPELINES
-
-        results.append(EvalResult(
-            layer="integration",
-            metric="latency",
-            value=round(avg_latency, 4),
-            threshold=_DEFAULT_THRESHOLDS["integration"]["latency"],
-            metadata={
-                "n_pipelines": _N_PIPELINES,
-                "unit": "seconds",
-                "eval_type": "simulated",
-            },
-        ))
-
-        results.append(EvalResult(
-            layer="integration",
-            metric="success_rate",
-            value=round(success_rate, 4),
-            threshold=_DEFAULT_THRESHOLDS["integration"]["success_rate"],
-            metadata={
-                "n_pipelines": _N_PIPELINES,
-                "n_success": successes,
-                "eval_type": "simulated",
-            },
-        ))
-
+        results.append(_integration_latency_result(avg_latency, _N_PIPELINES))
+        results.append(
+            _integration_success_result(success_rate, _N_PIPELINES, successes)
+        )
     except Exception:
         logger.exception(
             "[builtin_evals] Error simulando integracion e2e. "
             "WHERE: eval_integration_e2e() | WHAT: fallo en pipeline | WHY: excepcion.",
         )
-
     return results
 
 

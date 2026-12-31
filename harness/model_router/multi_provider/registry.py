@@ -24,6 +24,8 @@ logger = logging.getLogger("harness.model_router.multi_provider")
 class _RegistryMixin:
     """Mixin con el registro dinamico de proveedores."""
 
+    _tier_providers: dict[str, list[str]]
+
     def register_provider(self, config: ProviderConfig) -> None:
         """Registra un nuevo proveedor de modelos LLM.
 
@@ -37,6 +39,25 @@ class _RegistryMixin:
         WHY: Cada proveedor necesita configuración individual (API key,
         modelos, costos) para ser invocado correctamente.
         WHERE: register_provider en MultiAPIProvider.
+        """
+        self._validate_provider_input(config)
+        with self._lock:
+            if config.name in self._providers:
+                raise ValueError(
+                    f"Provider '{config.name}' already registered. "
+                    "WHY: No se permite duplicados. "
+                    "WHERE: register_provider"
+                )
+            self._store_provider(config)
+
+    def _validate_provider_input(self, config: ProviderConfig) -> None:
+        """Valida nombre/modelos y normaliza tier no estándar a standard.
+
+        Args:
+            config: Configuración del proveedor a validar.
+
+        Raises:
+            ValueError: Si el nombre o los modelos están vacíos.
         """
         if not config.name:
             raise ValueError(
@@ -59,23 +80,20 @@ class _RegistryMixin:
             )
             config.tier = ProviderTier.STANDARD.value
 
-        with self._lock:
-            if config.name in self._providers:
-                raise ValueError(
-                    f"Provider '{config.name}' already registered. "
-                    "WHY: No se permite duplicados. "
-                    "WHERE: register_provider"
-                )
+    def _store_provider(self, config: ProviderConfig) -> None:
+        """Guarda proveedor, índice de tier y salud inicial (lock tomado).
 
-            self._providers[config.name] = {"config": config}
-            self._tier_providers[config.tier].append(config.name)
-            self._health[config.name] = ProviderHealth()
-
-            logger.info(
-                "Provider '%s' registrado con %d modelos en tier '%s'. "
-                "WHERE: register_provider",
-                config.name, len(config.models), config.tier,
-            )
+        Args:
+            config: Configuración ya validada.
+        """
+        self._providers[config.name] = {"config": config}
+        self._tier_providers[config.tier].append(config.name)
+        self._health[config.name] = ProviderHealth()
+        logger.info(
+            "Provider '%s' registrado con %d modelos en tier '%s'. "
+            "WHERE: register_provider",
+            config.name, len(config.models), config.tier,
+        )
 
     def unregister_provider(self, name: str) -> None:
         """Elimina un proveedor registrado.
@@ -96,21 +114,27 @@ class _RegistryMixin:
                 )
                 return
 
-            config = self._providers[name]["config"]
-            tier = config.tier
-            if name in self._tier_providers.get(tier, []):
-                self._tier_providers[tier].remove(name)
-
-            del self._providers[name]
-            self._health.pop(name, None)
-            self._latency_history.pop(name, None)
-            self._costs.pop(name, None)
-            self._request_counts.pop(name, None)
-            self._error_counts.pop(name, None)
-
+            self._remove_provider_state(name)
             logger.info(
                 "Provider '%s' eliminado. WHERE: unregister_provider", name,
             )
+
+    def _remove_provider_state(self, name: str) -> None:
+        """Elimina el estado registrado de un proveedor (lock tomado).
+
+        Args:
+            name: Nombre del proveedor a eliminar.
+        """
+        config = self._providers[name]["config"]
+        tier = config.tier
+        if name in self._tier_providers.get(tier, []):
+            self._tier_providers[tier].remove(name)
+        del self._providers[name]
+        self._health.pop(name, None)
+        self._latency_history.pop(name, None)
+        self._costs.pop(name, None)
+        self._request_counts.pop(name, None)
+        self._error_counts.pop(name, None)
 
     def get_providers(self) -> list[str]:
         """Retorna la lista de nombres de proveedores registrados.

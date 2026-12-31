@@ -18,7 +18,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -66,60 +66,34 @@ class DynamicDAG:
 # 1. OMA-style: Dynamic DAG generation from goal
 # ---------------------------------------------------------------------------
 
-def parse_goal_to_dag(goal: str, available_agents: list[str]) -> DynamicDAG:
-    """
-    Convierte una goal description en un DAG dinámico.
-
-    La lógica es deliberadamente simple pero extensible:
-    - Palabras-clave trigger el tipo de agente necesario.
-    - Se crea un DAG de 2-3 niveles: plan → exec → verify.
-    - Se asignan agentes segun disponibilidad.
-
-    Args:
-        goal: Descripcion natural de la tarea (ej.
-              'implementa una API REST CRUD para gestionar usuarios').
-        available_agents: Lista de nombres de agentes disponibles
-                          (builder, scientist, guardian, coordinator).
-
-    Returns:
-        DynamicDAG listo para ser enviado al AgentBus.
-    """
-    # Id determinista (hashlib: estable entre procesos, no hash() de Python)
-    dag_id = "dag_" + hashlib.sha256(goal.encode("utf-8")).hexdigest()[:8]
-    nodes: dict[str, DAGNode] = {}
-    edges: dict[str, DAGEdge] = {}
-
-    # Nivel 1: Plan (siempre el coordinator o scientist)
-    plan_node = DAGNode(
-        id="plan",
-        agent="coordinator",
-        operation="plan",
-        params={"goal": goal, "available_agents": available_agents},
-    )
-    nodes["plan"] = plan_node
-
-    # Determinar agentes necesarios segun keywords
+def _needed_agents(goal: str) -> list[str]:
+    """Deduce los agentes necesarios a partir de palabras clave del objetivo."""
     goal_lower = goal.lower()
     needed: list[str] = []
-
     if any(k in goal_lower for k in ["implementa", "codigo", "api", "endpoint", "componente"]):
         needed.append("builder")
     if any(k in goal_lower for k in ["investiga", "paper", "arquitectura", "estudio", "analisis"]):
         needed.append("scientist")
     if any(k in goal_lower for k in ["test", "validar", "verificar", "bug", "error"]):
         needed.append("guardian")
-
-    # Asegurar al menos un builder y un guardian
     if "builder" not in needed:
         needed.append("builder")
     if "guardian" not in needed:
         needed.append("guardian")
+    return needed
 
-    # Nivel 2: Execution nodes (uno por agente necesario)
-    exec_ids = []
+
+def _add_exec_nodes(
+    goal: str,
+    needed: list[str],
+    nodes: dict[str, DAGNode],
+    edges: dict[str, DAGEdge],
+) -> list[str]:
+    """Crea los nodos de ejecucion y sus aristas desde plan."""
+    exec_ids: list[str] = []
     for i, agent in enumerate(needed):
         exec_id = f"exec_{agent}_{i}"
-        exec_node = DAGNode(
+        nodes[exec_id] = DAGNode(
             id=exec_id,
             agent=agent,
             operation=f"{agent}_task",
@@ -127,30 +101,47 @@ def parse_goal_to_dag(goal: str, available_agents: list[str]) -> DynamicDAG:
             timeout_seconds=120.0,
             max_retries=3,
         )
-        nodes[exec_id] = exec_node
         exec_ids.append(exec_id)
-        # Edge: plan -> exec
         edges[f"e_{exec_id}"] = DAGEdge(from_="plan", to=exec_id)
+    return exec_ids
 
-    # Nivel 3: Verification (guardian si hay tests/code)
-    if "guardian" in needed:
-        verify_node = DAGNode(
-            id="verify",
-            agent="guardian",
-            operation="verify",
-            params={"goal": goal, "check": "tests_pass"},
-            timeout_seconds=60.0,
-            max_retries=2,
-        )
-        nodes["verify"] = verify_node
-        # Edge: último exec -> verify
-        last_exec = exec_ids[-1] if exec_ids else "plan"
-        edges[f"e_verify_{last_exec}"] = DAGEdge(from_=last_exec, to="verify")
 
-    # Raiz
-    if "plan" not in nodes:
-        nodes["plan"] = DAGNode(id="plan", agent="coordinator", operation="plan")
+def _add_verify_node(
+    goal: str,
+    needed: list[str],
+    exec_ids: list[str],
+    nodes: dict[str, DAGNode],
+    edges: dict[str, DAGEdge],
+) -> None:
+    """Anade el nodo de verificacion final si hay guardian."""
+    if "guardian" not in needed:
+        return
+    nodes["verify"] = DAGNode(
+        id="verify",
+        agent="guardian",
+        operation="verify",
+        params={"goal": goal, "check": "tests_pass"},
+        timeout_seconds=60.0,
+        max_retries=2,
+    )
+    last_exec = exec_ids[-1] if exec_ids else "plan"
+    edges[f"e_verify_{last_exec}"] = DAGEdge(from_=last_exec, to="verify")
 
+
+def parse_goal_to_dag(goal: str, available_agents: list[str]) -> DynamicDAG:
+    """Convierte una goal description en un DAG dinamico plan -> exec -> verify."""
+    dag_id = "dag_" + hashlib.sha256(goal.encode("utf-8")).hexdigest()[:8]
+    nodes: dict[str, DAGNode] = {}
+    edges: dict[str, DAGEdge] = {}
+    nodes["plan"] = DAGNode(
+        id="plan",
+        agent="coordinator",
+        operation="plan",
+        params={"goal": goal, "available_agents": available_agents},
+    )
+    needed = _needed_agents(goal)
+    exec_ids = _add_exec_nodes(goal, needed, nodes, edges)
+    _add_verify_node(goal, needed, exec_ids, nodes, edges)
     return DynamicDAG(
         id=dag_id,
         name=f"dynamic_{len(nodes)}nodes",
@@ -165,130 +156,74 @@ def parse_goal_to_dag(goal: str, available_agents: list[str]) -> DynamicDAG:
 # 2. Conductor-style: YAML-first declarative workflows
 # ---------------------------------------------------------------------------
 
+def _build_workflow_graph(
+    node_defs: list[dict[str, Any]],
+) -> tuple[dict[str, DAGNode], dict[str, DAGEdge]]:
+    """Construye nodos, aristas y dependencias a partir de las definiciones YAML."""
+    nodes: dict[str, DAGNode] = {}
+    edges: dict[str, DAGEdge] = {}
+    for node_data in node_defs:
+        node_id = cast(str, node_data.get("id"))
+        nodes[node_id] = DAGNode(
+            id=node_id,
+            agent=cast(str, node_data.get("agent")),
+            operation=cast(str, node_data.get("operation")),
+            params=node_data.get("params", {}),
+        )
+        for dep in node_data.get("depends_on", []):
+            edges[f"e_{node_id}_{dep}"] = DAGEdge(from_=dep, to=node_id)
+    for node in nodes.values():
+        node.dependencies = [e.from_ for e in edges.values() if e.to == node.id]
+    return nodes, edges
+
+
 def load_yaml_workflow(yaml_path: Path) -> DynamicDAG | None:
-    """
-    Carga un workflow definido en YAML estilo Conductor.
-
-    Ejemplo YAML esperado (ver docs/guide/conductor-workflow-pattern.md):
-
-    ```yaml
-    name: user_onboarding
-    description: Onboard a new user to the system
-    max_parallel: 3
-    nodes:
-      - id: start
-        agent: coordinator
-        operation: plan
-        params:
-          goal: "Onboard new user"
-      - id: create_user
-        agent: builder
-        operation: implement
-        params:
-          goal: "Create user account in DB"
-        depends_on: [start]
-      - id: send_welcome
-        agent: builder
-        operation: implement
-        params:
-          goal: "Send welcome email"
-        depends_on: [create_user]
-      - id: verify_setup
-        agent: guardian
-        operation: verify
-        params:
-          check: "all_services_ready"
-        depends_on: [send_welcome]
-    ```
-
-    Returns:
-        DynamicDAG cargado del YAML, o None si el formato es invalido.
-    """
+    """Carga un workflow YAML estilo Conductor o None si el formato es invalido."""
     try:
         with open(yaml_path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to load YAML workflow %s: %s", yaml_path, exc)
         return None
-
     if not data or "nodes" not in data:
         logger.error("YAML workflow %s missing 'nodes' key", yaml_path)
         return None
-
-    dag_id = data.get("id", yaml_path.stem)
-    name = data.get("name", yaml_path.stem)
-    max_parallel = data.get("max_parallel", 3)
-
-    nodes: dict[str, DAGNode] = {}
-    edges: dict[str, DAGEdge] = {}
-
-    # First pass: create all nodes
-    node_by_id: dict[str, DAGNode] = {}
-    for node_data in data["nodes"]:
-        node_id = node_data.get("id")
-        agent = node_data.get("agent")
-        operation = node_data.get("operation")
-        params = node_data.get("params", {})
-        depends_on = node_data.get("depends_on", [])
-
-        node = DAGNode(
-            id=node_id,
-            agent=agent,
-            operation=operation,
-            params=params,
-        )
-        nodes[node_id] = node
-        node_by_id[node_id] = node
-
-        # Edge: depends_on -> node_id (from_ = dependencia, to = este nodo)
-        for dep in depends_on:
-            edges[f"e_{node_id}_{dep}"] = DAGEdge(from_=dep, to=node_id)
-
-    # Set edges reference in nodes (optional, for traversal):
-    # dependencies = predecesores (origenes de las aristas que entran al nodo)
-    for node in nodes.values():
-        node.dependencies = [
-            e.from_ for e in edges.values() if e.to == node.id
-        ]
-
+    nodes, edges = _build_workflow_graph(data["nodes"])
     return DynamicDAG(
-        id=dag_id,
-        name=name,
+        id=data.get("id", yaml_path.stem),
+        name=data.get("name", yaml_path.stem),
         nodes=nodes,
         edges=edges,
         root=data.get("start_node", data["nodes"][0]["id"]),
-        max_parallel=max_parallel,
+        max_parallel=data.get("max_parallel", 3),
     )
 
 
-def save_yaml_workflow(dag: DynamicDAG, yaml_path: Path) -> bool:
-    """
-    Guarda un DynamicDAG a YAML, compatible con el formato de load_yaml_workflow.
+def _dag_to_yaml_dict(dag: DynamicDAG) -> dict[str, Any]:
+    """Serializa un DynamicDAG al diccionario compatible con load_yaml_workflow."""
+    return {
+        "id": dag.id,
+        "name": dag.name,
+        "max_parallel": dag.max_parallel,
+        "nodes": [
+            {
+                "id": node.id,
+                "agent": node.agent,
+                "operation": node.operation,
+                "params": node.params,
+                "depends_on": [dep for dep in node.dependencies],
+            }
+            for node in dag.nodes.values()
+        ],
+        "start_node": dag.root,
+    }
 
-    Returns:
-        True si se guardó correctamente.
-    """
+
+def save_yaml_workflow(dag: DynamicDAG, yaml_path: Path) -> bool:
+    """Guarda un DynamicDAG a YAML compatible con load_yaml_workflow."""
     try:
-        data: dict[str, Any] = {
-            "id": dag.id,
-            "name": dag.name,
-            "max_parallel": dag.max_parallel,
-            "nodes": [
-                {
-                    "id": node.id,
-                    "agent": node.agent,
-                    "operation": node.operation,
-                    "params": node.params,
-                    "depends_on": [
-                        dep for dep in node.dependencies
-                    ],
-                }
-                for node in dag.nodes.values()
-            ],
-            "start_node": dag.root,
-        }
         with open(yaml_path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
+            yaml.dump(_dag_to_yaml_dict(dag), f, default_flow_style=False, allow_unicode=True)
         return True
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to save YAML workflow %s: %s", yaml_path, exc)
@@ -378,40 +313,31 @@ class DurableExecutionWAL:
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to write snapshot %s: %s", seq, exc)
 
-    def resume(self, base_snapshot_seq: int | None = None) -> dict[str, Any]:
-        """
-        Reconstruye el estado despues de un snapshot.
+    def _latest_snapshot_seq(self) -> int:
+        """Devuelve la secuencia del ultimo snapshot o 0 si no hay ninguno."""
+        snapshots = sorted(
+            self.state_dir.glob("snapshot_*.json"),
+            key=lambda p: int(p.stem.split("_")[1]),
+        )
+        return int(snapshots[-1].stem.split("_")[1]) if snapshots else 0
 
-        Si base_snapshot_seq es None, busca el snapshot de mayor secuencia.
-        Luego reapply los deltas que vengan despues de ese snapshot.
-        """
-        # Encontrar snapshot base
-        if base_snapshot_seq is None:
-            # Buscar snapshots existentes
-            snapshots = sorted(
-                self.state_dir.glob("snapshot_*.json"),
-                key=lambda p: int(p.stem.split("_")[1]),
-            )
-            base_snapshot_seq = (
-                int(snapshots[-1].stem.split("_")[1]) if snapshots else 0
-            )
-
-        base_path = self._snapshot_file(base_snapshot_seq)
+    def _load_snapshot(self, seq: int) -> dict[str, Any]:
+        """Lee el snapshot indicado; devuelve dict vacio si no existe."""
+        base_path = self._snapshot_file(seq)
         if not base_path.exists():
             logger.warning("Base snapshot %s not found, starting from empty", base_path)
-            base_state: dict[str, Any] = {}
-        else:
-            with open(base_path, "r", encoding="utf-8") as f:
-                base_state = json.load(f)
+            return {}
+        with open(base_path, "r", encoding="utf-8") as f:
+            return cast(dict[str, Any], json.load(f))
 
-        # Reaplicar deltas despues del snapshot base
+    def resume(self, base_snapshot_seq: int | None = None) -> dict[str, Any]:
+        """Reconstruye el estado reaplicando deltas posteriores al snapshot base."""
+        if base_snapshot_seq is None:
+            base_snapshot_seq = self._latest_snapshot_seq()
+        state = dict(self._load_snapshot(base_snapshot_seq))
         start_idx = base_snapshot_seq * self.snapshot_interval
-        deltas_to_reapply = self._deltas[start_idx:]
-
-        state = dict(base_state)
-        for rec in deltas_to_reapply:
-            state.update(rec.delta)  # fusion idempotente
-
+        for rec in self._deltas[start_idx:]:
+            state.update(rec.delta)
         return state
 
     def stats(self) -> dict[str, Any]:

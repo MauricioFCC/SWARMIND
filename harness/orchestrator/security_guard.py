@@ -97,24 +97,7 @@ class SecurityGuard:
         Returns:
             SecurityCheckResult con el resultado.
         """
-        risks = []
-        blocked = []
-
-        for pattern in INJECTION_PATTERNS:
-            if re.search(pattern, text):
-                risks.append(f"Posible inyeccion de prompt: {pattern[:50]}")
-                blocked.append(pattern)
-
-        for pattern in SENSITIVE_PATTERNS:
-            if re.search(pattern, text):
-                risks.append("Dato sensible detectado en prompt")
-                blocked.append(pattern)
-
-        for redirect in FORBIDDEN_REDIRECTIONS:
-            if redirect in text.lower():
-                risks.append(f"Redireccion prohibida detectada: {redirect}")
-                blocked.append(redirect)
-
+        risks, blocked = self._collect_prompt_risks(text)
         passed = len(risks) == 0 or not self._strict
         score = max(0, 1.0 - len(risks) * 0.2)
 
@@ -128,6 +111,31 @@ class SecurityGuard:
             risks=risks,
             blocked_patterns=blocked,
         )
+
+    def _collect_prompt_risks(self, text: str) -> tuple[list[str], list[str]]:
+        """Recolecta riesgos y patrones bloqueados detectados en el prompt.
+
+        Args:
+            text: Texto del prompt a verificar.
+
+        Returns:
+            Tupla (risks, blocked) con riesgos y patrones detectados.
+        """
+        risks: list[str] = []
+        blocked: list[str] = []
+        for pattern in INJECTION_PATTERNS:
+            if re.search(pattern, text):
+                risks.append(f"Posible inyeccion de prompt: {pattern[:50]}")
+                blocked.append(pattern)
+        for pattern in SENSITIVE_PATTERNS:
+            if re.search(pattern, text):
+                risks.append("Dato sensible detectado en prompt")
+                blocked.append(pattern)
+        for redirect in FORBIDDEN_REDIRECTIONS:
+            if redirect in text.lower():
+                risks.append(f"Redireccion prohibida detectada: {redirect}")
+                blocked.append(redirect)
+        return risks, blocked
 
     def check_agent_boundary(
         self,
@@ -146,7 +154,20 @@ class SecurityGuard:
         Returns:
             SecurityCheckResult.
         """
-        # Reglas de boundary entre agentes
+        risks = self._boundary_risks(source_agent, action)
+        passed = len(risks) == 0
+        return SecurityCheckResult(passed=passed, risks=risks)
+
+    def _boundary_risks(self, source_agent: str, action: str) -> list[str]:
+        """Detecta acciones prohibidas para el agente origen.
+
+        Args:
+            source_agent: Agente origen.
+            action: Accion solicitada.
+
+        Returns:
+            Lista de riesgos de boundary detectados.
+        """
         forbidden_actions = {
             "guardian": ["bypass_security", "disable_logging", "skip_audit"],
             "builder": ["deploy_to_production", "modify_production_data"],
@@ -160,9 +181,7 @@ class SecurityGuard:
                 risks.append(
                     f"Boundary: {source_agent} no puede ejecutar '{fa}'"
                 )
-
-        passed = len(risks) == 0
-        return SecurityCheckResult(passed=passed, risks=risks)
+        return risks
 
     def check_runtime(self, context: dict[str, Any]) -> SecurityCheckResult:
         """

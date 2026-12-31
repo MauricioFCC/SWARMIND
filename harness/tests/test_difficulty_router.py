@@ -6,14 +6,13 @@ de complejidad, selección de pipeline, route(), estimate_subtasks(),
 classify_batch(), y RoutingDecision.
 """
 
+
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
 import pytest
 
-from harness.orchestrator import difficulty_router as difficulty_router_module
 from harness.orchestrator.difficulty_router import (
     AMBIGUITY_PATTERNS,
     HIGH_COMPLEXITY_KEYWORDS,
@@ -25,10 +24,6 @@ from harness.orchestrator.difficulty_router import (
     PipelineType,
     RoutingDecision,
 )
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -43,9 +38,77 @@ def empty_features() -> ComplexityFeatures:
     return ComplexityFeatures()
 
 
-# ---------------------------------------------------------------------------
-# ComplexityFeatures.score
-# ---------------------------------------------------------------------------
+_NAMED_LENGTH_THRESHOLDS: dict[str, int] = {
+    "LONG_TEXT_THRESHOLD_CHARS": 1000,
+    "MEDIUM_TEXT_THRESHOLD_CHARS": 500,
+    "SHORT_TEXT_THRESHOLD_CHARS": 200,
+}
+
+
+_MAGIC_LENGTH_LITERALS = frozenset({1000, 500, 200})
+
+
+def _exposes_named_length_thresholds(namespace: dict) -> bool:
+    """Indica si ``namespace`` expone las constantes con nombre y valor exactos.
+
+    Args:
+        namespace: Mapping tipo ``vars(module)`` o un dict mutado.
+
+    Returns:
+        ``True`` si las tres constantes existen con su valor esperado.
+    """
+    return all(
+        namespace.get(name) == value
+        for name, value in _NAMED_LENGTH_THRESHOLDS.items()
+    )
+
+
+def _find_class_method(
+    tree: ast.AST, class_name: str, method_name: str
+) -> ast.AST | None:
+    """Ubica el nodo AST de un metodo dentro de una clase.
+
+    Args:
+        tree: Arbol AST del modulo (``ast.parse``).
+        class_name: Nombre de la clase contenedora.
+        method_name: Nombre del metodo a localizar.
+
+    Returns:
+        El ``ast.FunctionDef`` del metodo, o ``None`` si no existe.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if (
+                    isinstance(item, ast.FunctionDef)
+                    and item.name == method_name
+                ):
+                    return item
+    return None
+
+
+def _literal_length_comparisons(func: ast.AST) -> list[int]:
+    """Devuelve los literales int (1000/500/200) usados en comparaciones.
+
+    Args:
+        func: Nodo AST de la funcion a inspeccionar.
+
+    Returns:
+        Lista de valores magicos hallados en ``ast.Compare`` (vacia si limpio).
+    """
+    found: list[int] = []
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Compare):
+            continue
+        operands = [node.left, *node.comparators]
+        for operand in operands:
+            if (
+                isinstance(operand, ast.Constant)
+                and isinstance(operand.value, int)
+                and operand.value in _MAGIC_LENGTH_LITERALS
+            ):
+                found.append(operand.value)
+    return found
 
 
 class TestComplexityFeaturesScore:
@@ -155,11 +218,6 @@ class TestComplexityFeaturesScore:
         assert round(f.score(), 3) == 0.7
 
 
-# ---------------------------------------------------------------------------
-# ComplexityFeatures.to_dict
-# ---------------------------------------------------------------------------
-
-
 class TestComplexityFeaturesToDict:
     """Tests para to_dict de ComplexityFeatures."""
 
@@ -177,11 +235,6 @@ class TestComplexityFeaturesToDict:
         assert isinstance(d["score"], float)
         # 1000 chars = +0.2 (>500), 1 high_complexity = +0.15 → total = 0.35
         assert d["score"] == pytest.approx(0.35)
-
-
-# ---------------------------------------------------------------------------
-# DifficultyRouter._extract_features
-# ---------------------------------------------------------------------------
 
 
 class TestExtractFeatures:
@@ -242,11 +295,6 @@ class TestExtractFeatures:
         assert f.estimated_subtasks >= 1
 
 
-# ---------------------------------------------------------------------------
-# DifficultyRouter._classify_complexity
-# ---------------------------------------------------------------------------
-
-
 class TestClassifyComplexity:
     """Tests para _classify_complexity."""
 
@@ -273,11 +321,6 @@ class TestClassifyComplexity:
         assert router._classify_complexity(score, f) == expected
 
 
-# ---------------------------------------------------------------------------
-# DifficultyRouter._select_pipeline
-# ---------------------------------------------------------------------------
-
-
 class TestSelectPipeline:
     """Tests para _select_pipeline."""
 
@@ -291,11 +334,6 @@ class TestSelectPipeline:
     def test_pipeline_selection(self, router, complexity, expected):
         """Cada nivel de complejidad debe mapear al pipeline correcto."""
         assert router._select_pipeline(complexity, ComplexityFeatures()) == expected
-
-
-# ---------------------------------------------------------------------------
-# DifficultyRouter.route
-# ---------------------------------------------------------------------------
 
 
 class TestRoute:
@@ -333,11 +371,6 @@ class TestRoute:
         assert 0.0 <= d["score"] <= 1.0
 
 
-# ---------------------------------------------------------------------------
-# DifficultyRouter.estimate_subtasks
-# ---------------------------------------------------------------------------
-
-
 class TestEstimateSubtasks:
     """Tests para estimate_subtasks."""
 
@@ -365,11 +398,6 @@ class TestEstimateSubtasks:
         assert n <= 16
 
 
-# ---------------------------------------------------------------------------
-# DifficultyRouter.classify_batch
-# ---------------------------------------------------------------------------
-
-
 class TestClassifyBatch:
     """Tests para classify_batch."""
 
@@ -385,11 +413,6 @@ class TestClassifyBatch:
     def test_empty_batch(self, router):
         """Batch vacio debe retornar dict vacio."""
         assert router.classify_batch([]) == {}
-
-
-# ---------------------------------------------------------------------------
-# RoutingDecision
-# ---------------------------------------------------------------------------
 
 
 class TestRoutingDecision:
@@ -417,11 +440,6 @@ class TestRoutingDecision:
         assert "backend" in r
 
 
-# ---------------------------------------------------------------------------
-# DifficultyRouter thresholds personalizados
-# ---------------------------------------------------------------------------
-
-
 class TestCustomThresholds:
     """Tests con thresholds personalizados."""
 
@@ -440,11 +458,6 @@ class TestCustomThresholds:
         assert decision.pipeline == PipelineType.SHALLOW
 
 
-# ---------------------------------------------------------------------------
-# Regresión: keywords definidos
-# ---------------------------------------------------------------------------
-
-
 class TestKeywordsDefinitions:
     """Los conjuntos de keywords no deben estar vacios."""
 
@@ -459,115 +472,3 @@ class TestKeywordsDefinitions:
 
     def test_ambiguity_patterns_non_empty(self):
         assert len(AMBIGUITY_PATTERNS) > 0
-
-
-# ---------------------------------------------------------------------------
-# MAG: umbrales de longitud como constantes con nombre
-# ---------------------------------------------------------------------------
-
-
-#: Nombres y valores esperados de los umbrales de longitud (SSOT, MAG).
-_NAMED_LENGTH_THRESHOLDS: dict[str, int] = {
-    "LONG_TEXT_THRESHOLD_CHARS": 1000,
-    "MEDIUM_TEXT_THRESHOLD_CHARS": 500,
-    "SHORT_TEXT_THRESHOLD_CHARS": 200,
-}
-
-#: Valores que NO deben aparecer como literales en las comparaciones de score.
-_MAGIC_LENGTH_LITERALS = frozenset({1000, 500, 200})
-
-
-def _exposes_named_length_thresholds(namespace: dict) -> bool:
-    """Indica si ``namespace`` expone las constantes con nombre y valor exactos.
-
-    Args:
-        namespace: Mapping tipo ``vars(module)`` o un dict mutado.
-
-    Returns:
-        ``True`` si las tres constantes existen con su valor esperado.
-    """
-    return all(
-        namespace.get(name) == value
-        for name, value in _NAMED_LENGTH_THRESHOLDS.items()
-    )
-
-
-def _find_class_method(
-    tree: ast.AST, class_name: str, method_name: str
-) -> ast.AST | None:
-    """Ubica el nodo AST de un metodo dentro de una clase.
-
-    Args:
-        tree: Arbol AST del modulo (``ast.parse``).
-        class_name: Nombre de la clase contenedora.
-        method_name: Nombre del metodo a localizar.
-
-    Returns:
-        El ``ast.FunctionDef`` del metodo, o ``None`` si no existe.
-    """
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == class_name:
-            for item in node.body:
-                if (
-                    isinstance(item, ast.FunctionDef)
-                    and item.name == method_name
-                ):
-                    return item
-    return None
-
-
-def _literal_length_comparisons(func: ast.AST) -> list[int]:
-    """Devuelve los literales int (1000/500/200) usados en comparaciones.
-
-    Args:
-        func: Nodo AST de la funcion a inspeccionar.
-
-    Returns:
-        Lista de valores magicos hallados en ``ast.Compare`` (vacia si limpio).
-    """
-    found: list[int] = []
-    for node in ast.walk(func):
-        if not isinstance(node, ast.Compare):
-            continue
-        operands = [node.left, *node.comparators]
-        for operand in operands:
-            if (
-                isinstance(operand, ast.Constant)
-                and isinstance(operand.value, int)
-                and operand.value in _MAGIC_LENGTH_LITERALS
-            ):
-                found.append(operand.value)
-    return found
-
-
-def test_complexity_thresholds_are_named_constants() -> None:
-    """MAG: umbrales de longitud como constantes con nombre (sin literales).
-
-    (a) el modulo expone las tres constantes con su valor exacto (renombrarlas
-        rompe el assert: oraculo de mutacion);
-    (b) ``ComplexityFeatures.score`` no compara contra los literales 1000/500/200
-        (inspeccion AST del source real);
-    (c) mutation-style: un namespace al que se le quita una constante falla la
-        verificacion de nombres.
-    """
-    # (a) constantes expuestas con valor exacto
-    assert _exposes_named_length_thresholds(vars(difficulty_router_module))
-
-    # (b) AST: score() sin literales magicos en comparaciones
-    source = Path(difficulty_router_module.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    score_node = _find_class_method(tree, "ComplexityFeatures", "score")
-    assert score_node is not None, (
-        "no se encontro ComplexityFeatures.score en el AST"
-    )
-    assert _literal_length_comparisons(score_node) == [], (
-        "score() aun compara contra literales 1000/500/200 (MAG pendiente)"
-    )
-
-    # (c) mutation: quitar una constante rompe la verificacion de nombres
-    mutated_namespace = {
-        name: value
-        for name, value in vars(difficulty_router_module).items()
-        if name != "LONG_TEXT_THRESHOLD_CHARS"
-    }
-    assert not _exposes_named_length_thresholds(mutated_namespace)

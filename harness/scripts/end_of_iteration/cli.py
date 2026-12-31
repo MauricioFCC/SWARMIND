@@ -7,26 +7,28 @@ from __future__ import annotations
 
 import argparse
 
+_EPILOG = (
+    "Ejemplos:\n"
+    "  python harness/scripts/end_of_iteration.py\n"
+    "  python harness/scripts/end_of_iteration.py --quick\n"
+    "  python harness/scripts/end_of_iteration.py --auto\n"
+    "  python harness/scripts/end_of_iteration.py --skip-bugs\n"
+    "  python harness/scripts/end_of_iteration.py --skip-sec\n"
+    "  python harness/scripts/end_of_iteration.py --skip-docs\n"
+    "  python harness/scripts/end_of_iteration.py --dry-run\n"
+    "  python harness/scripts/end_of_iteration.py --report\n"
+    "  python harness/scripts/end_of_iteration.py --pre-commit\n"
+    "  python harness/scripts/end_of_iteration.py --pre-commit --quick\n"
+    "  python harness/scripts/end_of_iteration.py --watch\n"
+)
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Construye el parser de argumentos para el pipeline de fin de iteracion."""
     parser = argparse.ArgumentParser(
         description="End of Iteration Pipeline - Calidad, Seguridad, Docs, Tokens",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "Ejemplos:\n"
-            "  python harness/scripts/end_of_iteration.py\n"
-            "  python harness/scripts/end_of_iteration.py --quick\n"
-            "  python harness/scripts/end_of_iteration.py --auto\n"
-            "  python harness/scripts/end_of_iteration.py --skip-bugs\n"
-            "  python harness/scripts/end_of_iteration.py --skip-sec\n"
-            "  python harness/scripts/end_of_iteration.py --skip-docs\n"
-            "  python harness/scripts/end_of_iteration.py --dry-run\n"
-            "  python harness/scripts/end_of_iteration.py --report\n"
-            "  python harness/scripts/end_of_iteration.py --pre-commit\n"
-            "  python harness/scripts/end_of_iteration.py --pre-commit --quick\n"
-            "  python harness/scripts/end_of_iteration.py --watch\n"
-        ),
+        epilog=_EPILOG,
     )
     parser.add_argument("--quick", action="store_true",
                         help="Modo rapido: solo bugs + tokens, salta security y docs")
@@ -45,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_args(argv=None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parsea argumentos y retorna namespace."""
     parser = build_parser()
     return parser.parse_args(argv)

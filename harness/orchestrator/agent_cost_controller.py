@@ -78,10 +78,7 @@ class AgentCostController:
         self._records: dict[str, AgentCostRecord] = {}
 
     def register_call(
-        self,
-        agent: str,
-        prompt: str,
-        tokens: int,
+        self, agent: str, prompt: str, tokens: int,
         session_id: str = "default",
     ) -> bool:
         """Registra una llamada de agente y verifica limites de costo.
@@ -101,22 +98,31 @@ class AgentCostController:
             False si debe detenerse por costo excesivo o loop detectado.
         """
         call_hash = hashlib.md5(prompt.encode(), usedforsecurity=False).hexdigest()[:16]
-        if agent not in self._records:
-            self._records[agent] = AgentCostRecord(
-                agent=agent,
-                session_id=session_id,
-            )
-        rec = self._records[agent]
-        if rec.last_call_hash == call_hash:
-            rec.repeat_count += 1
-            if rec.repeat_count > self._max_repeat:
-                return False  # Loop detected
-        else:
-            rec.repeat_count = 0
+        rec = self._get_or_create_record(agent, session_id)
+        if self._track_repeat(rec, call_hash):
+            return False  # Loop detected
         rec.last_call_hash = call_hash
         rec.tokens_used += tokens
         rec.calls_made += 1
         return rec.tokens_used <= self._max_tokens  # Budget exceeded
+
+    def _get_or_create_record(
+        self, agent: str, session_id: str
+    ) -> AgentCostRecord:
+        """Obtiene el registro del agente creandolo si no existe."""
+        if agent not in self._records:
+            self._records[agent] = AgentCostRecord(
+                agent=agent, session_id=session_id,
+            )
+        return self._records[agent]
+
+    def _track_repeat(self, rec: AgentCostRecord, call_hash: str) -> bool:
+        """Actualiza repeat_count; True si la repeticion excede max_repeat."""
+        if rec.last_call_hash == call_hash:
+            rec.repeat_count += 1
+            return rec.repeat_count > self._max_repeat
+        rec.repeat_count = 0
+        return False
 
     def get_stats(self) -> dict[str, Any]:
         """Retorna estadisticas de uso de todos los agentes registrados.

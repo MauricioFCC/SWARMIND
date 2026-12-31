@@ -158,6 +158,27 @@ def _scan_missing_docstrings(lines: list[str], filepath: str) -> list[BugFinding
     return findings
 
 
+def _all_function_args(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.arg]:
+    """Reune argumentos posicionales, kwonly, *args y **kwargs del nodo."""
+    all_args = list(node.args.args) + list(node.args.kwonlyargs)
+    if node.args.vararg:
+        all_args.append(node.args.vararg)
+    if node.args.kwarg:
+        all_args.append(node.args.kwarg)
+    return all_args
+
+
+def _has_complete_type_hints(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> bool:
+    """Indica si la funcion tiene retorno y todos sus parametros tipados."""
+    if node.returns is None:
+        return False
+    return all(a.annotation is not None for a in _all_function_args(node))
+
+
 def _scan_missing_type_hints(lines: list[str], filepath: str) -> list[BugFinding]:
     """Find function definitions without type hints using AST."""
     findings: list[BugFinding] = []
@@ -167,27 +188,18 @@ def _scan_missing_type_hints(lines: list[str], filepath: str) -> list[BugFinding
     except (SyntaxError, Exception):  # noqa: BLE001
         return findings
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("__") and node.name.endswith("__"):
-                continue
-            has_return_hint = node.returns is not None
-            all_args = (
-                [ast.arg(arg=a.arg, annotation=a.annotation) for a in node.args.args]
-                + [ast.arg(arg=a.arg, annotation=a.annotation) for a in node.args.kwonlyargs]
-            )
-            if node.args.vararg:
-                all_args.append(ast.arg(arg=node.args.vararg.arg, annotation=node.args.vararg.annotation))
-            if node.args.kwarg:
-                all_args.append(ast.arg(arg=node.args.kwarg.arg, annotation=node.args.kwarg.annotation))
-            params_hinted = all(a.annotation is not None for a in all_args)
-            if not has_return_hint or not params_hinted:
-                findings.append(BugFinding(
-                    file=str(_rel_project(filepath)),
-                    line=node.lineno or 0, severity="minor",
-                    category="missing_type_hint",
-                    message=f"Funcion '{node.name}' sin type hints completos",
-                    auto_fixable=False,
-                ))
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name.startswith("__") and node.name.endswith("__"):
+            continue
+        if not _has_complete_type_hints(node):
+            findings.append(BugFinding(
+                file=str(_rel_project(filepath)),
+                line=node.lineno or 0, severity="minor",
+                category="missing_type_hint",
+                message=f"Funcion '{node.name}' sin type hints completos",
+                auto_fixable=False,
+            ))
     return findings
 
 
@@ -220,81 +232,88 @@ def _scan_inconsistent_returns(lines: list[str], filepath: str) -> list[BugFindi
     return findings
 
 
+def _select_scan_files(
+    directory: str, changed_files: list[str] | None, exclude: list[str]
+) -> list[str]:
+    """Resuelve la lista de archivos python a escanear."""
+    if changed_files is not None:
+        all_files: list[str] = []
+        for rel_f in changed_files:
+            abs_f = Path(PROJECT_ROOT) / rel_f
+            if abs_f.is_file() and _is_python_file(str(abs_f)) and not _should_exclude(str(abs_f), exclude):
+                all_files.append(str(abs_f))
+        return all_files
+    abs_dir = str(PROJECT_ROOT if directory == "." else Path(PROJECT_ROOT) / directory)
+    return _walk_py_files(abs_dir, exclude)
+
+
+def _scan_file_bugs(filepath: str) -> list[BugFinding]:
+    """Ejecuta todos los escaneres de bugs sobre un archivo."""
+    lines, _total = _read_file_lines(filepath)
+    if not lines:
+        return []
+    rel_path = _rel_project(filepath)
+    findings: list[BugFinding] = []
+    findings.extend(_scan_silent_except(lines, rel_path))
+    findings.extend(_scan_print_statements(lines, rel_path))
+    findings.extend(_scan_hardcoded_creds(lines, rel_path))
+    findings.extend(_scan_todo_fixme(lines, rel_path))
+    findings.extend(_scan_wildcard_import(lines, rel_path))
+    findings.extend(_scan_missing_docstrings(lines, rel_path))
+    findings.extend(_scan_missing_type_hints(lines, rel_path))
+    findings.extend(_scan_inconsistent_returns(lines, rel_path))
+    return findings
+
+
 def scan_for_bugs(
     directory: str = ".",
     dry_run: bool = False,
     changed_files: list[str] | None = None,
 ) -> list[BugFinding]:
-    """Phase 1: Scan code for common bugs.
-
-    If ``changed_files`` is provided, only scans those files (git-diff scope).
-    Otherwise walks the entire directory.
-
-    Returns list of findings ordered by severity (critical first).
-    """
+    """Phase 1: Scan code for common bugs."""
     config = _load_config()
     exclude = config.get("bug_hunting", {}).get("exclude_patterns", [])
-    abs_dir = str(PROJECT_ROOT if directory == "." else Path(PROJECT_ROOT) / directory)
-
-    if changed_files is not None:
-        all_files = []
-        for rel_f in changed_files:
-            abs_f = Path(PROJECT_ROOT) / rel_f
-            if abs_f.is_file() and _is_python_file(str(abs_f)) and not _should_exclude(str(abs_f), exclude):
-                all_files.append(str(abs_f))
-    else:
-        all_files = _walk_py_files(abs_dir, exclude)
-
+    all_files = _select_scan_files(directory, changed_files, exclude)
     findings: list[BugFinding] = []
     for filepath in all_files:
-        lines, _total = _read_file_lines(filepath)
-        if not lines:
-            continue
-        rel_path = _rel_project(filepath)
-        findings.extend(_scan_silent_except(lines, rel_path))
-        findings.extend(_scan_print_statements(lines, rel_path))
-        findings.extend(_scan_hardcoded_creds(lines, rel_path))
-        findings.extend(_scan_todo_fixme(lines, rel_path))
-        findings.extend(_scan_wildcard_import(lines, rel_path))
-        findings.extend(_scan_missing_docstrings(lines, rel_path))
-        findings.extend(_scan_missing_type_hints(lines, rel_path))
-        findings.extend(_scan_inconsistent_returns(lines, rel_path))
+        findings.extend(_scan_file_bugs(filepath))
     findings.extend(_scan_long_files(all_files))
-
     severity_order = {"critical": 0, "major": 1, "minor": 2}
     findings.sort(key=lambda f: severity_order.get(f.severity, 99))
     return findings
 
 
+def _fix_silent_except_bug(bug: BugFinding, dry_run: bool) -> None:
+    """Aplica el fix de un bug silent_except actualizando su estado."""
+    abs_path = str(Path(PROJECT_ROOT) / bug.file)
+    if not Path(abs_path).exists():
+        bug.status = "needs_review"
+        return
+    lines, _ = _read_file_lines(abs_path)
+    if bug.line < 1 or bug.line > len(lines):
+        bug.status = "needs_review"
+        return
+    old_line = lines[bug.line - 1]
+    indent = len(old_line) - len(old_line.lstrip())
+    new_line = " " * indent + "except Exception:\n"
+    if dry_run:
+        bug.status = "fixed (dry-run)"
+        return
+    lines[bug.line - 1] = new_line
+    try:
+        with open(abs_path, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        bug.status = "fixed"
+    except Exception:  # noqa: BLE001
+        bug.status = "needs_review"
+
+
 def auto_fix_bugs(bugs: list[BugFinding], dry_run: bool = False) -> list[BugFinding]:
     """Auto-fix bugs where possible (currently only 'except: pass')."""
     for bug in bugs:
-        if not bug.auto_fixable:
+        if not bug.auto_fixable or bug.category != "silent_except":
             continue
-        if bug.category != "silent_except":
-            continue
-        abs_path = str(Path(PROJECT_ROOT) / bug.file)
-        if not Path(abs_path).exists():
-            bug.status = "needs_review"
-            continue
-        lines, _ = _read_file_lines(abs_path)
-        if bug.line < 1 or bug.line > len(lines):
-            bug.status = "needs_review"
-            continue
-        old_line = lines[bug.line - 1]
-        indent = len(old_line) - len(old_line.lstrip())
-        new_line = " " * indent + "except Exception:\n"
-        if not dry_run:
-            lines[bug.line - 1] = new_line
-            try:
-                with open(abs_path, "w", encoding="utf-8") as f:
-                    f.writelines(lines)
-                bug.status = "fixed"
-            except Exception:  # noqa: BLE001
-                bug.status = "needs_review"
-        else:
-            bug.status = "fixed (dry-run)"
-
+        _fix_silent_except_bug(bug, dry_run)
     for bug in bugs:
         if not bug.auto_fixable and bug.status == "open":
             bug.status = "needs_review"

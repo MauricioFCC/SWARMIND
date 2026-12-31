@@ -137,6 +137,55 @@ class WriteAheadLog:
         logger.debug("WAL begin: %s [%s]", entry.operation_id, operation_type)
         return entry
 
+    def _commit_success(
+        self, entry: WALEntry, result: T, attempt: int
+    ) -> T:
+        """Marca COMMITTED, persiste y loguea; retorna el resultado."""
+        entry.status = WALStatus.COMMITTED
+        self._persist()
+        logger.debug(
+            "WAL commit: %s (attempt %d/%d)",
+            entry.operation_id, attempt + 1, entry.max_retries + 1,
+        )
+        return result
+
+    def _record_failure(
+        self, entry: WALEntry, attempt: int, exc: Exception
+    ) -> None:
+        """Registra el fallo del intento, persiste y aplica backoff si aplica."""
+        entry.retry_count = attempt + 1
+        entry.error = str(exc)
+        entry.status = WALStatus.FAILED
+        self._persist()
+        logger.warning(
+            "WAL retry %d/%d: %s — %s",
+            attempt + 1, entry.max_retries + 1,
+            entry.operation_id, exc,
+        )
+        if attempt < entry.max_retries:
+            time.sleep(2 ** attempt * 0.1)  # Backoff: 0.1, 0.2, 0.4s
+
+    def _execute_with_retries(
+        self,
+        entry: WALEntry,
+        fn: Callable[..., T],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> T:
+        """Ejecuta fn con reintentos y backoff; lanza RuntimeError si agota."""
+        last_error: Exception | None = None
+        for attempt in range(entry.max_retries + 1):
+            try:
+                result = fn(*args, **kwargs)
+                return self._commit_success(entry, result, attempt)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                self._record_failure(entry, attempt, exc)
+        raise RuntimeError(
+            f"WAL: operacion {entry.operation_id} fallo tras "
+            f"{entry.max_retries + 1} intentos. Ultimo error: {last_error}"
+        )
+
     def execute(
         self,
         entry: WALEntry,
@@ -162,35 +211,7 @@ class WriteAheadLog:
         Raises:
             RuntimeError: Si se agotan los reintentos.
         """
-        last_error: Exception | None = None
-        for attempt in range(entry.max_retries + 1):
-            try:
-                result = fn(*args, **kwargs)
-                entry.status = WALStatus.COMMITTED
-                self._persist()
-                logger.debug(
-                    "WAL commit: %s (attempt %d/%d)",
-                    entry.operation_id, attempt + 1, entry.max_retries + 1,
-                )
-                return result
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                entry.retry_count = attempt + 1
-                entry.error = str(exc)
-                entry.status = WALStatus.FAILED
-                self._persist()
-                logger.warning(
-                    "WAL retry %d/%d: %s — %s",
-                    attempt + 1, entry.max_retries + 1,
-                    entry.operation_id, exc,
-                )
-                if attempt < entry.max_retries:
-                    time.sleep(2 ** attempt * 0.1)  # Backoff: 0.1, 0.2, 0.4s
-
-        raise RuntimeError(
-            f"WAL: operacion {entry.operation_id} fallo tras "
-            f"{entry.max_retries + 1} intentos. Ultimo error: {last_error}"
-        )
+        return self._execute_with_retries(entry, fn, args, kwargs)
 
     def cancel(self, operation_id: str) -> bool:
         """

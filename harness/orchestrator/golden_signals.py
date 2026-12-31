@@ -69,18 +69,10 @@ class GoldenSignals:
     # Recolección
     # ------------------------------------------------------------------
 
-    def record_request(
-        self,
-        *,
-        latency_ms: float,
-        ttft_ms: float,
-        input_tokens: int,
-        output_tokens: int,
-        cache_read_tokens: int = 0,
-        status: str = "success",
-        level: int = 0,
-        agent: str = "",
-    ) -> None:
+    def record_request(self, *, latency_ms: float, ttft_ms: float,
+                       input_tokens: int, output_tokens: int,
+                       cache_read_tokens: int = 0, status: str = "success",
+                       level: int = 0, agent: str = "") -> None:
         """Registra una llamada LLM con sus métricas.
 
         Args:
@@ -97,15 +89,10 @@ class GoldenSignals:
         import time
 
         sample = _RequestSample(
-            latency_ms=float(latency_ms),
-            ttft_ms=float(ttft_ms),
-            input_tokens=int(input_tokens),
-            output_tokens=int(output_tokens),
-            cache_read_tokens=int(cache_read_tokens),
-            status=status,
-            level=int(level),
-            agent=agent,
-            timestamp=time.time(),
+            latency_ms=float(latency_ms), ttft_ms=float(ttft_ms),
+            input_tokens=int(input_tokens), output_tokens=int(output_tokens),
+            cache_read_tokens=int(cache_read_tokens), status=status,
+            level=int(level), agent=agent, timestamp=time.time(),
         )
         self._samples.append(sample)
 

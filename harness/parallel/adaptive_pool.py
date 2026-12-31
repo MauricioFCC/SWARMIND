@@ -86,11 +86,32 @@ class AdaptivePool:
             scale_interval: Segundos entre evaluaciones (default: 5).
             memory_per_worker_mb: MB por worker para calculo (default: 256).
         """
+        self._init_config(min_workers, max_workers, scale_interval, memory_per_worker_mb)
+        self._init_runtime()
+        self._start_monitor()
+
+    def _init_config(
+        self,
+        min_workers: int,
+        max_workers: int | None,
+        scale_interval: int,
+        memory_per_worker_mb: int,
+    ) -> None:
+        """Normaliza y guarda la configuracion del pool.
+
+        Args:
+            min_workers: Workers minimos.
+            max_workers: Workers maximos o None.
+            scale_interval: Segundos entre evaluaciones.
+            memory_per_worker_mb: MB por worker.
+        """
         self._min_workers: int = max(min_workers, 1)
         self._max_workers: int = max_workers or os.cpu_count() or 8
         self._scale_interval: int = max(scale_interval, 1)
         self._mem_per_worker: int = max(memory_per_worker_mb, 64)
 
+    def _init_runtime(self) -> None:
+        """Inicializa executor, estado y metricas del pool."""
         self._executor: ThreadPoolExecutor = ThreadPoolExecutor(
             max_workers=self._min_workers,
             thread_name_prefix="adaptive_pool",
@@ -104,14 +125,14 @@ class AdaptivePool:
         )
         self._pending: set[Future] = set()
 
-        # Thread de monitoreo
+    def _start_monitor(self) -> None:
+        """Arranca el thread de monitoreo y registra la configuracion."""
         self._monitor_thread: threading.Thread = threading.Thread(
             target=self._monitor_loop,
             daemon=True,
             name="adaptive-pool-monitor",
         )
         self._monitor_thread.start()
-
         logger.info(
             "[AdaptivePool] Iniciado: min=%d, max=%d, interval=%ds, mem=%dMB/worker",
             self._min_workers, self._max_workers, self._scale_interval,
@@ -180,42 +201,45 @@ class AdaptivePool:
 
         with self._lock:
             self._metrics.cpu_percent = cpu_percent
-            self._metrics.memory_percent = 100.0 - (mem_avail_mb / (mem.total / (1024*1024))) * 100
+            mem_percent = 100.0 - (mem_avail_mb / (mem.total / (1024 * 1024))) * 100
+            self._metrics.memory_percent = mem_percent
 
-        # Workers disponibles por CPU
         cpu_workers: int = max(
             1,
             self._max_workers - int(cpu_percent / 100 * self._max_workers),
         )
-
-        # Workers disponibles por memoria
         mem_workers: int = max(1, int(mem_avail_mb / self._mem_per_worker))
-
-        # Workers optimos
         target: int = max(
             self._min_workers,
             min(cpu_workers, mem_workers, self._max_workers),
         )
+        self._apply_scaling(target, cpu_percent, mem_percent)
 
+    def _apply_scaling(
+        self, target: int, cpu_percent: float, mem_percent: float
+    ) -> None:
+        """Aplica histeresis y reescala el executor si el cambio es notable.
+
+        Args:
+            target: Workers optimos calculados.
+            cpu_percent: Uso de CPU muestreado.
+            mem_percent: Uso de memoria muestreado.
+        """
         with self._lock:
-            # Histeresis: solo escalar si cambio > 20%
-            if target != self._current_max:
-                diff: float = abs(target - self._current_max) / max(self._current_max, 1)
-                if diff > HYSTERESIS_THRESHOLD:
-                    old: int = self._current_max
-                    self._current_max = target
-                    self._metrics.current_workers = target
-                    self._metrics.scaling_events += 1
-
-                    # Escalar el executor
-                    self._executor._max_workers = target
-
-                    logger.info(
-                        "[AdaptivePool] Escalado: %d -> %d workers (cpu=%.0f%%, mem=%.0f%%)",
-                        old, target, cpu_percent,
-                        100.0 - (mem_avail_mb / (psutil.virtual_memory().total / (1024*1024))) * 100
-                        if 'psutil' in dir() else 50.0,
-                    )
+            if target == self._current_max:
+                return
+            diff: float = abs(target - self._current_max) / max(self._current_max, 1)
+            if diff <= HYSTERESIS_THRESHOLD:
+                return
+            old: int = self._current_max
+            self._current_max = target
+            self._metrics.current_workers = target
+            self._metrics.scaling_events += 1
+            self._executor._max_workers = target
+            logger.info(
+                "[AdaptivePool] Escalado: %d -> %d workers (cpu=%.0f%%, mem=%.0f%%)",
+                old, target, cpu_percent, mem_percent,
+            )
 
     def get_metrics(self) -> PoolMetrics:
         """Retorna metricas actuales del pool.

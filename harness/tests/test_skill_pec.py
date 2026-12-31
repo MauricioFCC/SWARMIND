@@ -18,8 +18,11 @@ _GENERIC_PERSONAS = ("eres un experto", "you are an expert")
 
 
 def _all_skill_dirs() -> list[Path]:
-    """Lista los directorios de skills disponibles."""
-    return sorted(d for d in SKILLS_DIR.iterdir() if d.is_dir())
+    """Lista directorios de skills reales (con SKILL.md; excluye auto/)."""
+    return sorted(
+        d for d in SKILLS_DIR.iterdir()
+        if d.is_dir() and (d / "SKILL.md").is_file()
+    )
 
 
 @pytest.mark.parametrize("skill_dir", _all_skill_dirs(), ids=lambda p: p.name)

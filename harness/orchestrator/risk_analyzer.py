@@ -39,6 +39,37 @@ class Risk:
     mitigations: list[str] = field(default_factory=list)
 
 
+def _default_risks() -> list[Risk]:
+    """Devuelve los riesgos por defecto del CRO Forum 2026."""
+    return [
+        Risk(
+            "AI Concentration", RiskDomain.TECHNOLOGY,
+            "Concentracion de poder en pocos proveedores cloud/AI",
+            RiskLevel.HIGH, 0.8, 0.7, ["Diversificar proveedores", "Estandares abiertos"],
+        ),
+        Risk(
+            "Cyber Systemic Failure", RiskDomain.TECHNOLOGY,
+            "Fallo sistemico por dependencia tecnologica",
+            RiskLevel.CRITICAL, 0.9, 0.6, ["Arquitectura resiliente", "Backups descentralizados"],
+        ),
+        Risk(
+            "Supply Chain Disruption", RiskDomain.GEOPOLITICS,
+            "Disrupcion por guerra, sanciones o aranceles",
+            RiskLevel.HIGH, 0.8, 0.8, ["Diversificacion de proveedores", "Inventarios de seguridad"],
+        ),
+        Risk(
+            "Climate Damage", RiskDomain.CLIMATE,
+            "Danos climaticos que aumentan presion sobre seguros",
+            RiskLevel.HIGH, 0.7, 0.9, ["Adaptacion climatica", "Modelos de riesgo actualizados"],
+        ),
+        Risk(
+            "Debt Crisis", RiskDomain.FINANCE,
+            "Crisis de deuda global con alto impacto",
+            RiskLevel.CRITICAL, 0.9, 0.5, ["Gestion de liquidez", "Cobertura de riesgos"],
+        ),
+    ]
+
+
 class RiskAnalyzer:
     """Analizador de riesgos emergentes multi-dominio con registro y consulta."""
 
@@ -48,39 +79,7 @@ class RiskAnalyzer:
 
     def _register_defaults(self) -> None:
         """Registra riesgos por defecto basados en tendencias CRO Forum 2026."""
-        defaults = [
-            Risk(
-                "AI Concentration", RiskDomain.TECHNOLOGY,
-                "Concentracion de poder en pocos proveedores cloud/AI",
-                RiskLevel.HIGH, 0.8, 0.7,
-                ["Diversificar proveedores", "Estandares abiertos"],
-            ),
-            Risk(
-                "Cyber Systemic Failure", RiskDomain.TECHNOLOGY,
-                "Fallo sistemico por dependencia tecnologica",
-                RiskLevel.CRITICAL, 0.9, 0.6,
-                ["Arquitectura resiliente", "Backups descentralizados"],
-            ),
-            Risk(
-                "Supply Chain Disruption", RiskDomain.GEOPOLITICS,
-                "Disrupcion por guerra, sanciones o aranceles",
-                RiskLevel.HIGH, 0.8, 0.8,
-                ["Diversificacion de proveedores", "Inventarios de seguridad"],
-            ),
-            Risk(
-                "Climate Damage", RiskDomain.CLIMATE,
-                "Danos climaticos que aumentan presion sobre seguros",
-                RiskLevel.HIGH, 0.7, 0.9,
-                ["Adaptacion climatica", "Modelos de riesgo actualizados"],
-            ),
-            Risk(
-                "Debt Crisis", RiskDomain.FINANCE,
-                "Crisis de deuda global con alto impacto",
-                RiskLevel.CRITICAL, 0.9, 0.5,
-                ["Gestion de liquidez", "Cobertura de riesgos"],
-            ),
-        ]
-        self._risks.extend(defaults)
+        self._risks.extend(_default_risks())
 
     def get_risks(
         self,

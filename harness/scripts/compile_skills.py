@@ -45,148 +45,147 @@ def find_skill_dirs(base: Path = SKILLS_DIR) -> list[Path]:
     )
 
 
-def minify_skill(md_content: str) -> str:
-    """Compilar skill a version minima para contexto del agente.
+class _SkillMinifyState:
+    """Estado mutable de la minificacion de un skill."""
 
-    Preserva:
-    - Frontmatter reducido (solo name, description)
-    - ## Secciones principales
-    - Checklists (- [ ] ...)
-    - Variables {{ }}
-    - Guardrails (✅ ⚠️ ❌)
-    - Referencias a archivos (file://)
+    def __init__(self) -> None:
+        """Inicializa contadores y banderas del parser de lineas."""
+        self.minified: list[str] = []
+        self.in_frontmatter = False
+        self.frontmatter_ended = False
+        self.in_mermaid = False
+        self.in_code_block = False
+        self.code_block_lines = 0
 
-    Omite:
-    - Diagramas mermaid (```mermaid ... ```)
-    - Ejemplos largos (>3 lineas de codigo)
-    - Frontmatter verboso (tags, version, etc.)
-    """
-    lines = md_content.split("\n")
-    minified: list[str] = []
-    in_frontmatter = False
-    frontmatter_ended = False
-    in_mermaid = False
-    in_code_block = False
-    code_block_lines = 0
 
-    for line in lines:
-        stripped = line.strip()
+def _is_skill_structural_line(stripped: str) -> bool:
+    """Indica si una linea estructurada de skill debe preservarse siempre."""
+    return any([
+        stripped.startswith("##"),
+        stripped.startswith("- [ ]"),
+        stripped.startswith("- [x]"),
+        "{{" in stripped,
+        "}}" in stripped,
+        stripped.startswith("✅"),
+        stripped.startswith("⚠️"),
+        stripped.startswith("❌"),
+        "file://" in stripped,
+        stripped.startswith("|"),
+        stripped.startswith(">"),
+    ])
 
-        # --- Mermaid blocks (omitir completamente) ---
-        if stripped == "```mermaid":
-            in_mermaid = True
-            continue
-        if in_mermaid:
-            if stripped == "```":
-                in_mermaid = False
-            continue
 
-        # --- Code blocks (contar lineas) ---
-        if stripped.startswith("```") and not in_mermaid:
-            if in_code_block:
-                in_code_block = False
-                code_block_lines = 0
-                continue
-            in_code_block = True
-            code_block_lines = 0
-            # Incluir el ``` de apertura si es corto (config snippet)
-            # Pero omitir ejemplos largos (>3 lineas)
-            continue
+def _handle_skill_blocks(
+    line: str, stripped: str, state: _SkillMinifyState
+) -> bool:
+    """Procesa bloques mermaid y de codigo; retorna True si consumio la linea."""
+    if stripped == "```mermaid":
+        state.in_mermaid = True
+        return True
+    if state.in_mermaid:
+        if stripped == "```":
+            state.in_mermaid = False
+        return True
+    if stripped.startswith("```"):
+        if state.in_code_block:
+            state.in_code_block = False
+            state.code_block_lines = 0
+        else:
+            state.in_code_block = True
+            state.code_block_lines = 0
+        return True
+    if state.in_code_block:
+        state.code_block_lines += 1
+        if state.code_block_lines <= 3:
+            state.minified.append(line)
+        return True
+    return False
 
-        if in_code_block:
-            code_block_lines += 1
-            # Solo preservar si es muy corto (config snippet)
-            if code_block_lines <= 3:
-                minified.append(line)
-            continue
 
-        # --- Frontmatter (procesar) ---
-        if stripped == "---" and not frontmatter_ended:
-            if not in_frontmatter:
-                in_frontmatter = True
-                minified.append("---")
-                continue
-            else:
-                in_frontmatter = False
-                frontmatter_ended = True
-                minified.append("---")
-                continue
+def _handle_skill_frontmatter(
+    line: str, stripped: str, state: _SkillMinifyState
+) -> bool:
+    """Procesa frontmatter preservando solo las claves importantes."""
+    if stripped == "---" and not state.frontmatter_ended:
+        if not state.in_frontmatter:
+            state.in_frontmatter = True
+            state.minified.append("---")
+        else:
+            state.in_frontmatter = False
+            state.frontmatter_ended = True
+            state.minified.append("---")
+        return True
+    if state.in_frontmatter:
+        for key in KEEP_FRONTMATTER_KEYS:
+            if stripped.startswith(key + ":"):
+                state.minified.append(line)
+                break
+        return True
+    return False
 
-        if in_frontmatter:
-            # Preservar solo keys importantes
-            for key in KEEP_FRONTMATTER_KEYS:
-                if stripped.startswith(key + ":"):
-                    minified.append(line)
-                    break
-            continue
 
-        # --- Lineas normales ---
-        # Preservar siempre:
-        # - Titulos de seccion (##)
-        # - Checklists
-        # - Variables
-        # - Guardrails
-        # - Referencias a archivos
-        if any([
-            stripped.startswith("##"),
-            stripped.startswith("- [ ]"),
-            stripped.startswith("- [x]"),
-            "{{" in stripped,
-            "}}" in stripped,
-            stripped.startswith("✅"),
-            stripped.startswith("⚠️"),
-            stripped.startswith("❌"),
-            "file://" in stripped,
-            stripped.startswith("|"),  # tablas
-            stripped.startswith(">"),  # blockquotes importantes
-        ]):
-            minified.append(line)
-            continue
-
-        # Lineas en blanco entre secciones (preservar espaciado)
-        if stripped == "" and minified and minified[-1].strip():
-            minified.append(line)
-
-    # Post-procesamiento: eliminar lineas en blanco duplicadas
+def _dedupe_skill_blank_lines(lines: list[str]) -> list[str]:
+    """Elimina lineas en blanco consecutivas dejando solo una."""
     result: list[str] = []
     prev_blank = False
-    for line in minified:
+    for line in lines:
         is_blank = line.strip() == ""
         if is_blank and prev_blank:
             continue
         result.append(line)
         prev_blank = is_blank
+    return result
 
-    return "\n".join(result)
+
+def minify_skill(md_content: str) -> str:
+    """Compila skill a version minima para contexto del agente.
+
+    Preserva frontmatter reducido, secciones, checklists, variables,
+    guardrails y referencias file://; omite mermaid y ejemplos largos.
+    """
+    state = _SkillMinifyState()
+    for line in md_content.split("\n"):
+        stripped = line.strip()
+        if _handle_skill_blocks(line, stripped, state):
+            continue
+        if _handle_skill_frontmatter(line, stripped, state):
+            continue
+        if _is_skill_structural_line(stripped):
+            state.minified.append(line)
+            continue
+        if stripped == "" and state.minified and state.minified[-1].strip():
+            state.minified.append(line)
+    return "\n".join(_dedupe_skill_blank_lines(state.minified))
 
 
-def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
-    """Compilar un skill individual. Retorna ruta del .min.md generado."""
-    src = skill_dir / "SKILL.md"
-    dst = skill_dir / "SKILL.min.md"
-
-    if not src.exists():
-        logger.warning("  SKILL.md not found in %s", skill_dir)
-        return None
-
-    content = src.read_text(encoding="utf-8")
-    minified = minify_skill(content)
-
-    original_tokens = len(content) // 4  # ~4 chars/token
+def _token_stats(original: str, minified: str) -> tuple[int, int, int]:
+    """Calcula tokens estimados de original/minificado y porcentaje ahorrado."""
+    original_tokens = len(original) // 4
     minified_tokens = len(minified) // 4
     savings_pct = (
         round((1 - minified_tokens / max(original_tokens, 1)) * 100)
         if original_tokens > 0
         else 0
     )
+    return original_tokens, minified_tokens, savings_pct
 
+
+def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
+    """Compilar un skill individual. Retorna ruta del .min.md generado."""
+    src = skill_dir / "SKILL.md"
+    dst = skill_dir / "SKILL.min.md"
+    if not src.exists():
+        logger.warning("  SKILL.md not found in %s", skill_dir)
+        return None
+    content = src.read_text(encoding="utf-8")
+    minified = minify_skill(content)
+    original_tokens, minified_tokens, savings_pct = _token_stats(content, minified)
     if dry_run:
         logger.info(
             "  [DRY-RUN] %s: %d -> %d tokens (%d%% savings)",
             skill_dir.name, original_tokens, minified_tokens, savings_pct,
         )
         return dst
-
     dst.write_text(minified, encoding="utf-8")
     logger.info(
         "  ✓ %s: %d -> %d tokens (%d%% savings) -> %s",
@@ -196,53 +195,37 @@ def compile_skill(skill_dir: Path, dry_run: bool = False) -> Path | None:
     return dst
 
 
-def main() -> None:
+def _build_parser() -> argparse.ArgumentParser:
+    """Construye el parser CLI de compilacion de skills."""
     parser = argparse.ArgumentParser(
         description="Compilar skills .md a version minima .min.md"
     )
-    parser.add_argument(
-        "--role",
-        type=str,
-        default="",
-        help="Compilar solo un rol (ej: software-engineer)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Mostrar que se compilaria sin escribir archivos",
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Compilar todos los skills (default)",
-    )
-    args = parser.parse_args()
+    parser.add_argument("--role", type=str, default="", help="Compilar solo un rol (ej: software-engineer)")
+    parser.add_argument("--dry-run", action="store_true", help="Mostrar que se compilaria sin escribir archivos")
+    parser.add_argument("--all", action="store_true", help="Compilar todos los skills (default)")
+    return parser
 
-    if args.role:
-        skill_dir = SKILLS_DIR / args.role
-        if not skill_dir.exists():
-            logger.error("Skill directory not found: %s", skill_dir)
-            return
-        dirs = [skill_dir]
-    else:
-        dirs = find_skill_dirs()
 
-    if not dirs:
-        logger.warning("No skill directories found in %s", SKILLS_DIR)
-        return
+def _select_skill_dirs(role: str) -> list[Path] | None:
+    """Selecciona los directorios de skills a compilar segun --role."""
+    if not role:
+        return find_skill_dirs()
+    skill_dir = SKILLS_DIR / role
+    if not skill_dir.exists():
+        logger.error("Skill directory not found: %s", skill_dir)
+        return None
+    return [skill_dir]
 
-    logger.info(
-        "Compiling %d skill(s) from %s%s",
-        len(dirs), SKILLS_DIR,
-        " (DRY-RUN)" if args.dry_run else "",
-    )
 
+def _compile_skill_dirs(
+    dirs: list[Path], dry_run: bool
+) -> tuple[int, int, int]:
+    """Compila directorios y retorna (compilados, chars_original, chars_min)."""
     total_original = 0
     total_minified = 0
     compiled = 0
-
     for d in dirs:
-        result = compile_skill(d, dry_run=args.dry_run)
+        result = compile_skill(d, dry_run=dry_run)
         if result:
             compiled += 1
             src = d / "SKILL.md"
@@ -251,17 +234,39 @@ def main() -> None:
                 total_original += len(src.read_text(encoding="utf-8"))
             if dst.exists():
                 total_minified += len(dst.read_text(encoding="utf-8"))
+    return compiled, total_original, total_minified
 
-    if compiled > 0 and not args.dry_run:
-        total_savings = round(
-            (1 - total_minified / max(total_original, 1)) * 100
-        )
+
+def _log_compile_summary(
+    compiled: int, total_original: int, total_minified: int, dry_run: bool
+) -> None:
+    """Registra el resumen final de la compilacion de skills."""
+    if compiled > 0 and not dry_run:
+        total_savings = round((1 - total_minified / max(total_original, 1)) * 100)
         logger.info(
             "Done: %d skills compiled. Total savings: %d%% (%d -> %d chars)",
             compiled, total_savings, total_original, total_minified,
         )
-    elif args.dry_run:
+    elif dry_run:
         logger.info("Dry-run complete. Use without --dry-run to write files.")
+
+
+def main() -> None:
+    """Punto de entrada CLI de compilacion de skills."""
+    args = _build_parser().parse_args()
+    dirs = _select_skill_dirs(args.role)
+    if dirs is None:
+        return
+    if not dirs:
+        logger.warning("No skill directories found in %s", SKILLS_DIR)
+        return
+    logger.info(
+        "Compiling %d skill(s) from %s%s",
+        len(dirs), SKILLS_DIR,
+        " (DRY-RUN)" if args.dry_run else "",
+    )
+    compiled, total_original, total_minified = _compile_skill_dirs(dirs, args.dry_run)
+    _log_compile_summary(compiled, total_original, total_minified, args.dry_run)
 
 
 if __name__ == "__main__":

@@ -99,6 +99,21 @@ def scan_mcp_config(config: Mapping[str, object]) -> tuple[McpFinding, ...]:
     servers = mcp.get("servers")
     if not isinstance(servers, Mapping):
         servers = mcp
+    return _scan_all_servers(servers)
+
+
+def _scan_all_servers(servers: Mapping[str, object]) -> tuple[McpFinding, ...]:
+    """Escanea todos los servidores y ordena los hallazgos.
+
+    Args:
+        servers: Mapa servidor -> entrada.
+
+    Returns:
+        Tupla ordenada de hallazgos.
+
+    Raises:
+        ValueError: Si una entrada de servidor no es un objeto.
+    """
     findings: list[McpFinding] = []
     for server in sorted(servers):
         entry = servers[server]
@@ -146,32 +161,36 @@ def _normalize_argv(name: str, entry: Mapping[str, object]) -> list[str] | None:
         return None
     args = entry.get("args", [])
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-        raise ValueError(
-            f"WHAT: servidor '{name}' con args no-lista-de-strings. WHY: "
-            "forma invalida. WHERE: scan_mcp_config."
-        )
+        raise _invalid_server(name, "args no-lista-de-strings")
     if isinstance(command, str):
         if not command:
-            raise ValueError(
-                f"WHAT: servidor '{name}' con command vacio. WHY: forma "
-                "invalida. WHERE: scan_mcp_config."
-            )
+            raise _invalid_server(name, "command vacio")
         return [command, *args]
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
         if not command or not command[0]:
-            raise ValueError(
-                f"WHAT: servidor '{name}' con command argv vacio. WHY: "
-                "forma invalida. WHERE: scan_mcp_config."
-            )
+            raise _invalid_server(name, "command argv vacio")
         if args:
-            raise ValueError(
-                f"WHAT: servidor '{name}' con command lista + args. WHY: "
-                "el argv va en una sola forma. WHERE: scan_mcp_config."
+            raise _invalid_server(
+                name, "command lista + args", "el argv va en una sola forma"
             )
         return list(command)
-    raise ValueError(
-        f"WHAT: servidor '{name}' con command no-string/no-argv. WHY: "
-        "forma invalida. WHERE: scan_mcp_config."
+    raise _invalid_server(name, "command no-string/no-argv")
+
+
+def _invalid_server(name: str, detail: str, why: str = "forma invalida") -> ValueError:
+    """Construye un ValueError de servidor malformado (WHAT+WHY+WHERE).
+
+    Args:
+        name: Nombre del servidor afectado.
+        detail: Descripcion concreta del problema.
+        why: Explicacion del contrato violado.
+
+    Returns:
+        ValueError con el mensaje accionable.
+    """
+    return ValueError(
+        f"WHAT: servidor '{name}' con {detail}. WHY: {why}. "
+        "WHERE: scan_mcp_config."
     )
 
 

@@ -59,6 +59,24 @@ def issue_scope(
     Raises:
         ValueError: Si skills o actions estan vacios (WHAT+WHY+WHERE).
     """
+    _validate_scope_args(skills, actions)
+    return DelegationScope(
+        task_id=task_id, skills=tuple(skills), actions=tuple(actions)
+    )
+
+
+def _validate_scope_args(
+    skills: tuple[str, ...], actions: tuple[str, ...]
+) -> None:
+    """Valida que skills y actions no esten vacios.
+
+    Args:
+        skills: Skills permitidas.
+        actions: Acciones permitidas.
+
+    Raises:
+        ValueError: Si skills o actions estan vacios (WHAT+WHY+WHERE).
+    """
     if not skills:
         raise ValueError(
             "WHAT: scope sin skills. "
@@ -71,6 +89,3 @@ def issue_scope(
             "WHY: delegar sin acciones es carta blanca. "
             "WHERE: issue_scope"
         )
-    return DelegationScope(
-        task_id=task_id, skills=tuple(skills), actions=tuple(actions)
-    )

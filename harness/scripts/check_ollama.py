@@ -14,6 +14,7 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent.parent))
 from harness.model_router.backend_config import BackendConfig
@@ -62,7 +63,7 @@ def _check_cli() -> bool:
     return True
 
 
-def _log_models(models: list) -> None:
+def _log_models(models: list[Any]) -> None:
     """Loguea los modelos instalados, con tamano si el backend lo reporta.
 
     Args:
@@ -82,13 +83,13 @@ def _log_models(models: list) -> None:
             logger.info("   - %s", name)
 
 
-def _check_api() -> bool:
-    """Verifica la API OpenAI-compatible (``GET /v1/models``).
+def _extract_models(payload: object) -> list[Any]:
+    """Extrae la lista data[] de un payload JSON de /v1/models."""
+    return list(payload.get("data", [])) if isinstance(payload, dict) else []
 
-    Returns:
-        True si ``/v1/models`` responde 200; False si no hay conexion, el
-        JSON es invalido o el status no es 200.
-    """
+
+def _check_api() -> bool:
+    """Verifica la API OpenAI-compatible (GET /v1/models)."""
     try:
         import requests
     except ImportError:
@@ -112,8 +113,7 @@ def _check_api() -> bool:
     except ValueError as exc:
         logger.info("Respuesta no-JSON de la API Ollama: %s", exc)
         return False
-    data = payload.get("data", []) if isinstance(payload, dict) else []
-    _log_models(list(data))
+    _log_models(_extract_models(payload))
     return True
 
 

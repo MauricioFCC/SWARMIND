@@ -728,6 +728,43 @@ servers:
     enabled: false
     install_hint: "Compila/instala ruscadb-cli y ajusta --db; requiere Deep/autorización para writes"
 
+  # ---------------------------------------------------------------------------
+  # 28. ast-grep - busqueda estructural AST (menos lecturas de archivos).
+  #     Fuente: https://github.com/ast-grep/ast-grep-mcp (README verificado)
+  #     Runtime: uvx + ast-grep en PATH (o AST_GREP_PATH). Tools verificadas.
+  # ---------------------------------------------------------------------------
+  - name: ast-grep
+    transport: stdio
+    command: uvx
+    args: ["--from", "git+https://github.com/ast-grep/ast-grep-mcp", "ast-grep-server"]
+    description: "ast-grep MCP: busqueda estructural AST (find_code, reglas YAML, dump AST)"
+    tools:
+      - dump_syntax_tree
+      - test_match_code_rule
+      - find_code
+      - find_code_by_rule
+    enabled: false
+    install_hint: "uvx --from git+https://github.com/ast-grep/ast-grep-mcp ast-grep-server; requiere ast-grep en PATH o AST_GREP_PATH"
+
+  # ---------------------------------------------------------------------------
+  # 29. repomix - empaqueta el repo con conteo de tokens y redaccion de secretos.
+  #     Fuente: https://repomix.com/guide/mcp-server.md (pagina verificada)
+  #     Runtime: Node.js 20+ (npx). Modo --sandbox: tools read-only confinadas.
+  # ---------------------------------------------------------------------------
+  - name: repomix
+    transport: stdio
+    command: npx
+    args: ["-y", "repomix", "--mcp", "--sandbox"]
+    description: "Repomix MCP: empaqueta el repo (token count, secret redaction) en modo sandbox read-only"
+    tools:
+      - pack_codebase
+      - read_repomix_output
+      - grep_repomix_output
+      - file_system_read_file
+      - file_system_read_directory
+    enabled: false
+    install_hint: "Node.js 20+ y: npx -y repomix --mcp --sandbox (confinado al cwd)"
+
 categories:
   reverse-engineering: [rea, rc_devtools, ghidra_mcp, radare2]
   browser: [playwright, chrome_devtools]
@@ -739,6 +776,6 @@ categories:
   productivity: [notion, context7]
   reasoning: [sequentialthinking]
   utility: [time, memory]
-  code: [serena]
+  code: [serena, ast-grep, repomix]
 
 

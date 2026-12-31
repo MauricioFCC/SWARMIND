@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from typing import Any
 
 from harness.failure_registry import (
     FailureRegistry,
@@ -79,46 +80,50 @@ class AdaptivePlanner(_PSMASMixin, _PersistenceMixin):
         *,
         failure_registry: FailureRegistry | None = None,
     ) -> None:
-        """
-        Args:
-            storage_path: Ruta para persistir estadísticas.
-            min_samples: Mínimo de muestras antes de usar ML.
-            failure_registry: Registry de fallos inyectable (DI). Default: el
-                singleton ``harness.failure_registry.registry``. Inyectar uno
-                aislado en tests evita escribir en ``db/failures.jsonl``.
-        """
+        """Inicializa el planificador adaptativo, su estado y persistencia."""
         self._storage_path = storage_path or ""
         self._min_samples = min_samples
-
-        # Registry de fallos para drenar feedback fallido (failure distillation)
         self._failure_registry = (
             failure_registry
             if failure_registry is not None
             else _default_failure_registry
         )
+        self._init_state()
+        if self._storage_path:
+            self._load()
 
-        # Estadísticas por estrategia
+    def _init_state(self) -> None:
+        """Crea estadisticas, historial, estrategias conocidas y plan PSMAS."""
         self._strategy_stats: dict[str, StrategyStats] = {
             s.value: StrategyStats(strategy=s)
             for s in PlanStrategy
         }
-
-        # Historial de feedback reciente
         self._feedback_history: list[PlanFeedback] = []
-
-        # Mapa de task_hash → mejor estrategia conocida
         self._best_strategies: dict[str, tuple[PlanStrategy, float]] = {}
-
-        # Plan de fases PSMAS (phase-scheduled agents)
         self._phase_plan: PhasePlan = PhasePlan()
-
-        # Persistencia
-        if self._storage_path:
-            self._load()
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def _cached_strategy(
+        self,
+        task_hash: str,
+        task_type: str,
+        agents: list[str] | None,
+    ) -> PlanStrategy | None:
+        """Devuelve la estrategia cacheada con confianza > 0.7, si existe."""
+        entry = self._best_strategies.get(task_hash)
+        if entry is None or entry[1] <= 0.7:
+            return None
+        strategy, confidence = entry
+        logger.info(
+            "AdaptivePlanner: usando estrategia conocida %s "
+            "(confianza=%.2f) para tarea tipo %s",
+            strategy.value, confidence, task_type,
+        )
+        self._apply_phase_scheduling(strategy, agents, task_type)
+        return strategy
 
     def choose_strategy(
         self,
@@ -128,157 +133,105 @@ class AdaptivePlanner(_PSMASMixin, _PersistenceMixin):
         known_strategy: PlanStrategy | None = None,
         agents: list[str] | None = None,
     ) -> PlanStrategy:
-        """
-        Elige la mejor estrategia de plan para una tarea.
-
-        Si se proporcionan 3+ agentes, activa phase scheduling PSMAS
-        para reducir tokens manteniendo precisión.
-
-        Args:
-            task: Mensaje de la tarea.
-            task_type: Tipo detectado (opcional).
-            force_agent: Si se forzó un agente específico.
-            known_strategy: Estrategia conocida (opcional).
-            agents: Lista de agentes disponibles para phase scheduling.
-
-        Returns:
-            PlanStrategy recomendada.
-        """
-        # Si ya hay una estrategia conocida forzada, usarla
+        """Elige la mejor estrategia de plan; activa PSMAS si hay 3+ agentes."""
         if known_strategy:
             return known_strategy
-
-        # Si hay agente forzado, usar single_agent
         if force_agent:
             return PlanStrategy.SINGLE_AGENT
-
-        # Detectar tipo de tarea
         task_type_actual = task_type or self._detect_task_type(task)
         task_hash = self._hash_task(task)
-
-        # Si ya tenemos una mejor estrategia para esta tarea
-        if task_hash in self._best_strategies:
-            strategy, confidence = self._best_strategies[task_hash]
-            if confidence > 0.7:
-                logger.info(
-                    "AdaptivePlanner: usando estrategia conocida %s "
-                    "(confianza=%.2f) para tarea tipo %s",
-                    strategy.value, confidence, task_type_actual,
-                )
-                self._apply_phase_scheduling(strategy, agents, task_type_actual)
-                return strategy
-
-        # Elegir basado en estadísticas + tipo de tarea
+        cached = self._cached_strategy(task_hash, task_type_actual, agents)
+        if cached is not None:
+            return cached
         strategy = self._select_by_task_type(task, task_type_actual)
-
-        # Phase scheduling para 3+ agentes
         self._apply_phase_scheduling(strategy, agents, task_type_actual)
-
         logger.info(
             "AdaptivePlanner: estrategia %s para tarea tipo %s",
             strategy.value, task_type_actual,
         )
         return strategy
 
-    def record_feedback(self, feedback: PlanFeedback) -> None:
-        """
-        Registra feedback de una ejecución y actualiza estadísticas.
+    def _remember_best_strategy(self, feedback: PlanFeedback) -> None:
+        """Actualiza la mejor estrategia conocida para el tipo de tarea."""
+        key = f"type:{feedback.task_type}"
+        known = self._best_strategies.get(key)
+        if known is None or feedback.success_rate > known[1]:
+            self._best_strategies[key] = (feedback.strategy_used, feedback.success_rate)
 
-        Args:
-            feedback: Feedback de la ejecución.
-        """
-        # Actualizar estadísticas de estrategia
+    def record_feedback(self, feedback: PlanFeedback) -> None:
+        """Registra feedback de una ejecucion y actualiza estadisticas."""
         stats = self._strategy_stats[feedback.strategy_used.value]
         stats.update(feedback)
-
-        # Guardar en historial
         self._feedback_history.append(feedback)
         if len(self._feedback_history) > 100:
             self._feedback_history = self._feedback_history[-100:]
-
-        # Actualizar mejor estrategia para este tipo de tarea
-        key = f"type:{feedback.task_type}"
-        if key not in self._best_strategies or feedback.success_rate > self._best_strategies[key][1]:
-            self._best_strategies[key] = (feedback.strategy_used, feedback.success_rate)
-
-        # Persistir
+        self._remember_best_strategy(feedback)
         if self._storage_path:
             self._save()
-
         logger.info(
             "AdaptivePlanner: feedback registrado para %s | "
             "strategy=%s success_rate=%.2f",
             feedback.session_id, feedback.strategy_used.value, feedback.success_rate,
         )
-
-        # Failure distillation: drenar el fallo al FailureRegistry central
         if feedback.success_rate < REPLAN_FAILURE_RATE:
             self._drain_failure_to_registry(feedback)
 
+    def _failure_task(self, feedback: PlanFeedback) -> str:
+        """Construye la descripcion de tarea del fallo drenado."""
+        return f"AdaptivePlanner: success_rate bajo en task_type={feedback.task_type}"
+
+    def _failure_error_msg(self, feedback: PlanFeedback) -> str:
+        """Construye el mensaje de error del fallo drenado."""
+        return (
+            f"success_rate={feedback.success_rate:.2f} < "
+            f"REPLAN_FAILURE_RATE={REPLAN_FAILURE_RATE} con estrategia "
+            f"'{feedback.strategy_used.value}' | "
+            f"session_id={feedback.session_id}"
+        )
+
+    def _failure_root_cause(self, feedback: PlanFeedback) -> str:
+        """Construye la causa raiz legible del fallo drenado."""
+        return (
+            f"La estrategia '{feedback.strategy_used.value}' no alcanzo "
+            f"la tasa de exito esperada para task_type "
+            f"'{feedback.task_type}': success_rate="
+            f"{feedback.success_rate:.2f}"
+        )
+
+    def _log_drain_error(self, exc: OSError) -> None:
+        """Registra el warning de un drenado best-effort fallido."""
+        logger.warning(
+            "WHAT=no se pudo persistir el fallo del planner en "
+            "FailureRegistry WHY=%s WHERE=AdaptivePlanner."
+            "_drain_failure_to_registry (el feedback del planner se "
+            "registro igual; el drain es best-effort)",
+            exc,
+        )
+
     def _drain_failure_to_registry(self, feedback: PlanFeedback) -> None:
-        """
-        Drena un feedback fallido al FailureRegistry central.
-
-        Persiste un ``FailureRecord`` cuando el ``success_rate`` cae por
-        debajo de ``REPLAN_FAILURE_RATE``, de modo que el loop de
-        auto-mejora pueda destilar el fallo en skills (failure distillation,
-        arXiv 2607.29468 SESA).
-
-        Es tolerante a fallos de persistencia: si el registry lanza OSError
-        se loguea un warning y NO se propaga. WHY: el feedback del planner
-        no debe romper por la persistencia del fallo (el drain es best-effort).
-
-        Args:
-            feedback: Feedback de la ejecución con success_rate bajo.
-        """
+        """Drena un feedback fallido al FailureRegistry central (best-effort)."""
         try:
             self._failure_registry.record(
-                task=(
-                    f"AdaptivePlanner: success_rate bajo en task_type="
-                    f"{feedback.task_type}"
-                ),
+                task=self._failure_task(feedback),
                 failure_type=FailureType.RUNTIME,
-                error_msg=(
-                    f"success_rate={feedback.success_rate:.2f} < "
-                    f"REPLAN_FAILURE_RATE={REPLAN_FAILURE_RATE} con estrategia "
-                    f"'{feedback.strategy_used.value}' | "
-                    f"session_id={feedback.session_id}"
-                ),
-                root_cause=(
-                    f"La estrategia '{feedback.strategy_used.value}' no alcanzo "
-                    f"la tasa de exito esperada para task_type "
-                    f"'{feedback.task_type}': success_rate="
-                    f"{feedback.success_rate:.2f}"
-                ),
+                error_msg=self._failure_error_msg(feedback),
+                root_cause=self._failure_root_cause(feedback),
                 resolution="pending",
                 severity=Severity.HIGH,
                 function_name="AdaptivePlanner.record_feedback",
                 tags=(feedback.task_type, feedback.strategy_used.value),
             )
         except OSError as exc:
-            logger.warning(
-                "WHAT=no se pudo persistir el fallo del planner en "
-                "FailureRegistry WHY=%s WHERE=AdaptivePlanner."
-                "_drain_failure_to_registry (el feedback del planner se "
-                "registro igual; el drain es best-effort)",
-                exc,
-            )
+            self._log_drain_error(exc)
 
-    def get_recommendation(self, task: str) -> dict:
-        """
-        Obtiene recomendación completa para una tarea.
-
-        Returns:
-            Dict con estrategia, confianza, stats y fase PSMAS.
-        """
+    def get_recommendation(self, task: str) -> dict[str, Any]:
+        """Obtiene recomendacion completa para una tarea."""
         task_type = self._detect_task_type(task)
         self._hash_task(task)
         strategy = self.choose_strategy(task, task_type)
-
         stats = self._strategy_stats[strategy.value]
         known = self._best_strategies.get(f"type:{task_type}")
-
-        recommendation: dict = {
+        recommendation: dict[str, Any] = {
             "task_type": task_type,
             "recommended_strategy": strategy.value,
             "confidence": known[1] if known else stats.avg_success_rate,
@@ -290,45 +243,27 @@ class AdaptivePlanner(_PSMASMixin, _PersistenceMixin):
                 if k != strategy.value and v.total_uses > 0
             },
         }
-
-        # Incluir plan de fases PSMAS si está activo
         phase_plan = self.get_phase_plan()
         if phase_plan.get("agent_phases"):
             recommendation["phase_plan"] = phase_plan
-
         return recommendation
 
     def should_replan(
         self,
         feedback: PlanFeedback,
-        healing_context: dict | None = None,
+        healing_context: dict[str, Any] | None = None,
     ) -> tuple[bool, str | None]:
-        """
-        Determina si se debe re-planificar basado en feedback.
-
-        Args:
-            feedback: Feedback de la ejecución actual.
-            healing_context: Contexto de self-healing (opcional).
-
-        Returns:
-            (debe_replanificar, razón)
-        """
-        # Si la tasa de éxito es muy baja
+        """Determina si se debe re-planificar basado en feedback."""
         if feedback.success_rate < REPLAN_FAILURE_RATE and feedback.subtask_count > REPLAN_MIN_SUBTASKS:
             return True, f"failure_rate={feedback.success_rate:.2f} (umbral={REPLAN_FAILURE_RATE})"
-
-        # Si hay contexto de self-healing y muestra problemas
         if healing_context:
             stalled_warnings = healing_context.get("stalled_warnings", 0)
             if stalled_warnings >= 2:
                 return True, f"{stalled_warnings} stall warnings consecutivos"
-
-        # Si hay alternancias (looper) en el historial
         recent = self._feedback_history[-5:] if len(self._feedback_history) >= 5 else self._feedback_history
         consecutivo_failures = sum(1 for f in recent if f.success_rate < REPLAN_FAILURE_RATE)
         if len(recent) >= 3 and consecutivo_failures >= 2:
             return True, f"{consecutivo_failures}/{len(recent)} ejecuciones recientes fallaron"
-
         return False, None
 
     def estimate_levels(self, task: str, strategy: PlanStrategy) -> int:
@@ -423,15 +358,8 @@ class AdaptivePlanner(_PSMASMixin, _PersistenceMixin):
             return PlanStrategy.SINGLE_AGENT
         return strategy
 
-    def _select_by_task_type(self, task: str, task_type: str) -> PlanStrategy:
-        """Selecciona estrategia basada en tipo de tarea."""
-        # Verificar si tenemos datos para este tipo
-        key = f"type:{task_type}"
-        if key in self._best_strategies:
-            learned = self._best_strategies[key]
-            return self._degrade_if_strong(learned[0])
-
-        # Reglas heurísticas por tipo
+    def _heuristic_strategy(self, task_type: str) -> PlanStrategy:
+        """Devuelve la estrategia heuristica por tipo de tarea."""
         type_strategy = {
             "deploy": PlanStrategy.SEQUENTIAL,
             "implement": PlanStrategy.HYBRID,
@@ -443,21 +371,25 @@ class AdaptivePlanner(_PSMASMixin, _PersistenceMixin):
             "fix": PlanStrategy.SINGLE_AGENT,
             "general": PlanStrategy.HYBRID,
         }
+        return type_strategy.get(task_type, PlanStrategy.HYBRID)
 
-        base_strategy = type_strategy.get(task_type, PlanStrategy.HYBRID)
-
-        # Si la estrategia tiene pocas muestras, usar default
+    def _best_historical_strategy(self, base_strategy: PlanStrategy) -> PlanStrategy:
+        """Elige la estrategia con mejor tasa historica sobre la base."""
         stats = self._strategy_stats[base_strategy.value]
         if stats.total_uses < self._min_samples:
             return base_strategy
-
-        # Elegir la estrategia con mejor performance histórico
         best_strategy = base_strategy
         best_rate = stats.avg_success_rate
-
         for s_stats in self._strategy_stats.values():
             if s_stats.total_uses >= self._min_samples and s_stats.avg_success_rate > best_rate:
                 best_rate = s_stats.avg_success_rate
                 best_strategy = s_stats.strategy
+        return best_strategy
 
-        return self._degrade_if_strong(best_strategy)
+    def _select_by_task_type(self, task: str, task_type: str) -> PlanStrategy:
+        """Selecciona estrategia basada en tipo de tarea."""
+        key = f"type:{task_type}"
+        if key in self._best_strategies:
+            return self._degrade_if_strong(self._best_strategies[key][0])
+        base_strategy = self._heuristic_strategy(task_type)
+        return self._degrade_if_strong(self._best_historical_strategy(base_strategy))

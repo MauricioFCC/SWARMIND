@@ -25,10 +25,13 @@ Reglas: docstring ES, errores accionables (WHAT+WHY+WHERE), sin secrets.
 """
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -142,7 +145,12 @@ def _read_user_env(name: str) -> str | None:
             ) as key:
                 value, _ = winreg.QueryValueEx(key, name)
                 return str(value)
-        except OSError:
+        except OSError as exc:
+            logger.debug(
+                "enable_gpu: variable %s no legible en registro de usuario: %s",
+                name,
+                exc,
+            )
             return None
     return os.environ.get(name)
 

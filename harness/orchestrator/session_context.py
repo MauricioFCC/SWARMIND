@@ -19,7 +19,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from harness.common import EMPTY_VECTOR
 from harness.orchestrator.task_planner import SubTask, TaskPlan
@@ -112,34 +112,57 @@ class SessionContext:
         """
         # If we have a plan, create new session
         if plan is not None:
-            session = SessionState(
-                session_id=plan.session_id,
-                original_message=plan.original_message,
-                plan=plan,
-            )
-            self._active_sessions[plan.session_id] = session
-            self._persist(session)
-            logger.info(
-                "Session %s created: %s",
-                session.session_id, plan.original_message[:60],
-            )
-            return session
+            return self._create_session_for_plan(plan)
 
-        # Try to find the last active session
         last_session = self._load_most_recent()
         if last_session:
-            # Add message to existing session
-            last_session.messages.append({
-                "role": "user",
-                "content": message,
-                "timestamp": datetime.now(UTC).isoformat(),
-            })
-            last_session.updated_at = datetime.now(UTC).isoformat()
-            self._persist(last_session)
-            logger.info("Session %s resumed.", last_session.session_id)
+            self._append_resumed_message(last_session, message)
             return last_session
 
-        # No session exists — create one without a plan
+        return self._create_planless_session(message)
+
+    def _create_session_for_plan(self, plan: TaskPlan) -> SessionState:
+        """Crea y persiste una sesion nueva a partir de un plan.
+
+        Args:
+            plan: Plan con session_id y mensaje original.
+
+        Returns:
+            SessionState creado y registrado como activo.
+        """
+        session = SessionState(
+            session_id=plan.session_id,
+            original_message=plan.original_message,
+            plan=plan,
+        )
+        self._active_sessions[plan.session_id] = session
+        self._persist(session)
+        logger.info(
+            "Session %s created: %s",
+            session.session_id, plan.original_message[:60],
+        )
+        return session
+
+    def _append_resumed_message(self, session: SessionState, message: str) -> None:
+        """Agrega el mensaje del usuario a una sesion reanudada y la persiste."""
+        session.messages.append({
+            "role": "user",
+            "content": message,
+            "timestamp": datetime.now(UTC).isoformat(),
+        })
+        session.updated_at = datetime.now(UTC).isoformat()
+        self._persist(session)
+        logger.info("Session %s resumed.", session.session_id)
+
+    def _create_planless_session(self, message: str) -> SessionState:
+        """Crea y persiste una sesion nueva sin plan asociado.
+
+        Args:
+            message: Mensaje original del usuario.
+
+        Returns:
+            SessionState creado y registrado como activo.
+        """
         sid = str(uuid.uuid4())[:8]
         empty_plan = TaskPlan(session_id=sid, original_message=message)
         session = SessionState(
@@ -187,27 +210,7 @@ class SessionContext:
         """
         for st in session.plan.subtasks:
             if st.id == subtask_id:
-                st.completed = True
-                st.result = result
-                session.updated_at = datetime.now(UTC).isoformat()
-                self._persist(session)
-
-                progress = (
-                    sum(1 for s in session.plan.subtasks if s.completed),
-                    len(session.plan.subtasks),
-                )
-                logger.info(
-                    "Session %s: subtask %s done (%d/%d)",
-                    session.session_id, subtask_id, progress[0], progress[1],
-                )
-
-                # Check if session is complete
-                if session.plan.is_complete():
-                    session.completed = True
-                    self._persist(session)
-                    logger.info(
-                        "Session %s COMPLETE!", session.session_id,
-                    )
+                self._complete_subtask(session, st, subtask_id, result)
                 return True
 
         logger.warning(
@@ -215,6 +218,36 @@ class SessionContext:
             session.session_id, subtask_id,
         )
         return False
+
+    def _complete_subtask(
+        self,
+        session: SessionState,
+        st: SubTask,
+        subtask_id: str,
+        result: str,
+    ) -> None:
+        """Marca la subtask, persiste y registra si el plan quedo completo."""
+        st.completed = True
+        st.result = result
+        session.updated_at = datetime.now(UTC).isoformat()
+        self._persist(session)
+
+        progress = (
+            sum(1 for s in session.plan.subtasks if s.completed),
+            len(session.plan.subtasks),
+        )
+        logger.info(
+            "Session %s: subtask %s done (%d/%d)",
+            session.session_id, subtask_id, progress[0], progress[1],
+        )
+
+        # Check if session is complete
+        if session.plan.is_complete():
+            session.completed = True
+            self._persist(session)
+            logger.info(
+                "Session %s COMPLETE!", session.session_id,
+            )
 
     def add_message(self, session: SessionState, role: str, content: str) -> None:
         """Add a message to the session history."""
@@ -246,8 +279,21 @@ class SessionContext:
             f"Progreso: {done}/{total} subtasks",
         ]
 
-        # Show completed
+        lines.extend(self._completed_lines(plan))
+
+        lines.extend(self._next_level_lines(plan))
+
+        lines.extend(self._future_lines(plan))
+
+        if session.completed:
+            lines.append("\nðŸŽ‰ ¡Sesión COMPLETA!")
+
+        return "\n".join(lines)
+
+    def _completed_lines(self, plan: TaskPlan) -> list[str]:
+        """Lineas del bloque de subtasks completadas con su resultado."""
         completed = [s for s in plan.subtasks if s.completed]
+        lines: list[str] = []
         if completed:
             lines.append(f"\nCompletadas ({len(completed)}):")
             for s in completed:
@@ -256,20 +302,26 @@ class SessionContext:
                     # Truncate long results
                     result_preview = s.result[:120].replace('\n', ' ')
                     lines.append(f"      -> {result_preview}...")
+        return lines
 
-        # Show current level (ready to execute)
+    def _next_level_lines(self, plan: TaskPlan) -> list[str]:
+        """Lineas del bloque del siguiente nivel listo para ejecutar."""
         next_level = plan.get_next_level()
+        lines: list[str] = []
         if next_level:
             is_parallel = len(next_level) > 1
             mode = "PARALELO" if is_parallel else "SECUENCIAL"
             lines.append(f"\n⏳ Siguiente nivel ({mode}):")
             for s in next_level:
                 lines.append(f"   ⏳ [{s.agent}] {s.description}")
+        return lines
 
-        # Show future levels
-        all_levels = plan.get_levels()
+    def _future_lines(self, plan: TaskPlan) -> list[str]:
+        """Lineas de los proximos niveles pendientes fuera del siguiente nivel."""
+        next_level = plan.get_next_level()
+        lines: list[str] = []
         future_found = False
-        for level in all_levels:
+        for level in plan.get_levels():
             if all(s.completed for s in level):
                 continue
             if all(s.id in {st.id for st in next_level} for s in level):
@@ -280,11 +332,7 @@ class SessionContext:
             for s in level:
                 if not s.completed and s not in next_level:
                     lines.append(f"   ⏸️  [{s.agent}] {s.description}")
-
-        if session.completed:
-            lines.append("\nðŸŽ‰ ¡Sesión COMPLETA!")
-
-        return "\n".join(lines)
+        return lines
 
     def _persist(self, session: SessionState) -> None:
         """Save session state to LanceDB."""
@@ -338,30 +386,9 @@ class SessionContext:
     def _deserialize(self, record: dict) -> SessionState | None:
         """Deserialize a LanceDB record into SessionState."""
         try:
-            meta = record.get("metadata", {})
-            if isinstance(meta, str):
-                meta = json.loads(meta)
-            data_str = meta.get("data", "{}")
-            if isinstance(data_str, str):
-                data = json.loads(data_str)
-            else:
-                data = data_str
-
+            data = self._extract_record_data(record)
             plan_data = data.get("plan", {})
-            subtasks_data = plan_data.get("subtasks", [])
-            subtasks = [
-                SubTask(
-                    id=s["id"],
-                    agent=s["agent"],
-                    description=s["description"],
-                    dependencies=s.get("dependencies", []),
-                    expected_output=s.get("expected_output", ""),
-                    context_hint=s.get("context_hint", ""),
-                    completed=s.get("completed", False),
-                    result=s.get("result", ""),
-                )
-                for s in subtasks_data
-            ]
+            subtasks = self._build_subtasks(plan_data.get("subtasks", []))
             plan = TaskPlan(
                 session_id=plan_data.get("session_id", data.get("session_id", "")),
                 original_message=plan_data.get("original_message", data.get("original_message", "")),
@@ -379,3 +406,31 @@ class SessionContext:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Session deserialize error: %s", exc)
             return None
+
+    def _extract_record_data(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Extrae el payload JSON (data) desde la metadata del registro."""
+        meta = record.get("metadata", {})
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        data_str = meta.get("data", "{}")
+        if isinstance(data_str, str):
+            return cast(dict[str, Any], json.loads(data_str))
+        return cast(dict[str, Any], data_str)
+
+    def _build_subtasks(
+        self, subtasks_data: list[dict[str, Any]],
+    ) -> list[SubTask]:
+        """Construye objetos SubTask desde su representacion serializada."""
+        return [
+            SubTask(
+                id=s["id"],
+                agent=s["agent"],
+                description=s["description"],
+                dependencies=s.get("dependencies", []),
+                expected_output=s.get("expected_output", ""),
+                context_hint=s.get("context_hint", ""),
+                completed=s.get("completed", False),
+                result=s.get("result", ""),
+            )
+            for s in subtasks_data
+        ]

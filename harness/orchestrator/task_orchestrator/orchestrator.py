@@ -47,11 +47,8 @@ class TaskOrchestrator(_BroadcastingMixin):
     """
 
     def __init__(
-        self,
-        vector_store: Any | None = None,
-        max_retries: int = 3,
-        level_timeout_sec: float = 300.0,
-        stall_timeout_sec: float = 120.0,
+        self, vector_store: Any | None = None, max_retries: int = 3,
+        level_timeout_sec: float = 300.0, stall_timeout_sec: float = 120.0,
         verbose: bool = False,
     ) -> None:
         self._store = vector_store
@@ -73,8 +70,7 @@ class TaskOrchestrator(_BroadcastingMixin):
         self._wal: Any | None = None
 
         StructuredLogRecord.info(
-            "orchestrator_init_async",
-            message="TaskOrchestrator async inicializado",
+            "orchestrator_init_async", message="TaskOrchestrator async inicializado",
             max_retries=max_retries, level_timeout_sec=level_timeout_sec,
             stall_timeout_sec=stall_timeout_sec, verbose=verbose,
         )
@@ -114,55 +110,71 @@ class TaskOrchestrator(_BroadcastingMixin):
         Returns:
             OrchestratorResult with plan, context, and execution state.
         """
+        guard = await self._prepare_message(message, force_agent)
+        if guard is not None:
+            return guard
+        active_session = self._session_ctx.get_active()
+        if active_session is not None and self._is_continuation(message, active_session):
+            return self._continue_session(message, active_session, force_agent)
+        return await self._process_new_plan(message, force_agent)
+
+    async def _prepare_message(
+        self, message: str, force_agent: str | None,
+    ) -> OrchestratorResult | None:
+        """Ejecuta prechecks (circuito, WAL, cache, dedup) y log inicial."""
         if not self._global_cb.is_available:
             StructuredLogRecord.warning(
                 "global_circuit_open", message="Circuito global abierto",
                 failures=self._global_cb.failure_count,
             )
             return self._error("Sistema en recuperaci\u00f3n. Intenta de nuevo en unos segundos.")
-
         await self._ensure_wal()
         if self._wal is not None:
             self._wal.begin(
                 operation_type="process_message",
                 payload={"message": message[:100], "force_agent": force_agent},
             )
-
         cached = await self._check_cache(message)
         if cached is not None:
             return cached
-
         dup = self._dedup(message)
         if dup is not None:
             return dup
-
         StructuredLogRecord.info(
             "process_message_start", message="Procesando mensaje",
             session_id=None, message_len=len(message or ""), force_agent=force_agent or "",
         )
+        return None
 
-        active_session = self._session_ctx.get_active()
-        if self._is_continuation(message, active_session):
-            StructuredLogRecord.info(
-                "process_continuation", message="Continuando sesion activa",
-                session_id=active_session.session_id if active_session else None,
-            )
-            result = self._handle_continuation(message, active_session, force_agent)
-            if active_session:
-                self._get_healing(active_session.session_id).record_progress()
-            return result
+    def _continue_session(
+        self,
+        message: str,
+        active_session: SessionState,
+        force_agent: str | None,
+    ) -> OrchestratorResult:
+        """Registra la continuacion de sesion activa y construye el resultado."""
+        StructuredLogRecord.info(
+            "process_continuation", message="Continuando sesion activa",
+            session_id=active_session.session_id if active_session else None,
+        )
+        result = self._handle_continuation(message, active_session, force_agent)
+        if active_session:
+            self._get_healing(active_session.session_id).record_progress()
+        return result
 
+    async def _process_new_plan(
+        self, message: str, force_agent: str | None,
+    ) -> OrchestratorResult:
+        """Descompone el mensaje en plan, crea sesion y difunde el plan."""
         plan = self._planner.decompose(message)
         session = self._session_ctx.get_or_create(message, plan)
         healing = self._get_healing(session.session_id)
         healing.advance_level(1)
-
         StructuredLogRecord.info(
             "plan_created",
             message=f"Plan creado con {len(plan.subtasks)} subtasks en {len(plan.get_levels())} niveles",
             session_id=session.session_id, subtask_count=len(plan.subtasks),
         )
-
         await self._broadcast_plan_async(session)
         return self._build_result(session, message, force_agent, is_new_plan=True)
 
@@ -190,10 +202,15 @@ class TaskOrchestrator(_BroadcastingMixin):
                 session_id=session_id,
             )
             return self._error("Sesión no encontrada")
-
         healing = self._get_healing(session_id)
         healing.record_progress()
+        await self._record_completion(session, subtask_id, result)
+        return await self._finalize_completion(session, healing)
 
+    async def _record_completion(
+        self, session: SessionState, subtask_id: str, result: str,
+    ) -> None:
+        """Marca la subtask, difunde completion y evalua circuit/confianza."""
         existing = next(
             (s for s in session.plan.subtasks if s.id == subtask_id and s.completed), None,
         )
@@ -202,29 +219,30 @@ class TaskOrchestrator(_BroadcastingMixin):
             await self._broadcast_completion_async(session, subtask_id, result)
             subtask = next((s for s in session.plan.subtasks if s.id == subtask_id), None)
             if subtask:
-                self._get_healing(session_id).get_circuit_breaker(subtask.agent).record_success()
+                self._get_healing(session.session_id).get_circuit_breaker(subtask.agent).record_success()
             self._evaluate_confidence_and_check_early_stop(session, subtask_id, result)
 
+    async def _finalize_completion(
+        self, session: SessionState, healing: SelfHealingContext,
+    ) -> OrchestratorResult:
+        """Completa el plan o avanza nivel y reporta timeouts/stalls."""
         if session.plan.is_complete():
             StructuredLogRecord.info(
                 "plan_complete", message="Plan completado exitosamente",
-                session_id=session_id, total_subtasks=len(session.plan.subtasks),
+                session_id=session.session_id, total_subtasks=len(session.plan.subtasks),
             )
             await self._broadcast_complete_async(session)
             self._global_cb.record_success()
             return self._build_result(session, session.original_message, None, is_new_plan=False)
-
         next_level = session.plan.get_next_level()
         if next_level:
             healing.advance_level(session.plan.get_current_level_num())
-
         timeout_issue = healing.check_timeout()
         if timeout_issue:
             StructuredLogRecord.warning("level_timeout", message=timeout_issue, **healing.to_dict())
         stall_issue = healing.check_stalled()
         if stall_issue:
             StructuredLogRecord.warning("stall_detected", message=stall_issue, **healing.to_dict())
-
         return self._build_result(session, session.original_message, None, is_new_plan=False)
 
     async def get_summary(self, session_id: str | None = None) -> str:
@@ -376,7 +394,11 @@ class TaskOrchestrator(_BroadcastingMixin):
         self._session_ctx.add_message(session, "user", message)
         return self._build_result(session, message, force_agent, is_new_plan=False)
 
-    def _build_result(self, session: SessionState, message: str, force_agent: str | None, is_new_plan: bool) -> OrchestratorResult:
+    def _build_result(
+        self, session: SessionState, message: str,
+        force_agent: str | None, is_new_plan: bool,
+    ) -> OrchestratorResult:
+        """Construye el resultado del orquestador para el nivel actual."""
         plan = session.plan
         next_level = plan.get_next_level()
         target_agent = force_agent or self._resolve_target_agent(next_level)
@@ -391,7 +413,7 @@ class TaskOrchestrator(_BroadcastingMixin):
         comm_log = self._bus.get_channel_history(f"#session-{session.session_id}", limit=20)
         status = self._session_ctx.get_status(session)
         is_debate = plan.template_name == "debate"
-        debate_agents = sorted({st.agent for st in plan.subtasks if st.agent != "coordinator" and not st.completed}) if is_debate else []
+        debate_agents = self._debate_agents(plan, is_debate)
         return OrchestratorResult(
             session_id=session.session_id, target_agent=target_agent, plan=plan,
             current_level=current_level, previous_results=previous_results,
@@ -400,45 +422,67 @@ class TaskOrchestrator(_BroadcastingMixin):
             is_debate=is_debate, debate_agents=debate_agents, debate_strategy="consensus" if is_debate else "",
         )
 
+    def _debate_agents(self, plan: Any, is_debate: bool) -> list[str]:
+        """Devuelve los agentes que participan en un plan de debate."""
+        if not is_debate:
+            return []
+        return sorted({
+            st.agent for st in plan.subtasks
+            if st.agent != "coordinator" and not st.completed
+        })
+
     def _resolve_target_agent(self, next_level: list) -> str:
         if not next_level:
             return "coordinator"
         agents = {st.agent for st in next_level}
         return agents.pop() if len(agents) == 1 else "coordinator"
 
-    def _evaluate_confidence_and_check_early_stop(self, session: SessionState, subtask_id: str, result: str) -> ConfidenceScore | None:
+    def _evaluate_confidence_and_check_early_stop(
+        self, session: SessionState, subtask_id: str, result: str,
+    ) -> ConfidenceScore | None:
         """Evalua confianza y decide early stopping del nivel de validacion."""
         subtask = next((s for s in session.plan.subtasks if s.id == subtask_id), None)
         if not subtask:
             return None
-        confidence = self._confidence_scorer.score_completion(task=subtask.description, result=result, agent=subtask.agent)
+        confidence = self._confidence_scorer.score_completion(
+            task=subtask.description, result=result, agent=subtask.agent,
+        )
         StructuredLogRecord.info(
             "confidence_score", message=f"Confianza {subtask_id}: {confidence.score:.2f} ({confidence.level})",
             session_id=session.session_id, score=round(confidence.score, 4), level=confidence.level,
             signals=confidence.signals, should_stop=confidence.should_stop,
         )
-        if not confidence.should_stop:
-            return confidence
+        if confidence.should_stop:
+            self._skip_next_validation_level(session, confidence)
+        return confidence
+
+    def _skip_next_validation_level(
+        self, session: SessionState, confidence: ConfidenceScore,
+    ) -> None:
+        """Omite el siguiente nivel si es de validacion y el actual ya completo."""
         levels = session.plan.get_levels()
         current_level_num = session.plan.get_current_level_num()
         if current_level_num >= len(levels):
-            return confidence
+            return
         level_ids = {s.id for s in levels[current_level_num]}
         completed = {s.id for s in session.plan.subtasks if s.completed}
         if not level_ids.issubset(completed):
-            return confidence
+            return
         next_num = current_level_num + 1
         if next_num >= len(levels):
-            return confidence
+            return
         next_impacts = {s.confidence_impact for s in levels[next_num]}
-        if next_impacts in ({"validation"}, {"validation", "neutral"}):
-            for st in levels[next_num]:
-                self._session_ctx.mark_subtask_done(
-                    session, st.id,
-                    result=f"[SKIPPED by confidence-gated early stopping] Score: {confidence.score:.2f} ({confidence.level}).",
-                )
-                StructuredLogRecord.info(
-                    "early_stop_skip", message=f"Subtask {st.id} omitida (confianza={confidence.score:.2f})",
-                    session_id=session.session_id, subtask_id=st.id, agent=st.agent,
-                )
-        return confidence
+        if next_impacts not in ({"validation"}, {"validation", "neutral"}):
+            return
+        for st in levels[next_num]:
+            self._session_ctx.mark_subtask_done(
+                session, st.id,
+                result=(
+                    "[SKIPPED by confidence-gated early stopping] "
+                    f"Score: {confidence.score:.2f} ({confidence.level})."
+                ),
+            )
+            StructuredLogRecord.info(
+                "early_stop_skip", message=f"Subtask {st.id} omitida (confianza={confidence.score:.2f})",
+                session_id=session.session_id, subtask_id=st.id, agent=st.agent,
+            )

@@ -64,11 +64,45 @@ El sistema aplica **Swiss Watch**: todos los agentes relevantes arrancan simulta
 
 ## 3. Comandos del Sistema
 
+### Comandos personalizados OpenCode (`.opencode/commands/`)
+
+Se invocan con `/` en la TUI de OpenCode y reciben la tarea con `$ARGUMENTS`:
+
+| Comando | Descripcion |
+|---------|-------------|
+| `/frontera <tarea>` | Ciclo frontera adaptativo por stack/lenguaje y docs del proyecto: load -> research -> design -> spec -> TDD -> docs |
+| `/dispatch <tarea>` | Plan de agente, skills, MCP y check VER (`scripts/plan.py`) |
+| `/memoria <consulta>` | Busca en el catalogo global, registra feedback y revisa gaps |
+| `/map <consulta>` | Mapa de simbolos del repo acotado por tokens (`swarmind map`) |
+| `/run <comando>` | Ejecuta un comando y comprime su salida (`swarmind run`) |
+| `/mcp <tarea>` | Catalogo de servers MCP recomendados (SSOT `mcp_servers.yaml`) |
+| `/ver <cambio>` | Verificacion obligatoria con evidencia real |
+| `/re <objetivo>` | Ingenieria inversa con evidencia (triaje, brief, hipotesis, handoff) |
+| `/patch-free <instruccion>` | Micro-edicion con `beam-patcher` |
+
+`/frontera` detecta primero el stack y las convenciones reales del proyecto
+(`AGENTS.md`, README/docs, CI y manifiestos) y adapta los gates: Python usa
+pytest/ruff/mypy, Rust `cargo fmt/clippy/test`, JS/TS sus scripts de
+lint/test/typecheck, Go `gofmt/vet/test`, docs-only valida docs sin forzar
+TDD de código. La matriz completa vive en
+`.opencode/skills/frontier-engineering/reference/project-adaptation.md`.
+Mantiene la esencia: investigación con fuentes, documentación real del
+proyecto, spec/ADR según convención y principios universales (RSF/FRS, IDP,
+VER, honestidad).
+
+Tambien disponibles en la fachada CLI: `swarmind run -- <cmd>` (comprime la
+salida antes de leerla) y `swarmind map --budget N` (RepoMap acotado).
+Comandos nativos utiles de la consola OpenCode: `@archivo` adjunta contexto,
+`!comando` ejecuta shell en la sesion, `/` lista comandos; `/new`, `/sessions`,
+`/models`, `/agents`, `/undo`, `/redo`, `/editor`, `/btw`.
+
+### Comandos `!` del harness (`python harness/run.py "!..."`)
+
 | Comando | Descripcion |
 |---------|-------------|
 | `!health` | Estado del sistema: agentes activos, skills cargados, sesion actual |
 | `!metrics` | Metricas de rendimiento: tokens consumidos, latencia, hits de cache |
-| `!skill list` | Lista todos los skills disponibles (49 skills en 12 dominios) |
+| `!skill list` | Lista todos los skills disponibles (50 skills) |
 | `!session` | Muestra el estado de la sesion actual y subtareas pendientes |
 | `!reset` | Reinicia el contexto de la sesion actual |
 | `!help` | Muestra esta guia rapida de comandos |

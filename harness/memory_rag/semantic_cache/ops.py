@@ -7,25 +7,27 @@ clase en ``core.py`` conserve la misma API sin cambios de logica ni firmas.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.common import EMPTY_VECTOR, fallback_embedding
+from harness.common import fallback_embedding
 
 from .constants import (
     COLLECTION_SEMANTIC_CACHE,
     DEFAULT_EMBEDDING_DIM,
-    DEFAULT_TTL_SECONDS,
 )
 from .models import CacheEntry
+from .ops_helpers import _SemanticCacheOpsHelpersMixin
+from .ops_schema import _SemanticCacheSchemaMixin
 
 logger = logging.getLogger("harness.memory_rag.semantic_cache")
 
 
-class _SemanticCacheOpsMixin:
+class _SemanticCacheOpsMixin(_SemanticCacheOpsHelpersMixin, _SemanticCacheSchemaMixin):
     """Metodos privados de ``SemanticCache`` (backend y utilidades)."""
+
+    _default_ttl: int
 
     def _native_lance(self) -> Any:
         """Devuelve el ``_db`` de LanceDB si el store lo expone; si no, None.
@@ -47,47 +49,13 @@ class _SemanticCacheOpsMixin:
         """Lista los metadatos de las entradas del cache (cualquier backend).
 
         Returns:
-            Lista de dicts de metadata; las entradas persistentes exponen su
-            clave como ``prompt_hash``.
+            Lista de dicts de metadata; las persistentes exponen ``prompt_hash``.
         """
         persistent = self._persistent_cache()
         if persistent is not None and self._native_lance() is None:
-            entries = getattr(persistent, "semantic_cache_entries", None)
-            if not callable(entries):
-                return []
-            return [
-                {
-                    "prompt_hash": str(item.get("id") or ""),
-                    **(item.get("metadata") or {}),
-                }
-                for item in entries()
-                if (item.get("metadata") or {}).get("kind") != "threshold"
-            ]
+            return self._list_persistent_entries(persistent)
         try:
-            db = self._native_lance()
-            if db is not None:
-                rows = (
-                    db.open_table(COLLECTION_SEMANTIC_CACHE)
-                    .search()
-                    .limit(100000)
-                    .to_list()
-                )
-                out: list[dict[str, Any]] = []
-                for row in rows:
-                    meta = row.get("metadata")
-                    if isinstance(meta, str):
-                        try:
-                            meta = json.loads(meta)
-                        except (json.JSONDecodeError, TypeError):
-                            meta = {}
-                    if isinstance(meta, dict):
-                        out.append(meta)
-                return out
-            col = getattr(self._store, "_mem_collections", {}).get(
-                COLLECTION_SEMANTIC_CACHE
-            )
-            if col:
-                return [dict(item.metadata) for item in col.items.values()]
+            return self._list_native_entries()
         except Exception as exc:  # noqa: BLE001
             logger.warning("semantic_cache: %s", exc)
         return []
@@ -153,72 +121,19 @@ class _SemanticCacheOpsMixin:
         if native is not None:
             return self._search_exact_persistent(native, prompt_hash, agent_role)
         try:
-            db = self._native_lance()
-            if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                # Construir WHERE con prompt_hash (+ agent_role si aplica)
-                where_clause = f"prompt_hash = '{prompt_hash}'"
-                if agent_role != "*":
-                    where_clause += f" AND agent_role = '{agent_role}'"
-                results = (
-                    tbl.search(EMPTY_VECTOR.tolist())
-                    .where(where_clause)
-                    .limit(1)
-                    .to_list()
-                )
-            else:
-                # Fallback in-memory
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                results = []
-                if col:
-                    for item in col.items.values():
-                        meta = item.metadata
-                        if meta.get("prompt_hash") != prompt_hash:
-                            continue
-                        r_role = meta.get("agent_role", "*")
-                        if agent_role != "*" and r_role not in (agent_role, "*"):
-                            continue
-                        results.append({
-                            "metadata": meta,
-                            "score": 1.0,
-                            "created_at": item.created_at,
-                        })
-                        break
-        except Exception:  # noqa: BLE001
-            return None
-
-        for result in results:
-            meta = result.get("metadata", {})
-            # LanceDB almacena metadata como JSON string; convertirlo
-            if isinstance(meta, str):
-                try:
-                    meta = json.loads(meta)
-                except (json.JSONDecodeError, TypeError):
-                    meta = {}
-            if not isinstance(meta, dict):
-                continue
-            # Verificar agent_role (por si no se pudo incluir en WHERE)
-            result_role = meta.get("agent_role", "*")
-            if agent_role != "*" and result_role not in (agent_role, "*"):
-                continue
-            response = meta.get("response", "") or result.get("response", "")
-            if not response:
-                continue
-            entry = CacheEntry(
-                prompt_hash=prompt_hash,
-                prompt_text=meta.get("prompt_text", "") or result.get("prompt_text", ""),
-                response=response,
-                agent_role=result_role,
-                created_at=meta.get("created_at", "") or result.get("created_at", ""),
-                last_accessed=meta.get("last_accessed", "")
-                or result.get("last_accessed", ""),
-                ttl_seconds=meta.get("ttl_seconds", DEFAULT_TTL_SECONDS)
-                or result.get("ttl_seconds", DEFAULT_TTL_SECONDS),
-                hit_count=meta.get("hit_count", 1) or result.get("hit_count", 1),
+            results = self._exact_search_results(prompt_hash, agent_role)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "semantic_cache: WHAT=busqueda exacta fallo; WHY=%s; "
+                "WHERE=_search_exact; prompt_hash=%s",
+                exc,
+                prompt_hash,
             )
-            return response, entry
+            return None
+        for result in results:
+            found = self._exact_entry_from_result(prompt_hash, agent_role, result)
+            if found is not None:
+                return found
         return None
 
     def _search_exact_persistent(
@@ -234,19 +149,10 @@ class _SemanticCacheOpsMixin:
         Returns:
             ``(respuesta, entrada)`` o ``None`` si no hay valor vigente.
         """
-        try:
-            getter = getattr(store, "semantic_cache_get_meta", None)
-            if callable(getter):
-                stored = getter(prompt_hash)
-                if stored is None:
-                    return None
-                value, extra = stored
-            else:
-                value = store.semantic_cache_get(prompt_hash)
-                extra = {}
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("semantic_cache_get fallo: %s", exc)
+        stored = self._read_persistent_value(store, prompt_hash)
+        if stored is None:
             return None
+        value, extra = stored
         if not isinstance(value, str) or not value:
             return None
         stamp = datetime.now(UTC).isoformat()
@@ -289,28 +195,10 @@ class _SemanticCacheOpsMixin:
         """
         persistent = self._persistent_cache()
         if persistent is not None and self._native_lance() is None:
-            deleter = getattr(persistent, "semantic_cache_delete", None)
-            if callable(deleter):
-                deleter(prompt_hash)
-            logger.debug("Cache entry deleted (persistent, hash=%s)", prompt_hash[:8])
+            self._delete_persistent_entry(persistent, prompt_hash)
             return
         try:
-            db = self._native_lance()
-            if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                tbl.delete(f"prompt_hash = '{prompt_hash}'")
-            else:
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                if col:
-                    to_del = [
-                        key
-                        for key, item in col.items.items()
-                        if item.metadata.get("prompt_hash") == prompt_hash
-                    ]
-                    for key in to_del:
-                        del col.items[key]
+            self._delete_backend_entry(prompt_hash)
             logger.debug("Cache entry deleted (hash=%s)", prompt_hash[:8])
         except Exception as exc:  # noqa: BLE001
             logger.warning(
@@ -342,146 +230,6 @@ class _SemanticCacheOpsMixin:
         """
         return fallback_embedding(text, dim=DEFAULT_EMBEDDING_DIM)
 
-    def _ensure_collection(self) -> None:
-        """
-        Asegurar que la coleccion ``semantic_cache`` existe con el schema correcto.
-
-        Si la coleccion ya existe y tiene las columnas requeridas (``prompt_hash``,
-        ``response``, etc.), la reutiliza. Si existe pero con schema incompleto
-        (ej: creada por ``_ensure_lancedb_collections`` sin campos personalizados),
-        la elimina y la recrea. Solo crea si no existe (no destructivo cuando el
-        schema es correcto).
-        """
-        try:
-            lancedb_available = getattr(self._store, '_lancedb_available', False)
-            lancedb_db = getattr(self._store, '_db', None)
-
-            if lancedb_available and lancedb_db is not None:
-                # Usar list_tables() (no-deprecated) en lugar de table_names()
-                tbl_names = set(lancedb_db.list_tables().tables)
-                if COLLECTION_SEMANTIC_CACHE in tbl_names:
-                    tbl = lancedb_db.open_table(COLLECTION_SEMANTIC_CACHE)
-                    field_names = {f.name for f in tbl.schema}
-                    # Verificar que tenga las columnas personalizadas
-                    if "prompt_hash" in field_names and "response" in field_names:
-                        logger.debug(
-                            "Collection '%s' exists with correct schema, reusing",
-                            COLLECTION_SEMANTIC_CACHE,
-                        )
-                        return
-                    # Schema incompleto -> eliminar y recrear
-                    logger.warning(
-                        "Collection '%s' has incomplete schema, recreating",
-                        COLLECTION_SEMANTIC_CACHE,
-                    )
-                    lancedb_db.drop_table(COLLECTION_SEMANTIC_CACHE)
-                self._create_collection_with_schema()
-            else:
-                # Fallback in-memory: usar list_collections()
-                existing = self._store.list_collections()
-                if COLLECTION_SEMANTIC_CACHE not in existing:
-                    self._create_collection_with_schema()
-                else:
-                    logger.debug(
-                        "Collection '%s' already exists (in-memory), reusing",
-                        COLLECTION_SEMANTIC_CACHE,
-                    )
-        except Exception as exc:  # noqa: BLE001
-            # Ultimo recurso: intentar crear con overwrite
-            try:
-                logger.warning(
-                    "Ensuring collection '%s' failed (%s), trying overwrite",
-                    COLLECTION_SEMANTIC_CACHE, exc,
-                )
-                self._recreate_collection_with_schema()
-            except Exception as inner:  # noqa: BLE001
-                logger.warning(
-                    "Could not ensure collection '%s': %s",
-                    COLLECTION_SEMANTIC_CACHE, inner,
-                )
-
-    def _create_collection_with_schema(self) -> None:
-        """Crear la coleccion con un sample row para definir el schema.
-
-        LanceVectorStore.create_collection() usa data=[] que falla en
-        LanceDB 0.33+. En su lugar, creamos la tabla directamente con
-        un sample row que define todas las columnas necesarias, y luego
-        borramos el placeholder.
-        """
-        lancedb_available = getattr(self._store, '_lancedb_available', False)
-        lancedb_db = getattr(self._store, '_db', None)
-
-        if lancedb_available and lancedb_db is not None:
-            now = datetime.now(UTC).isoformat()
-            sample = {
-                "id": "__schema_init__",
-                "vector": [0.0] * DEFAULT_EMBEDDING_DIM,
-                "metadata": "{}",
-                "created_at": now,
-                "prompt_hash": "",
-                "prompt_text": "",
-                "prompt_text_short": "",
-                "response": "",
-                "agent_role": "",
-                "hit_count": 0,
-                "last_accessed": now,
-                "ttl_seconds": DEFAULT_TTL_SECONDS,
-            }
-            lancedb_db.create_table(
-                COLLECTION_SEMANTIC_CACHE,
-                data=[sample],
-                mode="create",
-            )
-            tbl = lancedb_db.open_table(COLLECTION_SEMANTIC_CACHE)
-            tbl.delete("id = '__schema_init__'")
-            logger.info(
-                "Created LanceDB table '%s' with semantic_cache schema",
-                COLLECTION_SEMANTIC_CACHE,
-            )
-        else:
-            # Fallback: create_collection funciona para in-memory
-            self._store.create_collection(COLLECTION_SEMANTIC_CACHE)
-            logger.info("Created collection '%s' (in-memory)", COLLECTION_SEMANTIC_CACHE)
-
-    def _recreate_collection_with_schema(self) -> None:
-        """Forzar recreacion de la coleccion con schema completo (overwrite)."""
-        lancedb_available = getattr(self._store, '_lancedb_available', False)
-        lancedb_db = getattr(self._store, '_db', None)
-
-        if lancedb_available and lancedb_db is not None:
-            now = datetime.now(UTC).isoformat()
-            sample = {
-                "id": "__schema_init__",
-                "vector": [0.0] * DEFAULT_EMBEDDING_DIM,
-                "metadata": "{}",
-                "created_at": now,
-                "prompt_hash": "",
-                "prompt_text": "",
-                "prompt_text_short": "",
-                "response": "",
-                "agent_role": "",
-                "hit_count": 0,
-                "last_accessed": now,
-                "ttl_seconds": DEFAULT_TTL_SECONDS,
-            }
-            lancedb_db.create_table(
-                COLLECTION_SEMANTIC_CACHE,
-                data=[sample],
-                mode="overwrite",
-            )
-            tbl = lancedb_db.open_table(COLLECTION_SEMANTIC_CACHE)
-            tbl.delete("id = '__schema_init__'")
-            logger.info(
-                "Recreated LanceDB table '%s' with semantic_cache schema (overwrite)",
-                COLLECTION_SEMANTIC_CACHE,
-            )
-        else:
-            # Fallback in-memory: recrear
-            mem = getattr(self._store, "_mem_collections", {})
-            if COLLECTION_SEMANTIC_CACHE in mem:
-                del mem[COLLECTION_SEMANTIC_CACHE]
-            self._store.create_collection(COLLECTION_SEMANTIC_CACHE)
-            logger.info("Recreated collection '%s' (in-memory overwrite)", COLLECTION_SEMANTIC_CACHE)
 
     def _try_remove_pending(self, prompt_hash: str) -> bool:
         """
@@ -497,25 +245,8 @@ class _SemanticCacheOpsMixin:
         try:
             db = self._native_lance()
             if db is not None:
-                tbl = db.open_table(COLLECTION_SEMANTIC_CACHE)
-                results = (
-                    tbl.search(EMPTY_VECTOR.tolist())
-                    .where(f"prompt_hash = '{prompt_hash}'")
-                    .limit(1)
-                    .to_list()
-                )
-                if results and "[PENDING]" in results[0].get("response", ""):
-                    tbl.delete(f"prompt_hash = '{prompt_hash}'")
-                    return True
-            else:
-                col = getattr(self._store, "_mem_collections", {}).get(
-                    COLLECTION_SEMANTIC_CACHE
-                )
-                if col:
-                    for key, item in list(col.items.items()):
-                        if item.metadata.get("prompt_hash") == prompt_hash and "[PENDING]" in item.metadata.get("response", ""):
-                                del col.items[key]
-                                return True
-        except Exception as _exc:  # noqa: BLE001
-            logger.warning("semantic_cache: %s", _exc)
+                return self._remove_pending_native(db, prompt_hash)
+            return self._remove_pending_memory(prompt_hash)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("semantic_cache: %s", exc)
         return False

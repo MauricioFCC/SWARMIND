@@ -58,6 +58,15 @@ class GuardrailSeverity(Enum):
     INFO = "info"
 
 
+#: Orden de restrictividad de veredictos para fusiones.
+_VERDICT_ORDER: dict[GuardrailVerdict, int] = {
+    GuardrailVerdict.PASS: 0,
+    GuardrailVerdict.FLAG: 1,
+    GuardrailVerdict.REWRITE: 2,
+    GuardrailVerdict.BLOCK: 3,
+}
+
+
 @dataclass(frozen=True)
 class GuardrailResult:
     """Resultado de la evaluacion de uno o varios guardrails.
@@ -103,16 +112,9 @@ class GuardrailResult:
         Returns:
             Nuevo GuardrailResult combinado.
         """
-        severity_order: dict[GuardrailVerdict, int] = {
-            GuardrailVerdict.PASS: 0,
-            GuardrailVerdict.FLAG: 1,
-            GuardrailVerdict.REWRITE: 2,
-            GuardrailVerdict.BLOCK: 3,
-        }
-
         merged_verdict: GuardrailVerdict = (
             self.verdict
-            if severity_order.get(self.verdict, 0) >= severity_order.get(other.verdict, 0)
+            if _VERDICT_ORDER.get(self.verdict, 0) >= _VERDICT_ORDER.get(other.verdict, 0)
             else other.verdict
         )
 

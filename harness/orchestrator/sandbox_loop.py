@@ -85,75 +85,51 @@ class SandboxLoop:
     # API publica
     # ------------------------------------------------------------------
 
-    def execute_cycle(
-        self,
-        task_description: str,
-        code: str,
-        test_command: str = _DEFAULT_TEST_COMMAND,
-        task_id: str | None = None,
-        channel: str = _DEFAULT_CHANNEL,
-    ) -> tuple[bool, SandboxResult]:
-        """Ejecuta un ciclo completo del sandbox.
-
-        1. Ejecuta el comando de test via MCPExecutor.
-        2. Si los tests pasan:
-           - Envia notificacion a @quality-gate para revision final.
-           - Retorna ``(True, resultado)``.
-        3. Si los tests fallan:
-           - Envia mensaje de error a @software-engineer.
-           - Verifica el circuit breaker.
-           - Retorna ``(False, resultado)``.
-
-        Args:
-            task_description: Descripcion de la tarea en lenguaje natural.
-            code: Codigo fuente a testear (string o ruta de archivo).
-            test_command: Comando de test a ejecutar (``"pytest"``, ``"python"``, etc.).
-            task_id: ID de la tarea en TaskManager (opcional).
-            channel: Canal de comunicacion (defecto: ``#swe-sandbox``).
-
-        Returns:
-            Tupla ``(exito: bool, resultado: SandboxResult)``.
-        """
-        logger.info(
-            "SandboxCycle iniciado para task=%s command=%s",
-            task_id or "sin-task", test_command,
-        )
-
-        # Ejecutar test via MCPExecutor
+    def _run_test_safely(self, code: str, test_command: str) -> SandboxResult:
+        """Ejecuta el test via MCPExecutor capturando errores inesperados."""
         try:
-            result = self.executor.run_test(code, test_type=test_command)
+            return self.executor.run_test(code, test_type=test_command)
         except Exception as exc:
             logger.exception("Error en MCPExecutor.run_test")
-            result = SandboxResult(
+            return SandboxResult(
                 success=False,
                 output="",
                 error=f"Error en el sandbox executor: {exc}",
                 execution_time=0.0,
             )
 
-        if result.success:
-            # ----------------------------------------------------------
-            # TESTS PASAN -> Notificar a @quality-gate
-            # ----------------------------------------------------------
-            self._notify_quality_gate(
-                channel=channel,
-                task_description=task_description,
-                task_id=task_id,
-                code=code,
-                output=result.output,
-                execution_time=result.execution_time,
-            )
-            logger.info(
-                "SandboxCycle EXITO task=%s (%.2fs)",
-                task_id or "?", result.execution_time,
-            )
-            return True, result
+    def _notify_passed_cycle(
+        self,
+        channel: str,
+        task_description: str,
+        task_id: str | None,
+        code: str,
+        result: SandboxResult,
+    ) -> None:
+        """Notifica exito a quality-gate y loguea la finalizacion."""
+        self._notify_quality_gate(
+            channel=channel,
+            task_description=task_description,
+            task_id=task_id,
+            code=code,
+            output=result.output,
+            execution_time=result.execution_time,
+        )
+        logger.info(
+            "SandboxCycle EXITO task=%s (%.2fs)",
+            task_id or "?", result.execution_time,
+        )
 
-        # ----------------------------------------------------------
-        # TESTS FALLAN -> Notificar a @software-engineer + circuit breaker
-        # ----------------------------------------------------------
+    def _notify_failed_cycle(
+        self,
+        channel: str,
+        task_description: str,
+        task_id: str | None,
+        code: str,
+        result: SandboxResult,
+    ) -> int:
+        """Notifica el fallo a software-engineer y retorna la iteracion."""
         iteration = self.bus.count_iterations(task_id) + 1 if task_id else 1
-
         self._notify_software_engineer(
             channel=channel,
             task_description=task_description,
@@ -163,8 +139,18 @@ class SandboxLoop:
             error=result.error,
             execution_time=result.execution_time,
         )
+        return iteration
 
-        # Verificar circuit breaker si tenemos task_id
+    def _check_cycle_circuit_breaker(
+        self,
+        channel: str,
+        task_description: str,
+        task_id: str | None,
+        code: str,
+        result: SandboxResult,
+        iteration: int,
+    ) -> None:
+        """Escala si el circuit breaker se dispara; si no, loguea el fallo."""
         if task_id and self.bus.check_circuit_breaker(
             task_id, max_iterations=_DEFAULT_MAX_ITERATIONS,
         ):
@@ -180,102 +166,117 @@ class SandboxLoop:
                 "SandboxCycle CIRCUIT BREAKER task=%s iter=%d",
                 task_id, iteration,
             )
-        else:
-            logger.info(
-                "SandboxCycle FALLO task=%s iter=%d (%.2fs)",
-                task_id or "?", iteration, result.execution_time,
-            )
+            return
+        logger.info(
+            "SandboxCycle FALLO task=%s iter=%d (%.2fs)",
+            task_id or "?", iteration, result.execution_time,
+        )
 
+    def execute_cycle(
+        self,
+        task_description: str,
+        code: str,
+        test_command: str = _DEFAULT_TEST_COMMAND,
+        task_id: str | None = None,
+        channel: str = _DEFAULT_CHANNEL,
+    ) -> tuple[bool, SandboxResult]:
+        """Ejecuta un ciclo completo del sandbox."""
+        logger.info(
+            "SandboxCycle iniciado para task=%s command=%s",
+            task_id or "sin-task", test_command,
+        )
+        result = self._run_test_safely(code, test_command)
+        if result.success:
+            self._notify_passed_cycle(
+                channel, task_description, task_id, code, result
+            )
+            return True, result
+        iteration = self._notify_failed_cycle(
+            channel, task_description, task_id, code, result
+        )
+        self._check_cycle_circuit_breaker(
+            channel, task_description, task_id, code, result, iteration
+        )
         return False, result
 
-    def run_autonomous(
-        self,
-        task_id: str,
-        code: str = "",
-        test_command: str = _DEFAULT_TEST_COMMAND,
-        max_iterations: int = _DEFAULT_MAX_ITERATIONS,
-        channel: str = _DEFAULT_CHANNEL,
-    ) -> tuple[bool, SandboxResult | None]:
-        """Bucle autonomo completo: ejecuta ciclos hasta exito o escalacion.
-
-        Itera hasta ``max_iterations`` veces ejecutando tests, notificando
-        resultados y verificando el circuit breaker en cada fallo.
-
-        Args:
-            task_id: ID de la tarea en TaskManager.
-            code: Codigo fuente a testear.
-            test_command: Comando de test (``"pytest"``, ``"python"``, etc.).
-            max_iterations: Maximo de iteraciones antes de escalar (defecto: 5).
-            channel: Canal de comunicacion (defecto: ``#swe-sandbox``).
+    def run_autonomous(self, task_id: str, code: str = "",
+                       test_command: str = _DEFAULT_TEST_COMMAND,
+                       max_iterations: int = _DEFAULT_MAX_ITERATIONS,
+                       channel: str = _DEFAULT_CHANNEL) -> tuple[bool, SandboxResult | None]:
+        """Bucle autonomo completo hasta exito o escalacion.
 
         Returns:
-            Tupla ``(exito: bool, resultado: SandboxResult | None)``.
-
-            - ``(True, resultado)`` si los tests pasaron.
-            - ``(False, resultado_del_ultimo_fallo)`` si se agoto o escalo.
+            Tupla (exito, ultimo resultado); True si los tests pasaron.
         """
         logger.info(
             "SandboxLoop.run_autonomous task=%s max_iter=%d channel=%s",
             task_id, max_iterations, channel,
         )
-
         if not code:
-            logger.warning(
-                "SandboxLoop: codigo vacio para task=%s. "
-                "Notificando al canal y saliendo.", task_id,
-            )
-            self.bus.post_message(
-                channel=channel,
-                from_agent="@sandbox",
-                to_agent="@software-engineer",
-                message=(
-                    f"[SandboxLoop] Tarea {task_id} iniciada sin codigo.\n"
-                    f"Esperando que @software-engineer genere el codigo para testear."
-                ),
-                message_type="notification",
-                task_id=task_id,
-                iteration=0,
-            )
+            self._post_missing_code_notice(task_id, channel)
             return False, None
+        return self._iterate_cycles(
+            task_id, code, test_command, max_iterations, channel,
+        )
 
+    def _post_missing_code_notice(self, task_id: str, channel: str) -> None:
+        """Avisa al canal que la tarea arranco sin codigo y loguea warning."""
+        logger.warning(
+            "SandboxLoop: codigo vacio para task=%s. "
+            "Notificando al canal y saliendo.", task_id,
+        )
+        self.bus.post_message(
+            channel=channel,
+            from_agent="@sandbox",
+            to_agent="@software-engineer",
+            message=(
+                f"[SandboxLoop] Tarea {task_id} iniciada sin codigo.\n"
+                f"Esperando que @software-engineer genere el codigo para testear."
+            ),
+            message_type="notification",
+            task_id=task_id,
+            iteration=0,
+        )
+
+    def _iterate_cycles(
+        self, task_id: str, code: str, test_command: str,
+        max_iterations: int, channel: str,
+    ) -> tuple[bool, SandboxResult | None]:
+        """Ejecuta ciclos hasta exito, circuit breaker o agotar iteraciones."""
         last_result: SandboxResult | None = None
-
         for iteration in range(1, max_iterations + 1):
             logger.info(
                 "SandboxLoop iteracion %d/%d para task=%s",
                 iteration, max_iterations, task_id,
             )
-
             exito, last_result = self.execute_cycle(
                 task_description=f"Task {task_id} (iter {iteration})",
-                code=code,
-                test_command=test_command,
-                task_id=task_id,
-                channel=channel,
+                code=code, test_command=test_command,
+                task_id=task_id, channel=channel,
             )
-
             if exito:
                 logger.info(
                     "SandboxLoop COMPLETADO con exito task=%s tras %d iteraciones",
                     task_id, iteration,
                 )
                 return True, last_result
-
-            # Si el circuit breaker se disparo, execute_cycle ya escalo
             if self.bus.check_circuit_breaker(task_id, max_iterations):
                 logger.warning(
                     "SandboxLoop CIRCUIT BREAKER task=%s en iteracion %d",
                     task_id, iteration,
                 )
                 return False, last_result
+        return self._finish_exhausted(task_id, code, max_iterations, last_result, channel)
 
-        # Si llegamos aqui, max_iterations alcanzado sin exito
+    def _finish_exhausted(
+        self, task_id: str, code: str, max_iterations: int,
+        last_result: SandboxResult | None, channel: str,
+    ) -> tuple[bool, SandboxResult | None]:
+        """Loguea agotamiento y escala al humano tras max_iterations."""
         logger.warning(
             "SandboxLoop AGOTADO task=%s tras %d iteraciones sin exito",
             task_id, max_iterations,
         )
-
-        # Escalacion final
         self._handle_escalation(
             task_id=task_id,
             task_description=f"Task {task_id}",
@@ -284,7 +285,6 @@ class SandboxLoop:
             last_error=last_result.error if last_result else "Desconocido",
             channel=channel,
         )
-
         return False, last_result
 
     # ------------------------------------------------------------------
@@ -358,10 +358,20 @@ class SandboxLoop:
     ) -> None:
         """Maneja la escalacion cuando el circuit breaker se dispara.
 
-        1. Envia mensaje de escalacion al canal humano.
-        2. Registra leccion en asi_cognition_store.
+        Envia mensaje al canal humano y registra leccion en cognition.
         """
-        # 1. Escalar a humano
+        self._escalate_to_human(
+            task_id, task_description, iteration, last_error, channel,
+        )
+        self._register_escalation_lesson(
+            task_id, task_description, iteration, last_error,
+        )
+
+    def _escalate_to_human(
+        self, task_id: str, task_description: str, iteration: int,
+        last_error: str, channel: str,
+    ) -> None:
+        """Envia el mensaje de escalacion al canal humano."""
         escalation_msg = (
             f"ðŸš¨ CIRCUIT BREAKER DISPARADO para tarea: {task_id}\n\n"
             f"Descripcion: {task_description}\n"
@@ -379,7 +389,11 @@ class SandboxLoop:
             iteration=iteration,
         )
 
-        # 2. Registrar leccion en cognition store
+    def _register_escalation_lesson(
+        self, task_id: str, task_description: str, iteration: int,
+        last_error: str,
+    ) -> None:
+        """Registra la leccion de escalacion en el cognition store."""
         try:
             self.cognition.add_lesson(
                 title=f"Circuit Breaker - Task {task_id}",
@@ -398,10 +412,7 @@ class SandboxLoop:
                     "max_iterations": _DEFAULT_MAX_ITERATIONS,
                 },
             )
-            logger.info(
-                "Leccion de escalacion registrada en cognition para task=%s",
-                task_id,
-            )
+            logger.info("Leccion de escalacion registrada en cognition para task=%s", task_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "No se pudo registrar leccion de escalacion: %s", exc,
@@ -422,8 +433,17 @@ class SandboxLoop:
         """
         error_count = self.bus.count_iterations(task_id)
         circuit_open = self.bus.check_circuit_breaker(task_id)
+        ultimo = self._last_message(task_id)
+        return {
+            "task_id": task_id,
+            "error_count": error_count,
+            "circuit_breaker_open": circuit_open,
+            "max_iterations": _DEFAULT_MAX_ITERATIONS,
+            "ultimo_mensaje": ultimo,
+        }
 
-        # Obtener ultimo mensaje relacionado
+    def _last_message(self, task_id: str) -> dict[str, Any] | None:
+        """Recupera el ultimo mensaje del log de la tarea, o None."""
         ultimo = None
         try:
             import numpy as np
@@ -437,11 +457,4 @@ class SandboxLoop:
                 ultimo.pop("vector", None)
         except Exception as _exc:  # noqa: BLE001
             logger.warning("sandbox_loop: %s", _exc)
-
-        return {
-            "task_id": task_id,
-            "error_count": error_count,
-            "circuit_breaker_open": circuit_open,
-            "max_iterations": _DEFAULT_MAX_ITERATIONS,
-            "ultimo_mensaje": ultimo,
-        }
+        return ultimo

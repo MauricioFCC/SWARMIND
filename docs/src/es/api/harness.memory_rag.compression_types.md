@@ -4,10 +4,6 @@
 
 Compression types - Dataclasses and constants para compresion de prompts.
 
-### `estimate\_tokens(text: str) -> int`
-
-Estima tokens usando tiktoken o fallback a chars/4.
-
 ## `CompressionResult`
 
 Resultado de una operacion de compresion.

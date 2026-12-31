@@ -17,6 +17,33 @@ _CONSTRAINT_PENALTY_FACTOR = 0.8
 _MAX_CONSTRAINT_PENALTIES = 2
 
 
+def _divergent_ideas(
+    agents: list[str], topic: str, num_ideas: int
+) -> list[CreativeIdea]:
+    """Genera ideas divergentes por agente con novedad y factibilidad."""
+    ideas: list[CreativeIdea] = [
+        CreativeIdea(
+            content=f"[{agent}] Idea para: {topic[:50]}... (#{i+1})",
+            agent=agent,
+            phase=CreativePhase.DIVERGENT,
+            novelty=0.5 + (hash(f"{agent}_{i}") % 50) / 100,
+            feasibility=0.3 + (hash(f"{agent}_{i}_f") % 70) / 100,
+        )
+        for agent in agents
+        for i in range(num_ideas // len(agents) + 1)
+    ]
+    return ideas
+
+
+def _idea_score(idea: CreativeIdea, constraints: list[str]) -> float:
+    """Calcula el score de una idea con penalizacion por restricciones."""
+    score = idea.novelty * 0.4 + idea.feasibility * 0.6
+    # Penalizar una vez por restriccion, hasta el tope. 0.8**n equivale al loop.
+    penalty_rounds = min(len(constraints), _MAX_CONSTRAINT_PENALTIES)
+    score *= _CONSTRAINT_PENALTY_FACTOR**penalty_rounds
+    return score
+
+
 class CreativeWorktable:
     """
     Worktable con capacidad creativa (divergente + convergente).
@@ -52,19 +79,7 @@ class CreativeWorktable:
         """
         if agents is None:
             agents = ["builder", "scientist", "guardian", "evolve"]
-
-        ideas = []
-        for agent in agents:
-            for i in range(self.config.num_ideas // len(agents) + 1):
-                idea = CreativeIdea(
-                    content=f"[{agent}] Idea para: {topic[:50]}... (#{i+1})",
-                    agent=agent,
-                    phase=CreativePhase.DIVERGENT,
-                    novelty=0.5 + (hash(f"{agent}_{i}") % 50) / 100,
-                    feasibility=0.3 + (hash(f"{agent}_{i}_f") % 70) / 100,
-                )
-                ideas.append(idea)
-
+        ideas = _divergent_ideas(agents, topic, self.config.num_ideas)
         self._ideas = ideas
         return ideas
 
@@ -86,20 +101,12 @@ class CreativeWorktable:
             Ideas seleccionadas.
         """
         constraints = constraints or []
-
         scored = []
         for idea in ideas:
-            score = idea.novelty * 0.4 + idea.feasibility * 0.6
-            # Penalizar una vez por restriccion, hasta el tope. Se calcula como
-            # potencia para no iterar una variable no usada (CodeQL
-            # py/unused-loop-variable): 0.8**n equivale al loop original.
-            penalty_rounds = min(len(constraints), _MAX_CONSTRAINT_PENALTIES)
-            score *= _CONSTRAINT_PENALTY_FACTOR**penalty_rounds
+            score = _idea_score(idea, constraints)
             idea.selected = score > 0.5
             scored.append(idea)
-
-        selected = [i for i in scored if i.selected]
-        return selected
+        return [i for i in scored if i.selected]
 
     def integration_phase(self, ideas: list[CreativeIdea]) -> str:
         """

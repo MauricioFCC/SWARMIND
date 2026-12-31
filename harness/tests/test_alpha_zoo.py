@@ -54,6 +54,26 @@ def _entry(formula: str, tree: dict, family: FactorFamily, score: float) -> ZooE
     )
 
 
+def _diverse_zoo_specs() -> list[tuple[str, Expr, FactorFamily, float]]:
+    """Especificaciones (formula, arbol, familia, score) del zoo diverso."""
+    range_high_low = Expr.apply(
+        Operator.SUB,
+        Expr.apply(Operator.TS_MAX, _HIGH, window=10),
+        Expr.apply(Operator.TS_MIN, _LOW, window=10),
+    )
+    range_open_close = Expr.apply(
+        Operator.SUB,
+        Expr.apply(Operator.TS_MAX, Expr.leaf(Field.OPEN), window=10),
+        Expr.apply(Operator.TS_MIN, _CLOSE, window=10),
+    )
+    return [
+        ("ts_std(close, 20)", Expr.apply(Operator.TS_STD, _CLOSE, window=20), FactorFamily.VOLATILITY, 0.9),
+        ("zscore(volume, 10)", Expr.apply(Operator.ZSCORE, _VOLUME, window=10), FactorFamily.VOLATILITY, 0.8),
+        ("sub(ts_max(high), ts_min(low))", range_high_low, FactorFamily.RANGE, 0.7),
+        ("sub(ts_max(open), ts_min(close))", range_open_close, FactorFamily.RANGE, 0.6),
+    ]
+
+
 class TestClasificacionFamiliar:
     """Heuristica determinista de familias (Hubble family-aware)."""
 
@@ -160,42 +180,9 @@ class TestSeleccionFamilyAware:
     """Top-k con capa por familia (Hubble: diversidad en el top set)."""
 
     def _diverse_zoo(self, tmp_path: Path) -> AlphaZoo:
+        """Crea un zoo con familias volatility y range para probar diversidad."""
         zoo = AlphaZoo(tmp_path / "zoo.jsonl")
-        specs = [
-            (
-                "ts_std(close, 20)",
-                Expr.apply(Operator.TS_STD, _CLOSE, window=20),
-                FactorFamily.VOLATILITY,
-                0.9,
-            ),
-            (
-                "zscore(volume, 10)",
-                Expr.apply(Operator.ZSCORE, _VOLUME, window=10),
-                FactorFamily.VOLATILITY,
-                0.8,
-            ),
-            (
-                "sub(ts_max(high), ts_min(low))",
-                Expr.apply(
-                    Operator.SUB,
-                    Expr.apply(Operator.TS_MAX, _HIGH, window=10),
-                    Expr.apply(Operator.TS_MIN, _LOW, window=10),
-                ),
-                FactorFamily.RANGE,
-                0.7,
-            ),
-            (
-                "sub(ts_max(open), ts_min(close))",
-                Expr.apply(
-                    Operator.SUB,
-                    Expr.apply(Operator.TS_MAX, Expr.leaf(Field.OPEN), window=10),
-                    Expr.apply(Operator.TS_MIN, _CLOSE, window=10),
-                ),
-                FactorFamily.RANGE,
-                0.6,
-            ),
-        ]
-        for formula, expr, family, score in specs:
+        for formula, expr, family, score in _diverse_zoo_specs():
             zoo.add(_entry(formula, to_dict(expr), family, score))
         return zoo
 

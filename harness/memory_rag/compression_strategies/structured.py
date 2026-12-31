@@ -73,9 +73,31 @@ class _StructuredCompressionMixin:
             )
             return self.extractive_compress(text, ratio)
 
-    def _compress_yaml(self, text: str, ratio: float) -> str:
+    @staticmethod
+    def _compress_yaml_line(stripped: str) -> str | None:
+        """Comprime una linea YAML no vacia o retorna ``None`` si se descarta.
+
+        Args:
+            stripped: Linea YAML sin espacios en los extremos.
+
+        Returns:
+            Linea comprimida, o ``None`` si es un comentario no critico.
         """
-        Comprime texto YAML preservando estructura jerarquica.
+        if stripped.startswith("#") and not any(
+            kw in stripped.upper() for kw in ("TODO", "NOTE", "SECURITY", "FIXME", "HACK")
+        ):
+            return None
+        if ":" in stripped and not stripped.startswith("-"):
+            key, _, value = stripped.partition(":")
+            key_stripped = key.strip()
+            value_stripped = value.strip()
+            if len(value_stripped) > 100 and key_stripped not in STRUCTURED_PRESERVE_KEYS:
+                value_stripped = value_stripped[:80] + "..."
+            return f"{key_stripped}: {value_stripped}"
+        return stripped
+
+    def _compress_yaml(self, text: str, ratio: float) -> str:
+        """Comprime texto YAML preservando estructura jerarquica.
 
         Args:
             text: Texto YAML a comprimir.
@@ -84,34 +106,14 @@ class _StructuredCompressionMixin:
         Returns:
             YAML comprimido.
         """
-        lines = text.split("\n")
         compressed: list[str] = []
-
-        for line in lines:
+        for line in text.split("\n"):
             stripped = line.strip()
             if not stripped:
                 continue
-
-            # Preservar comentarios importantes (# TODO, # NOTE, # SECURITY)
-            if stripped.startswith("#") and not any(
-                kw in stripped.upper() for kw in ("TODO", "NOTE", "SECURITY", "FIXME", "HACK")
-            ):
-                continue  # Eliminar comentarios no criticos
-
-            # Acortar valores largos en una linea
-            if ":" in stripped and not stripped.startswith("-"):
-                key, _, value = stripped.partition(":")
-                key_stripped = key.strip()
-                value_stripped = value.strip()
-
-                # Si el valor es largo, truncar
-                if len(value_stripped) > 100 and key_stripped not in STRUCTURED_PRESERVE_KEYS:
-                    value_stripped = value_stripped[:80] + "..."
-
-                compressed.append(f"{key_stripped}: {value_stripped}")
-            else:
-                compressed.append(stripped)
-
+            result = self._compress_yaml_line(stripped)
+            if result is not None:
+                compressed.append(result)
         return "\n".join(compressed)
 
     def _truncate_json_strings(self, json_str: str, ratio: float) -> str:

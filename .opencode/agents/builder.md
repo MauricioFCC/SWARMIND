@@ -210,3 +210,10 @@ Aplicar estas tecnicas automaticamente para optimizar rendimiento:
 | **Failure-Spend Governance** | Presupuesto de fallos por tarea. Stop-loss por agente. Max retries antes de escalar a humano o fallback. El fallo es informacion, no costo perdido | Contador de retries con backoff exponencial, escalation policy por severidad, logging de fallos para mejora continua |
 | **Structured Compaction** | Comprimir historial de conversacion: resumir ramas completadas, podar arboles de decision muertos, priorizar contexto relevante con scoring semantico | Compresion jerarquica por sesion, poda de ramas con low relevance score, ventana de contexto deslizante |
 | **Harness Effect** | El prompt es el harness de test: cada invocacion es un experimento. Fallo controlado = dato de entrenamiento, no desperdicio. Cultura "fail fast, learn faster" | Todo fallo se registra como caso de test. Iteracion rapida prompt → test → fix → prompt. Ciclo de mejora continua |
+
+<!-- flujo-swarmind:start -->
+## Flujo SWARMIND
+1. Enruta: `scripts/plan.py "<tarea>"` → playbook y pasos.
+2. Evidencia: `scripts/feature_check.py`; cita el principio aplicado (`prove-it-works`).
+3. Canary: `scripts/canary.py --variant <skill> --stage <p> --record success|failure|critical`.
+<!-- flujo-swarmind:end -->

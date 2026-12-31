@@ -79,27 +79,20 @@ class AgentBenchmark:
         """
         if not task or not task.strip():
             raise ValueError("La tarea no puede estar vacia")
+        result = self._run_evaluation(task, expected_output)
+        self._results.append(result)
+        return result
 
+    def _run_evaluation(
+        self, task: str, expected_output: str | None
+    ) -> BenchmarkResult:
+        """Ejecuta el dispatch y construye el resultado capturando errores."""
         start = time.time()
         try:
-            output = self._dispatch("coordinator", task)
-            time_taken = time.time() - start
-
-            if expected_output:
-                score = 1.0 if expected_output in str(output) else 0.0
-            else:
-                score = 1.0 if output else 0.5
-
-            result = BenchmarkResult(
-                task=task,
-                score=score,
-                tokens_used=max(1, len(task) // 4),
-                time_seconds=time_taken,
-                success=score > 0.5,
-            )
+            return self._score_output(task, expected_output, start)
         except Exception as e:  # noqa: BLE001
             time_taken = time.time() - start
-            result = BenchmarkResult(
+            return BenchmarkResult(
                 task=task,
                 score=0.0,
                 tokens_used=0,
@@ -107,8 +100,24 @@ class AgentBenchmark:
                 errors=[str(e)],
                 success=False,
             )
-        self._results.append(result)
-        return result
+
+    def _score_output(
+        self, task: str, expected_output: str | None, start: float
+    ) -> BenchmarkResult:
+        """Despacha la tarea y calcula score, tokens y exito."""
+        output = self._dispatch("coordinator", task)
+        time_taken = time.time() - start
+        if expected_output:
+            score = 1.0 if expected_output in str(output) else 0.0
+        else:
+            score = 1.0 if output else 0.5
+        return BenchmarkResult(
+            task=task,
+            score=score,
+            tokens_used=max(1, len(task) // 4),
+            time_seconds=time_taken,
+            success=score > 0.5,
+        )
 
     def evaluate_batch(self, tasks: list[str]) -> list[BenchmarkResult]:
         """Evaluar un lote de tareas secuencialmente.

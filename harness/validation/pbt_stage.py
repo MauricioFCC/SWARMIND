@@ -35,6 +35,13 @@ from harness.validation.sandbox_executor import SandboxExecutor
 
 logger = logging.getLogger(__name__)
 
+
+def _strategy_for_annotation(annotation: ast.expr | None) -> str:
+    """Devuelve estrategia Hypothesis para una anotacion de tipo."""
+    from harness.validation.pbt_templates import strategy_for_annotation
+
+    return strategy_for_annotation(annotation)
+
 # ---------------------------------------------------------------------------
 # Constantes (sin magic numbers)
 # ---------------------------------------------------------------------------
@@ -49,40 +56,31 @@ INVARIANT_KEYWORDS: frozenset[str] = frozenset({
     "ordena", "filtra", "valida", "lanza", "excepcion",
 })
 
-# Estrategias Hypothesis por tipo de anotación (progressive, sin mágicos)
-# Orden IMPORTANTE: tipos contenedores ("list") ANTES que sus elementos ("int").
-_HYPOTHESIS_STRATEGIES: dict[str, str] = {
-    "list": "st.lists(st.integers(min_value=-100, max_value=100), max_size=20)",
-    "int": "st.integers(min_value=-1000, max_value=1000)",
-    "float": "st.floats(min_value=-1000.0, max_value=1000.0, allow_nan=False)",
-    "str": "st.text(max_size=50)",
-    "bool": "st.booleans()",
-    "None": "st.none()",
-}
+# Helpers: extraccion de invariantes del docstring / AST
 
 
-# ---------------------------------------------------------------------------
-# Helpers: extracción de invariantes del docstring / AST
-# ---------------------------------------------------------------------------
+def _infer_pbt_hypotheses(
+    func_source: str,
+    invariants: list[str],
+    max_examples: int = DEFAULT_MAX_EXAMPLES,
+) -> list[str]:
+    """Genera plantillas @given Hypothesis dirigidas por firma e invariantes."""
+    from harness.validation.pbt_templates import infer_pbt_hypotheses
+
+    return infer_pbt_hypotheses(func_source, invariants, max_examples)
+
 
 def _extract_docstring_invariants(source: str) -> list[str]:
-    """Extrae invariantes candidatas del docstring de funciones/módulo.
-
-    Args:
-        source: Código fuente Python.
-
-    Returns:
-        Lista de frases del docstring que contienen keywords de invariante.
-    """
-    invariants: list[str] = []
+    """Extrae invariantes candidatas del docstring de funciones/modulo."""
     try:
         tree = ast.parse(source)
-    except SyntaxError as e:
+    except SyntaxError as exc:
         logger.warning(
             "Could not parse AST for invariants (WHAT=parse_error WHY=%s "
-            "WHERE=_extract_docstring_invariants)", e,
+            "WHERE=_extract_docstring_invariants)", exc,
         )
-        return invariants
+        return []
+    invariants: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
             doc = ast.get_docstring(node)
@@ -94,178 +92,6 @@ def _extract_docstring_invariants(source: str) -> list[str]:
     return invariants
 
 
-def _strategy_for_annotation(annotation: ast.expr | None) -> str:
-    """Devuelve estrategia Hypothesis para una anotación de tipo.
-
-    Args:
-        annotation: Nodo AST de anotación (o None).
-
-    Returns:
-        Expresión de estrategia st.* (default: ints homogéneos, evita
-        falsos positivos por mezcla de tipos).
-    """
-    if annotation is None:
-        return "st.integers(min_value=-100, max_value=100)"
-    ann_name = ast.unparse(annotation).lower().replace("optional[", "").replace("]", "")
-    ann_name = ann_name.replace("typing.", "").split("|")[0].strip()
-    for key, strategy in _HYPOTHESIS_STRATEGIES.items():
-        if key in ann_name:
-            return strategy
-    return "st.integers(min_value=-100, max_value=100)"
-
-
-def _infer_pbt_hypotheses(
-    func_source: str,
-    invariants: list[str],
-    max_examples: int = DEFAULT_MAX_EXAMPLES,
-) -> list[str]:
-    """Genera plantillas @given Hypothesis dirigidas por firma e invariantes.
-
-    Args:
-        func_source: Código fuente de la función.
-        invariants: Invariantes extraídas del docstring.
-        max_examples: Máximo de casos por hypothesis (settings).
-
-    Returns:
-        Lista de códigos de test Hypothesis (def test_...).
-    """
-    hypotheses: list[str] = []
-    try:
-        tree = ast.parse(func_source)
-    except SyntaxError:
-        return hypotheses
-
-    func_def = next(
-        (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)),
-        None,
-    )
-    if func_def is None:
-        return hypotheses
-
-    func_name = func_def.name
-    params = [arg.arg for arg in func_def.args.args if arg.arg != "self"]
-    annotations = {
-        arg.arg: arg.annotation for arg in func_def.args.args if arg.arg != "self"
-    }
-    returns = func_def.returns
-    returns_name = ast.unparse(returns).lower() if returns else ""
-    settings = (
-        f"@settings(max_examples={max_examples}, deadline=None, "
-        f"derandomize=True)"
-    )
-
-    # 1. Invariante "no crash": la función no lanza con entradas válidas
-    if params:
-        args = ", ".join(params)
-        given_args = ", ".join(
-            f"{p}=_strat_{i}" for i, p in enumerate(params)
-        )
-        strat_lines = "\n".join(
-            f"_strat_{i} = {_strategy_for_annotation(annotations.get(p))}"
-            for i, p in enumerate(params)
-        )
-        hyp = (
-            f"{strat_lines}\n"
-            f"@given({given_args})\n"
-            f"{settings}\n"
-            f"def test_{func_name}_no_crash({args}):\n"
-            f"    '''Invariante: la función no lanza excepción inesperada.'''\n"
-            f"    {func_name}({args})\n"
-        )
-        hypotheses.append(hyp)
-
-    # 2. Invariante de resultado no-None (si el docstring sugiere retorno)
-    has_return_invariant = any(
-        kw in inv.lower() for inv in invariants
-        for kw in ("devuelve", "resultado", "retorna", "mismo", "identico")
-    )
-    if params and has_return_invariant:
-        args = ", ".join(params)
-        given_args = ", ".join(f"{p}=_strat_{i}" for i, p in enumerate(params))
-        strat_lines = "\n".join(
-            f"_strat_{i} = {_strategy_for_annotation(annotations.get(p))}"
-            for i, p in enumerate(params)
-        )
-        hyp = (
-            f"{strat_lines}\n"
-            f"@given({given_args})\n"
-            f"{settings}\n"
-            f"def test_{func_name}_returns_value({args}):\n"
-            f"    '''Invariante: la función devuelve un resultado (no None).'''\n"
-            f"    result = {func_name}({args})\n"
-            f"    assert result is not None, 'Function returned None'\n"
-        )
-        hypotheses.append(hyp)
-
-    # 3. Invariante de lista (solo si el retorno anotado o nombre sugiere lista)
-    if params and (
-        "list" in returns_name
-        or "lista" in " ".join(invariants).lower()
-        or any(word in func_name.lower() for word in ("list", "filter", "sort", "get_"))
-    ):
-        args = ", ".join(params)
-        given_args = ", ".join(f"{p}=_strat_{i}" for i, p in enumerate(params))
-        strat_lines = "\n".join(
-            f"_strat_{i} = {_strategy_for_annotation(annotations.get(p))}"
-            for i, p in enumerate(params)
-        )
-        hyp = (
-            f"{strat_lines}\n"
-            f"@given({given_args})\n"
-            f"{settings}\n"
-            f"def test_{func_name}_output_list({args}):\n"
-            f"    '''Invariante: el resultado es una lista acotada.'''\n"
-            f"    result = {func_name}({args})\n"
-            f"    assert isinstance(result, list), 'Result is not a list'\n"
-            f"    assert len(result) <= 50, 'List too large'\n"
-        )
-        hypotheses.append(hyp)
-
-    # 4. Invariante "mismo/identico": consistencia para la misma entrada
-    if params and any(
-        kw in " ".join(invariants).lower() for kw in ("mismo", "identico", "consistente")
-    ):
-        args = ", ".join(params)
-        given_args = ", ".join(f"{p}=_strat_{i}" for i, p in enumerate(params))
-        strat_lines = "\n".join(
-            f"_strat_{i} = {_strategy_for_annotation(annotations.get(p))}"
-            for i, p in enumerate(params)
-        )
-        hyp = (
-            f"{strat_lines}\n"
-            f"@given({given_args})\n"
-            f"{settings}\n"
-            f"def test_{func_name}_deterministic({args}):\n"
-            f"    '''Invariante: mismo resultado para la misma entrada.'''\n"
-            f"    first = {func_name}({args})\n"
-            f"    second = {func_name}({args})\n"
-            f"    assert first == second, 'Non-deterministic result'\n"
-        )
-        hypotheses.append(hyp)
-
-    # 5. Invariante conmutativa (PBT template commutative): detecta bugs
-    #    aritmeticos como a - b en funciones de suma (conmuta el resultado).
-    commutative_kw = ("suma", "sumar", "multiplica", "multiplicar", "conmuta")
-    if len(params) == 2 and any(kw in " ".join(invariants).lower() for kw in commutative_kw):
-        a, b = params[0], params[1]
-        strat_lines = "\n".join(
-            f"_strat_{i} = {_strategy_for_annotation(annotations.get(p))}"
-            for i, p in enumerate(params)
-        )
-        hyp = (
-            f"{strat_lines}\n"
-            f"@given(a=_strat_0, b=_strat_1)\n"
-            f"{settings}\n"
-            f"def test_{func_name}_commutative({a}, {b}):\n"
-            f"    '''Invariante: {func_name}(a, b) == {func_name}(b, a).'''\n"
-            f"    assert {func_name}({a}, {b}) == {func_name}({b}, {a}), \\\n"
-            f"        'Non-commutative result'\n"
-        )
-        hypotheses.append(hyp)
-
-    return hypotheses
-
-
 # ---------------------------------------------------------------------------
 # Ejecución de PBT stage (oráculo mecánico real)
 # ---------------------------------------------------------------------------
@@ -275,17 +101,7 @@ def _run_hypothesis_in_subprocess(
     hypothesis_code: str,
     timeout: float,
 ) -> tuple[bool, str]:
-    """Ejecuta una hypothesis REAL contra la función en subprocess aislado.
-
-    Escribe un script temporal (tempfile, nunca /tmp hardcodeado) que importa
-    hypothesis, define la función y el test @given, y llama al test. Si
-    hypothesis encuentra un ejemplo falsificador, el subprocess sale con
-    error y el mensaje contiene el contraejemplo.
-
-    Args:
-        func_source: Código fuente de la función.
-        hypothesis_code: Código del test @given.
-        timeout: Timeout de ejecución en segundos.
+    """Ejecuta una hypothesis real en subprocess aislado.
 
     Returns:
         (passed, mensaje). passed=True si la hypothesis se validó.
@@ -313,10 +129,6 @@ def _build_script_with_present_tests(
     func_source: str, hypothesis_code: str
 ) -> str:
     """Construye el script de ejecución invocando solo los tests definidos.
-
-    Args:
-        func_source: Código fuente de la función.
-        hypothesis_code: Código del test @given generado.
 
     Returns:
         Script Python completo listo para subprocess.
@@ -348,90 +160,21 @@ def run_pbt_stage(
     max_examples: int = DEFAULT_MAX_EXAMPLES,
     timeout_per_example: float = TIMEOUT_PER_EXAMPLE,
 ) -> dict[str, Any]:
-    """
-    Ejecuta el stage de Property-Based Testing sobre el código generado.
-
-    Oráculo mecánico REAL: cada hypothesis se ejecuta con hypothesis 6.x en
-    subprocess aislado; si encuentra un contraejemplo, se reporta como bug.
-
-    Args:
-        func_source: Código fuente Python (definicion de función) a validar.
-        agent_name: Nombre del agente que genero el código (para logging).
-        max_examples: Número máximo de casos @given (default 50).
-        timeout_per_example: Timeout por hypothesis en segundos (default 30).
-
-    Returns:
-        Dict con reporte de validacion:
-        {
-            "passed": bool,
-            "bugs_found": int,
-            "invariants_detected": int,
-            "hypotheses_generated": int,
-            "execution_details": [
-                {"hypothesis": "...", "passed": bool, "error": "..."}
-            ]
-        }
-
-    Raises:
-        ValueError: Si func_source está vacío.
-    """
+    """Ejecuta el stage PBT (hypothesis real en subproceso) y devuelve el reporte."""
     if not isinstance(func_source, str) or not func_source.strip():
         raise ValueError(
             "func_source must be a non-empty string. "
             "WHY: Sin codigo fuente no hay invariantes que validar. "
             "WHERE: pbt_stage.run_pbt_stage"
         )
-
-    logger.info(
-        "Running PBT stage for agent=%s (max_examples=%d)", agent_name, max_examples
-    )
-
-    invariants = _extract_docstring_invariants(func_source)
-    logger.info("Agent %s: %d invariants detected", agent_name, len(invariants))
-
-    hypotheses = _infer_pbt_hypotheses(func_source, invariants, max_examples)
-    logger.info("Agent %s: %d hypotheses generated", agent_name, len(hypotheses))
-
+    logger.info("Running PBT stage for agent=%s (max_examples=%d)", agent_name, max_examples)
+    invariants, hypotheses = _prepare_hypotheses(func_source, agent_name, max_examples)
     if not hypotheses:
-        return {
-            "passed": True,
-            "bugs_found": 0,
-            "invariants_detected": len(invariants),
-            "hypotheses_generated": 0,
-            "execution_details": [],
-            "note": "No PBT hypotheses generated; skipping validation.",
-        }
-
-    execution_details: list[dict[str, Any]] = []
-    bugs_found = 0
-
-    for hyp in hypotheses[:max_examples]:
-        name_match = re.search(r"def (test_\w+)", hyp)
-        name = name_match.group(1) if name_match else "unknown"
-        passed, error = _run_hypothesis_in_subprocess(
-            func_source, hyp, timeout_per_example
-        )
-        if not passed:
-            bugs_found += 1
-            # ERR: un fallo de infraestructura (import roto, ABI, timeout) debe
-            # quedar visible; antes solo se contaba como bug sin causa.
-            logger.warning(
-                "PBT hypothesis fallo (agent=%s, %s): %s",
-                agent_name,
-                name,
-                str(error)[:200],
-            )
-        execution_details.append(
-            {
-                "hypothesis_name": name,
-                "hypothesis": hyp[:80] + ("..." if len(hyp) > 80 else ""),
-                "passed": passed,
-                "error": error,
-            }
-        )
-
+        return _no_hypotheses_report(len(invariants))
+    execution_details, bugs_found = _evaluate_hypotheses(
+        func_source, agent_name, hypotheses[:max_examples], timeout_per_example
+    )
     all_passed = bugs_found == 0 and all(d["passed"] for d in execution_details)
-
     report: dict[str, Any] = {
         "passed": all_passed,
         "bugs_found": bugs_found,
@@ -439,12 +182,58 @@ def run_pbt_stage(
         "hypotheses_generated": len(hypotheses),
         "execution_details": execution_details,
     }
-
-    logger.info(
-        "Agent %s PBT stage complete: passed=%s, bugs_found=%d",
-        agent_name,
-        all_passed,
-        bugs_found,
-    )
-
+    logger.info("Agent %s PBT stage complete: passed=%s, bugs_found=%d", agent_name, all_passed, bugs_found)
     return report
+
+
+def _prepare_hypotheses(
+    func_source: str, agent_name: str, max_examples: int
+) -> tuple[list[str], list[str]]:
+    """Extrae invariantes y genera hypotheses registrando el avance."""
+    invariants = _extract_docstring_invariants(func_source)
+    logger.info("Agent %s: %d invariants detected", agent_name, len(invariants))
+    hypotheses = _infer_pbt_hypotheses(func_source, invariants, max_examples)
+    logger.info("Agent %s: %d hypotheses generated", agent_name, len(hypotheses))
+    return invariants, hypotheses
+
+
+def _no_hypotheses_report(invariants_count: int) -> dict[str, Any]:
+    """Reporte cuando no se generaron hypotheses (stage no-op)."""
+    return {
+        "passed": True,
+        "bugs_found": 0,
+        "invariants_detected": invariants_count,
+        "hypotheses_generated": 0,
+        "execution_details": [],
+        "note": "No PBT hypotheses generated; skipping validation.",
+    }
+
+
+def _evaluate_hypotheses(
+    func_source: str,
+    agent_name: str,
+    hypotheses: list[str],
+    timeout_per_example: float,
+) -> tuple[list[dict[str, Any]], int]:
+    """Ejecuta cada hypothesis y devuelve ``(detalles, bugs_found)``."""
+    details: list[dict[str, Any]] = []
+    bugs_found = 0
+    for hyp in hypotheses:
+        name_match = re.search(r"def (test_\w+)", hyp)
+        name = name_match.group(1) if name_match else "unknown"
+        passed, error = _run_hypothesis_in_subprocess(func_source, hyp, timeout_per_example)
+        if not passed:
+            bugs_found += 1
+            logger.warning(
+                "PBT hypothesis fallo (agent=%s, %s): %s",
+                agent_name, name, str(error)[:200],
+            )
+        details.append(
+            {
+                "hypothesis_name": name,
+                "hypothesis": hyp[:80] + ("..." if len(hyp) > 80 else ""),
+                "passed": passed,
+                "error": error,
+            }
+        )
+    return details, bugs_found

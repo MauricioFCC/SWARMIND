@@ -57,6 +57,28 @@ def _normalize_module_name(name: str) -> str:
     return normalized
 
 
+def _warn_read_error(path: Path, exc: OSError) -> None:
+    """Registra un warning legible cuando un archivo no se puede leer."""
+    logger.warning(
+        "WHAT: No se pudo leer %s. "
+        "WHY: %s. "
+        "WHERE: TestDependencyMap._read_ast() en "
+        "harness/orchestrator/workflows/test_dependency_map.py.",
+        path, exc,
+    )
+
+
+def _warn_syntax_error(path: Path, exc: SyntaxError) -> None:
+    """Registra un warning legible cuando el AST de un archivo es invalido."""
+    logger.warning(
+        "WHAT: AST invalido en %s. "
+        "WHY: %s (linea %s). "
+        "WHERE: TestDependencyMap._read_ast() en "
+        "harness/orchestrator/workflows/test_dependency_map.py.",
+        path, exc.msg, exc.lineno,
+    )
+
+
 def _module_matches(imported: str, wanted: str) -> bool:
     """True si un modulo importado coincide con el modulo buscado.
 
@@ -183,15 +205,7 @@ class TestDependencyMap:
     # ------------------------------------------------------------------
 
     def _read_ast(self, path: Path) -> ast.Module | None:
-        """Lee y parsea el AST de un archivo, con cache y tolerancia.
-
-        Args:
-            path: Ruta del archivo .py a parsear.
-
-        Returns:
-            Nodo raiz del AST, o None si el archivo no existe o su sintaxis
-            es invalida (se registra un warning sin abortar el analisis).
-        """
+        """Lee y parsea el AST de un archivo, con cache y tolerancia a errores."""
         if path in self._ast_cache:
             return self._ast_cache[path]
         tree: ast.Module | None
@@ -200,45 +214,25 @@ class TestDependencyMap:
             source = path.read_text(encoding="utf-8-sig")
             tree = ast.parse(source, filename=str(path))
         except OSError as exc:
-            logger.warning(
-                "WHAT: No se pudo leer %s. "
-                "WHY: %s. "
-                "WHERE: TestDependencyMap._read_ast() en "
-                "harness/orchestrator/workflows/test_dependency_map.py.",
-                path, exc,
-            )
+            _warn_read_error(path, exc)
             tree = None
         except SyntaxError as exc:
-            logger.warning(
-                "WHAT: AST invalido en %s. "
-                "WHY: %s (linea %s). "
-                "WHERE: TestDependencyMap._read_ast() en "
-                "harness/orchestrator/workflows/test_dependency_map.py.",
-                path, exc.msg, exc.lineno,
-            )
+            _warn_syntax_error(path, exc)
             tree = None
         self._ast_cache[path] = tree
         return tree
 
     def _imports_map(self, path: Path) -> dict[str, set[str]]:
-        """Mapea cada modulo importado del archivo a los nombres usados.
-
-        Se cachea por ruta: cada archivo se recorre con ast.walk una sola vez
-        aunque build() consulte multiples modulos sobre el mismo test.
-
-        Args:
-            path: Archivo .py a inspeccionar.
-
-        Returns:
-            Dict {modulo normalizado: conjunto de simbolos importados}. Vacio
-            si el archivo no se pudo parsear.
-        """
+        """Mapea cada modulo importado del archivo a los nombres usados."""
         if path in self._imports_cache:
             return self._imports_cache[path]
         tree = self._read_ast(path)
-        if tree is None:
-            self._imports_cache[path] = {}
-            return {}
+        imports = self._collect_imports(tree) if tree is not None else {}
+        self._imports_cache[path] = imports
+        return imports
+
+    def _collect_imports(self, tree: ast.Module) -> dict[str, set[str]]:
+        """Recolecta modulos importados del AST y los simbolos usados."""
         imports: dict[str, set[str]] = {}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -251,7 +245,6 @@ class TestDependencyMap:
                 for alias in node.names:
                     if alias.name != "*":
                         names.add(alias.asname or alias.name)
-        self._imports_cache[path] = imports
         return imports
 
     def _imports_from(self, path: Path, module_name: str) -> set[str]:
@@ -311,37 +304,39 @@ class TestDependencyMap:
                 return names
         return set()
 
+    def _covered_tests(
+        self, src_path: Path, test_files: tuple[Path, ...]
+    ) -> list[tuple[Path, set[str]]]:
+        """Devuelve los tests que importan el src con sus simbolos usados."""
+        covered: list[tuple[Path, set[str]]] = []
+        for test_path in test_files:
+            imported_names = self._imported_symbols(src_path, test_path)
+            if imported_names:
+                covered.append((test_path, imported_names))
+        covered.sort(key=lambda item: item[0])
+        return covered
+
+    def _build_entry(
+        self, src_path: Path, covered_tests: list[tuple[Path, set[str]]]
+    ) -> DependencyEntry:
+        """Construye la entrada del mapa para un src y sus tests."""
+        return DependencyEntry(
+            src_path=str(src_path),
+            test_paths=tuple(str(test) for test, _ in covered_tests),
+            imported_names=tuple(
+                sorted(set().union(*(names for _, names in covered_tests)))
+            ),
+        )
+
     def build(self) -> tuple[DependencyEntry, ...]:
-        """Analiza src y tests y genera las entradas con cobertura real.
-
-        Para cada archivo src busca tests cuyo import coincida con alguno de
-        sus nombres de modulo candidatos. Los src sin ningun test que los
-        importe se omiten del mapa (no son testeables).
-
-        Returns:
-            Tupla ordenada por src_path de DependencyEntry con cobertura.
-        """
+        """Analiza src y tests y genera las entradas con cobertura real."""
         src_files = self._iter_python_files(self.root)
         test_files = self._find_test_files()
         entries: list[DependencyEntry] = []
         for src_path in src_files:
-            covered_tests: list[tuple[Path, set[str]]] = []
-            for test_path in test_files:
-                imported_names = self._imported_symbols(src_path, test_path)
-                if imported_names:
-                    covered_tests.append((test_path, imported_names))
-            if not covered_tests:
-                continue
-            covered_tests.sort(key=lambda item: item[0])
-            entries.append(
-                DependencyEntry(
-                    src_path=str(src_path),
-                    test_paths=tuple(str(test) for test, _ in covered_tests),
-                    imported_names=tuple(
-                        sorted(set().union(*(names for _, names in covered_tests)))
-                    ),
-                )
-            )
+            covered_tests = self._covered_tests(src_path, test_files)
+            if covered_tests:
+                entries.append(self._build_entry(src_path, covered_tests))
         return tuple(sorted(entries, key=lambda entry: entry.src_path))
 
     def _map(self) -> tuple[DependencyEntry, ...]:

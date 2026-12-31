@@ -24,12 +24,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -44,15 +47,16 @@ _PROTOCOL_DECL = re.compile(r"@runtime_checkable|\(\s*Protocol\s*\)")
 #: * ``harness/kernel``: **0.90** — meta alcanzada. Primera medición 62.6 %
 #:   (umbral transitorio 0.60 + ratchet 0.62); tras la ronda de asserts de
 #:   ``test_kernel.py`` subió a **90.8 %** (257/283).
-#: * ``harness/memory_rag``: **0.48** — primera medición **48.4 %** sobre
-#:   25.704 mutantes (7.948 muertos, 8.445 sobrevivientes, 9.269 sin tests).
-#:   El 70 % del spec sigue siendo la meta; subirlo exige rondas de tests
-#:   dirigidas a los mayores sobrevivientes (semantic_cache, agent_kpi_tracker,
-#:   knowledge_graph).
+#: * ``harness/memory_rag``: **0.49** — primera medición **48.4 %** sobre
+#:   25.704 mutantes (7.948 muertos, 8.445 sobrevivientes, 9.269 sin tests);
+#:   ronda 1 de tests dirigidos: **49.08 %** (8.067 muertos), ratcheteado a
+#:   0.49 en ``mutation_baseline.json``. El 70 % del spec sigue siendo la meta;
+#:   subirlo exige rondas de tests dirigidas a los mayores sobrevivientes
+#:   (semantic_cache, agent_kpi_tracker, knowledge_graph).
 MUTATION_THRESHOLDS: dict[str, float] = {
     "harness/kernel": 0.90,
     "harness/domain": 0.75,
-    "harness/memory_rag": 0.48,
+    "harness/memory_rag": 0.49,
 }
 
 #: Baseline de ratchet: score mínimo medido por paquete (solo sube).
@@ -214,7 +218,10 @@ def find_tests(
     for test_file in tests_root.rglob("test_*.py"):
         try:
             text = test_file.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        except OSError as exc:
+            logger.debug(
+                "mutation_scope: no se pudo leer test %s: %s", test_file, exc
+            )
             continue
         if dotted in text:
             candidates.add(test_file)

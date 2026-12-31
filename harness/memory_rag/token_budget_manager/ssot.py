@@ -26,16 +26,11 @@ class _SSOTMixin:
     # ------------------------------------------------------------------
 
     def _load_budget_config(self, path: Path) -> None:
-        """Carga el SSOT de budgets por rol.
+        """Carga el SSOT de budgets por rol desde ``token_budgets.yaml``.
 
-        WHAT: Lee ``token_budgets.yaml`` y extrae defaults, role_budgets y
-        session_budget; valida que los budgets sean enteros positivos.
-        WHY: El YAML es la unica fuente (SSOT) de presupuestos; el runtime
-        debe aplicarlos en vez del flat 4000 historico.
-        WHERE: ``TokenBudgetManager.__init__`` — una vez por instancia.
-
-        Si el archivo no existe, se conserva el comportamiento historico
-        (constantes DEFAULT_AGENT_BUDGET / DEFAULT_SESSION_BUDGET).
+        WHAT: extrae defaults, role_budgets y session_budget; valida budgets enteros
+        positivos. WHY: el YAML es la unica fuente (SSOT). WHERE: ``__init__``.
+        Si el archivo no existe se conservan las constantes historicas.
 
         Raises:
             TypeError: Si role_budgets o una entrada de rol no es un mapping.
@@ -48,10 +43,31 @@ class _SSOTMixin:
                 path, DEFAULT_AGENT_BUDGET, DEFAULT_SESSION_BUDGET,
             )
             return
-
         data = load_yaml(path)
         defaults = data.get("defaults") or {}
-        role_budgets = data.get("role_budgets") or {}
+        role_budgets = self._validate_role_budgets(path, data.get("role_budgets") or {})
+        base_budget = defaults.get("base_budget", DEFAULT_AGENT_BUDGET)
+        session_budget = data.get("session_budget", DEFAULT_SESSION_BUDGET)
+        threshold = defaults.get("compression_threshold", DEFAULT_COMPRESSION_THRESHOLD)
+        self._validate_loaded_budgets(role_budgets, base_budget, session_budget)
+        self._apply_budget_config(
+            path, role_budgets, base_budget, session_budget, threshold
+        )
+
+    @staticmethod
+    def _validate_role_budgets(path: Path, role_budgets: Any) -> dict[str, Any]:
+        """Valida que ``role_budgets`` del YAML sea un mapping.
+
+        Args:
+            path: Ruta del YAML (para el mensaje de error).
+            role_budgets: Valor crudo de ``role_budgets``.
+
+        Returns:
+            El mapping de roles validado.
+
+        Raises:
+            TypeError: Si ``role_budgets`` no es un mapping.
+        """
         if not isinstance(role_budgets, dict):
             raise TypeError(
                 f"WHAT: role_budgets en '{path}' no es un mapping "
@@ -59,10 +75,25 @@ class _SSOTMixin:
                 f"WHY: El SSOT requiere role_budgets como dict de roles. "
                 f"WHERE: TokenBudgetManager._load_budget_config"
             )
+        return role_budgets
 
-        base_budget = defaults.get("base_budget", DEFAULT_AGENT_BUDGET)
-        session_budget = data.get("session_budget", DEFAULT_SESSION_BUDGET)
-        threshold = defaults.get("compression_threshold", DEFAULT_COMPRESSION_THRESHOLD)
+    def _validate_loaded_budgets(
+        self,
+        role_budgets: dict[str, Any],
+        base_budget: Any,
+        session_budget: Any,
+    ) -> None:
+        """Valida budgets base, de sesion y de cada rol del SSOT.
+
+        Args:
+            role_budgets: Mapping rol -> especificacion del YAML.
+            base_budget: Budget base crudo de ``defaults``.
+            session_budget: Budget de sesion crudo.
+
+        Raises:
+            TypeError: Si un rol no es un mapping.
+            ValueError: Si un budget es invalido.
+        """
         self._validate_budget("defaults.base_budget", base_budget)
         self._validate_budget("session_budget", session_budget)
         for role, spec in role_budgets.items():
@@ -75,6 +106,23 @@ class _SSOTMixin:
                 )
             self._validate_budget(f"role_budgets.{role}.budget", spec.get("budget"))
 
+    def _apply_budget_config(
+        self,
+        path: Path,
+        role_budgets: dict[str, Any],
+        base_budget: Any,
+        session_budget: Any,
+        threshold: Any,
+    ) -> None:
+        """Persiste los valores del SSOT en los atributos del manager.
+
+        Args:
+            path: Ruta del YAML cargado.
+            role_budgets: Mapping de budgets por rol.
+            base_budget: Budget base validado.
+            session_budget: Budget de sesion validado.
+            threshold: Umbral de compresion.
+        """
         self._base_budget = int(base_budget)
         self._session_budget = int(session_budget)
         self._compression_threshold = float(threshold)

@@ -1,27 +1,16 @@
 ---
-description: ciclo frontera (load → research SOTA → design → spec/SDD → TDD adversarial → docs) para una tarea explícita
+description: ciclo frontera adaptativo por stack y docs
 ---
 
-Tarea explícita: $ARGUMENTS
+Tarea: $ARGUMENTS
 
-Carga la skill `frontier-engineering` (si no está en contexto, invócala con la
-herramienta skill) y ejecuta el ciclo completo **en orden**, sin saltarte gates:
+Invoca `frontier-engineering` (SSOT) y ejecútala adaptándola al proyecto: lee `AGENTS.md`, README/docs, CI y manifiestos; usa `reference/project-adaptation.md` de la skill.
 
-1. **Load** — lista skills, agentes, specs y memoria relevantes. IDP: si algo
-   ya existe, audítalo y mejora; no reimplementes a ciegas.
-2. **Research SOTA** — búsqueda web + papers/artículos/repos canónicos. Paper
-   trail en `docs/research/frontier-<fecha>-<tema>.md` con URLs leídas (o
-   `[UNVERIFIED]`). ≥3 hipótesis comparadas (accuracy, latencia, escalabilidad,
-   robustez, reproducibilidad) y gap analysis.
-3. **Design** — arquitectura/óptima + trade-offs + fórmulas matemáticas y
-   complejidad `O(·)` antes→después (busca `O(n²)→O(n)` / `O(n log n)`).
-4. **Spec/SDD** — spec nueva en `docs/specs/` o diff con rationale si ya existe
-   (solo con `Δquality > 0 ∧ Δcost < 0`); ACs testeables.
-5. **TDD adversarial mutante** — tests rojo→verde con oráculo congelado,
-   property-based y mutantes; gates: `ruff`, `vulture`, arquitectura+ratchet,
-   complejidad, ruff-ratchet, preview, pep649, skills.
-6. **Docs** — CHANGELOG + roadmap + MEJORAS + ADR afectados; commit
-   convencional en español y `python scripts/publish.py`.
+- **Load**: detecta stack/lenguaje, gates y docs; IDP; `scripts/plan.py` y `scripts/knowledge_catalog.py` si existen.
+- **Research**: `docs/research/frontier-<fecha>-<tema>.md` o docs proyecto; >=3 hipótesis, fuentes leídas/`[UNVERIFIED]`, gap.
+- **Design**: arquitectura, trade-offs e invariantes; `O(.)`/fórmulas solo si aplica (algorítmico/numérico).
+- **Spec**: spec/ADR/FDD según convención del repo; ACs testeables; solo si Δquality>0 ∧ Δcost<0.
+- **TDD**: gates del stack y de AGENTS/CI; no ejecutes gates de otro lenguaje; documenta tooling ausente y evidencia (rojo→verde, PBT/mutantes si aplica).
+- **Docs**: README/docs reales; CHANGELOG/roadmap/MEJORAS/ADR solo si existen o son convención; commit convencional si aplica y `publish.py`/push si existe.
 
-Cierra mostrando evidencia real (pytest pass rate, exit codes de gates) y lo
-que NO se aplicó con su motivo. Sin datos privados ni rutas personales.
+Cierra con evidencia real (exit/pass rate) y no aplicado con motivo. Sin secretos ni rutas personales. Memoria: search/feedback con `scripts/knowledge_catalog.py` si existe.

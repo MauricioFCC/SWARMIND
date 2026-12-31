@@ -150,10 +150,35 @@ class QdrantAdapter(VectorStoreAdapter):
             Lista de IDs asignados.
         """
         models = self._models()
-
         resolved_ids = ids or [str(uuid.uuid4()) for _ in range(len(vectors))]
-        points: list[models.PointStruct] = []  # type: ignore[name-defined]
-        for rid, vec, payload in zip(resolved_ids, vectors, payloads):
+        points = self._build_points(models, resolved_ids, vectors, payloads)
+        self._client.upsert(
+            collection_name=collection,
+            points=points,
+        )
+        logger.debug("QdrantAdapter: %d puntos upserted en '%s'", len(points), collection)
+        return resolved_ids
+
+    @staticmethod
+    def _build_points(
+        models: Any,
+        ids: list[str],
+        vectors: list[list[float]],
+        payloads: list[dict[str, Any]],
+    ) -> list[Any]:
+        """Construye los ``PointStruct`` para el upsert en Qdrant.
+
+        Args:
+            models: Modulo ``qdrant_client.http.models``.
+            ids: IDs resueltos para cada punto.
+            vectors: Vectores de los puntos.
+            payloads: Payloads de los puntos.
+
+        Returns:
+            Lista de puntos listos para ``upsert``.
+        """
+        points: list[Any] = []
+        for rid, vec, payload in zip(ids, vectors, payloads):
             points.append(
                 models.PointStruct(
                     id=rid,
@@ -161,12 +186,7 @@ class QdrantAdapter(VectorStoreAdapter):
                     payload=payload,
                 )
             )
-        self._client.upsert(
-            collection_name=collection,
-            points=points,
-        )
-        logger.debug("QdrantAdapter: %d puntos upserted en '%s'", len(points), collection)
-        return resolved_ids
+        return points
 
     def search(
         self,
@@ -187,30 +207,73 @@ class QdrantAdapter(VectorStoreAdapter):
             Lista de SearchResult.
         """
         models = self._models()
+        query_filter = self._build_query_filter(models, filters)
+        results = self._execute_search(collection, vector, top_k, query_filter)
+        return self._to_search_results(results)
 
-        query_filter = None
-        if filters:
-            conditions = [
-                models.FieldCondition(
-                    key=k,
-                    match=models.MatchValue(value=v),
-                )
-                for k, v in filters.items()
-            ]
-            query_filter = models.Filter(must=conditions)
+    @staticmethod
+    def _build_query_filter(models: Any, filters: dict[str, Any] | None) -> Any:
+        """Construye el filtro nativo de Qdrant a partir de un dict.
 
+        Args:
+            models: Modulo ``qdrant_client.http.models``.
+            filters: Filtros ``campo -> valor`` o None.
+
+        Returns:
+            ``models.Filter`` o None si no hay filtros.
+        """
+        if not filters:
+            return None
+        conditions = [
+            models.FieldCondition(
+                key=k,
+                match=models.MatchValue(value=v),
+            )
+            for k, v in filters.items()
+        ]
+        return models.Filter(must=conditions)
+
+    def _execute_search(
+        self,
+        collection: str,
+        vector: list[float],
+        top_k: int,
+        query_filter: Any,
+    ) -> list[Any]:
+        """Ejecuta la busqueda en Qdrant y envuelve fallos como RuntimeError.
+
+        Args:
+            collection: Nombre de la coleccion.
+            vector: Vector de consulta.
+            top_k: Maximo de resultados.
+            query_filter: Filtro nativo o None.
+
+        Returns:
+            Resultados crudos de Qdrant.
+        """
         try:
-            results = self._client.search(
+            results: list[Any] = self._client.search(
                 collection_name=collection,
                 query_vector=vector,
                 limit=top_k,
                 query_filter=query_filter,
             )
+            return results
         except Exception as exc:
             raise RuntimeError(
                 f"QdrantAdapter: fallo busqueda en '{collection}': {exc}"
             ) from exc
 
+    @staticmethod
+    def _to_search_results(results: list[Any]) -> list[SearchResult]:
+        """Convierte puntos puntuados de Qdrant a ``SearchResult``.
+
+        Args:
+            results: Resultados crudos de Qdrant.
+
+        Returns:
+            Lista de ``SearchResult`` normalizados.
+        """
         out: list[SearchResult] = []
         for scored_point in results:
             out.append(

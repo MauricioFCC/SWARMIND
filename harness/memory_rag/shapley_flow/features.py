@@ -26,41 +26,53 @@ class _FeatureExtractionMixin:
         Returns:
             Lista de ``_SectionFeatures`` con las metricas extraidas.
         """
-        features: list[_SectionFeatures] = []
-        for idx, name in enumerate(section_names):
-            text = sections[name]
-            # Estimacion simple de tokens: ~4 chars por token
-            token_count = max(1, len(text) // 4)
+        return [
+            self._build_section_features(idx, name, sections[name])
+            for idx, name in enumerate(section_names)
+        ]
 
-            # Densidad semantica: proporcion de palabras unicas
-            words = text.lower().split()
-            unique_ratio = len(set(words)) / max(len(words), 1)
-            semantic_density = min(
-                self._default_semantic_density + unique_ratio * 0.5,
-                1.0,
-            )
+    def _build_section_features(
+        self, idx: int, name: str, text: str,
+    ) -> _SectionFeatures:
+        """Construye las caracteristicas de una seccion individual.
 
-            # Relevancia por keywords tecnicas
-            tech_keywords = {
-                "implement", "function", "class", "def", "import",
-                "algorithm", "api", "endpoint", "database", "query",
-                "test", "async", "await", "error", "exception",
-                "optimize", "refactor", "deploy", "config",
-            }
-            keyword_matches = sum(1 for w in words if w in tech_keywords)
-            keyword_relevance = min(keyword_matches / max(len(words), 1) * 5, 1.0)
+        Args:
+            idx: Indice de posicion de la seccion.
+            name: Nombre de la seccion.
+            text: Texto de la seccion.
 
-            # Deteccion de codigo
-            has_code = "```" in text or "def " in text or "class " in text
+        Returns:
+            ``_SectionFeatures`` con las metricas calculadas.
+        """
+        words = text.lower().split()
+        token_count = max(1, len(text) // 4)
+        unique_ratio = len(set(words)) / max(len(words), 1)
+        semantic_density = min(
+            self._default_semantic_density + unique_ratio * 0.5, 1.0,
+        )
+        has_code = "```" in text or "def " in text or "class " in text
+        return _SectionFeatures(
+            name=name, text=text, token_count=token_count,
+            semantic_density=round(semantic_density, 4), position_index=idx,
+            keyword_relevance=round(self._keyword_relevance(words), 4),
+            has_code=has_code,
+        )
 
-            features.append(_SectionFeatures(
-                name=name,
-                text=text,
-                token_count=token_count,
-                semantic_density=round(semantic_density, 4),
-                position_index=idx,
-                keyword_relevance=round(keyword_relevance, 4),
-                has_code=has_code,
-            ))
+    @staticmethod
+    def _keyword_relevance(words: list[str]) -> float:
+        """Calcula relevancia por densidad de keywords tecnicas.
 
-        return features
+        Args:
+            words: Palabras del texto en minusculas.
+
+        Returns:
+            Relevancia normalizada en [0.0, 1.0].
+        """
+        tech_keywords = {
+            "implement", "function", "class", "def", "import",
+            "algorithm", "api", "endpoint", "database", "query",
+            "test", "async", "await", "error", "exception",
+            "optimize", "refactor", "deploy", "config",
+        }
+        keyword_matches = sum(1 for w in words if w in tech_keywords)
+        return min(keyword_matches / max(len(words), 1) * 5, 1.0)

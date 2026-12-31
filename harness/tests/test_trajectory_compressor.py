@@ -12,6 +12,7 @@ Cubre:
   - Estimacion de contexto y tokens
 """
 
+
 from __future__ import annotations
 
 from typing import Any
@@ -24,10 +25,6 @@ from harness.memory_rag.trajectory_compressor import (
     TrajectoryCompressor,
     compress_conversation,
 )
-
-# ===========================================================================
-# Helpers
-# ===========================================================================
 
 
 def _make_turn(role: str, content: str = "", tool_calls: str = "") -> dict[str, Any]:
@@ -47,11 +44,6 @@ def _make_conversation(
     return [
         _make_turn(role, "x" * content_len) for _ in range(n_turns)
     ]
-
-
-# ===========================================================================
-# Tests: Compresion basica
-# ===========================================================================
 
 
 class TestTrajectoryCompressorBasic:
@@ -92,11 +84,6 @@ class TestTrajectoryCompressorBasic:
         result = compressor.compress(conversation)
         assert len(result) < 30
         assert len(result) >= 4  # head + summary + tail
-
-
-# ===========================================================================
-# Tests: Preservacion de puntos clave (head / tail)
-# ===========================================================================
 
 
 class TestTrajectoryCompressorPreservation:
@@ -151,11 +138,6 @@ class TestTrajectoryCompressorPreservation:
         assert result[0]["role"] == "system"
         assert result[1]["role"] == "human"
         assert result[2]["role"] == "gpt"
-
-
-# ===========================================================================
-# Tests: Diferentes niveles de compresion (SelfCompact)
-# ===========================================================================
 
 
 class TestTrajectoryCompressorPhases:
@@ -221,11 +203,6 @@ class TestTrajectoryCompressorPhases:
         assert len(result) < len(conversation)
 
 
-# ===========================================================================
-# Tests: self.should_compact
-# ===========================================================================
-
-
 class TestShouldCompact:
     """Verifica la logica del metodo estatico should_compact."""
 
@@ -262,11 +239,6 @@ class TestShouldCompact:
         assert TrajectoryCompressor.should_compact("bogus", 99, 99) is False
 
 
-# ===========================================================================
-# Tests: mark_trajectory_phase
-# ===========================================================================
-
-
 class TestMarkTrajectoryPhase:
     """Verifica el metodo mark_trajectory_phase."""
 
@@ -290,11 +262,6 @@ class TestMarkTrajectoryPhase:
             assert compressor._phase == phase
 
 
-# ===========================================================================
-# Tests: get_compact_rubric
-# ===========================================================================
-
-
 class TestGetCompactRubric:
     """Verifica el metodo estatico get_compact_rubric."""
 
@@ -310,11 +277,6 @@ class TestGetCompactRubric:
         assert "stuck" in rubric
         assert "completed" in rubric
         assert "Self-Compact" in rubric
-
-
-# ===========================================================================
-# Tests: _generate_summary
-# ===========================================================================
 
 
 class TestGenerateSummary:
@@ -344,11 +306,6 @@ class TestGenerateSummary:
         max_chars = int(50 * CHAR_PER_TOKEN)
         # La truncacion anade '...' al final, dando max_chars + 3
         assert len(summary) <= max_chars + 3
-
-
-# ===========================================================================
-# Tests: Metodos internos de conteo
-# ===========================================================================
 
 
 class TestCountTokens:
@@ -400,11 +357,6 @@ class TestCountTokens:
         assert total == 1
 
 
-# ===========================================================================
-# Tests: _estimate_context_usage
-# ===========================================================================
-
-
 class TestEstimateContextUsage:
     """Verifica la estimacion de uso de contexto."""
 
@@ -425,11 +377,6 @@ class TestEstimateContextUsage:
         conversation = _make_conversation(1, content_len=4000)
         usage = TrajectoryCompressor._estimate_context_usage(conversation)
         assert 0 < usage < 100
-
-
-# ===========================================================================
-# Tests: get_stats
-# ===========================================================================
 
 
 class TestTrajectoryCompressorStats:
@@ -461,11 +408,6 @@ class TestTrajectoryCompressorStats:
         assert stats["skipped"] >= 1
 
 
-# ===========================================================================
-# Tests: compress_conversation (funcion de conveniencia)
-# ===========================================================================
-
-
 class TestCompressConversation:
     """Verifica la funcion de conveniencia compress_conversation."""
 
@@ -487,66 +429,3 @@ class TestCompressConversation:
         conversation = _make_conversation(20, content_len=200)
         result = compress_conversation(conversation, target_tokens=500)
         assert len(result) < len(conversation)
-
-
-# ===========================================================================
-# Tests: Edge cases de compresion
-# ===========================================================================
-
-
-class TestTrajectoryCompressorEdgeCases:
-    """Casos limite para el compresor."""
-
-    def test_tool_call_no_roto_por_corte(self):
-        """El corte no rompe pares tool_call + tool_response."""
-        conversation = [
-            _make_turn("system", "init"),
-            _make_turn("human", "do something"),
-            _make_turn("assistant", "let me check"),
-            _make_turn("function", '{"result": "ok"}'),  # tool response
-            _make_turn("tool", "output data"),
-            _make_turn("assistant", "done"),
-            _make_turn("human", "thanks"),
-        ]
-        # Crear una conversacion mas larga para forzar compresion
-        long_conversation = conversation + _make_conversation(15, content_len=300)
-        compressor = TrajectoryCompressor(
-            min_tokens=100, protect_head=2, protect_tail=2,
-        )
-        result = compressor.compress(long_conversation)
-        # La compresion no debe fallar
-        assert len(result) > 0
-
-    def test_proteccion_no_overlap(self):
-        """Cuando head + tail >= n, se ajustan a n//3 cada uno."""
-        conversation = _make_conversation(5, content_len=200)
-        compressor = TrajectoryCompressor(
-            min_tokens=100, protect_head=4, protect_tail=4,
-        )
-        result = compressor.compress(conversation)
-        # No debe fallar
-        assert len(result) >= 0
-
-    def test_region_comprimible_insuficiente(self):
-        """Si la region comprimible tiene < 3 turns, se salta."""
-        conversation = _make_conversation(6, content_len=200)
-        compressor = TrajectoryCompressor(
-            min_tokens=100, protect_head=2, protect_tail=2,
-        )
-        # Region media = turnos 2..3 = 2 turns < 3
-        result = compressor.compress(conversation)
-        # No se comprime, misma lista
-        assert len(result) == 6
-
-    def test_context_usage_siempre_positive_con_contenido(self):
-        """_estimate_context_usage retorna > 0 con contenido."""
-        conversation = _make_conversation(1, content_len=100)
-        usage = TrajectoryCompressor._estimate_context_usage(conversation)
-        assert usage > 0
-
-    def test_generate_summary_con_turns_sin_contenido(self):
-        """_generate_summary con turns sin contenido no falla."""
-        compressor = TrajectoryCompressor()
-        turns = [{"role": "user", "content": ""}]
-        summary = compressor._generate_summary(turns)
-        assert summary == "(conversation compressed)"

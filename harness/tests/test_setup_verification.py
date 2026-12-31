@@ -115,6 +115,26 @@ def test_harness_include_cubre_self_update_y_failure_registry() -> None:
         assert required in include, f"Falta '{required}' en _HARNESS_INCLUDE"
 
 
+def _dependencias_no_propagadas(src: Path) -> set[str]:
+    """Paquetes referenciados por codigo propagado que no viajan al global."""
+    propagados = set(sync_opencode_global._HARNESS_INCLUDE)
+    for entry in sync_opencode_global._HARNESS_FILES:
+        if (src / entry).is_dir():
+            propagados.add(entry)
+    fuentes: list[Path] = [p for p in src.glob("*.py") if p.is_file()]
+    for pkg in propagados:
+        fuentes.extend(p for p in (src / pkg).rglob("*.py") if p.is_file())
+    patron = re.compile(r"harness\.([a-z_][a-z0-9_]*)")
+    rotos: set[str] = set()
+    for archivo in fuentes:
+        texto = archivo.read_text(encoding="utf-8", errors="ignore")
+        for nombre in patron.findall(texto):
+            es_paquete = (src / nombre).is_dir() and (src / nombre / "__init__.py").is_file()
+            if es_paquete and nombre not in propagados:
+                rotos.add(nombre)
+    return rotos
+
+
 def test_harness_include_sin_drift_de_dependencias() -> None:
     """Ningun paquete del motor importado por codigo propagado queda fuera.
 
@@ -124,25 +144,7 @@ def test_harness_include_sin_drift_de_dependencias() -> None:
     apunte a un paquete tambien propagado. Sin esto, el harness global lanza
     ImportError en runtime por dependencias fantasma (drift silencioso).
     """
-    src = ROOT / "harness"
-    propagados = set(sync_opencode_global._HARNESS_INCLUDE)
-    for entry in sync_opencode_global._HARNESS_FILES:
-        if (src / entry).is_dir():
-            propagados.add(entry)
-
-    # Codigo que viaja al global: archivos raiz + subpaquetes propagados.
-    fuentes: list[Path] = [p for p in src.glob("*.py") if p.is_file()]
-    for pkg in propagados:
-        fuentes.extend(p for p in (src / pkg).rglob("*.py") if p.is_file())
-
-    patron = re.compile(r"harness\.([a-z_][a-z0-9_]*)")
-    rotos: set[str] = set()
-    for archivo in fuentes:
-        for nombre in patron.findall(archivo.read_text(encoding="utf-8", errors="ignore")):
-            es_paquete = (src / nombre).is_dir() and (src / nombre / "__init__.py").is_file()
-            if es_paquete and nombre not in propagados:
-                rotos.add(nombre)
-
+    rotos = _dependencias_no_propagadas(ROOT / "harness")
     assert not rotos, (
         "Dependencias del motor NO propagadas al global (drift): "
         f"{sorted(rotos)}. Anadelas a _HARNESS_INCLUDE o excluya el importador."
@@ -279,8 +281,8 @@ def test_verify_harness_ok_cuando_global_es_paquete(tmp_path: Path) -> None:
     assert results["harness_global"]["ok"] is True
 
 
-def test_verify_memoria_ok_con_colecciones(tmp_path: Path) -> None:
-    """Health-check pasa cuando la memoria central tiene colecciones LanceDB."""
+def test_verify_lance_legado_no_basta(tmp_path: Path) -> None:
+    """Un directorio LanceDB legacy ya no cuenta como memoria central."""
     lancedb = tmp_path / "data" / "lancedb"
     (lancedb / "rag_chunks.lance").mkdir(parents=True)
     (lancedb / "rag_chunks.lance" / "data").mkdir(parents=True)
@@ -288,7 +290,8 @@ def test_verify_memoria_ok_con_colecciones(tmp_path: Path) -> None:
     results = verify_swarmind_setup.run_checks(
         global_dir=tmp_path, memory_root=tmp_path
     )
-    assert results["memory_central"]["ok"] is True
+    assert results["memory_central"]["ok"] is False
+    assert "RuscaDB" in results["memory_central"]["why"]
 
 
 def test_verify_memoria_ok_con_ruscadb_sin_lancedb(tmp_path: Path) -> None:
@@ -317,16 +320,16 @@ def test_verify_prefiere_ruscadb_sobre_lancedb(tmp_path: Path) -> None:
     assert "RuscaDB" in check["why"]
 
 
-def test_verify_ruscadb_ilegible_cae_a_lancedb(tmp_path: Path) -> None:
-    """Un ruscadb.db corrupto no rompe el health-check: degrada a LanceDB legado."""
+def test_verify_ruscadb_ilegible_falla_cerrado(tmp_path: Path) -> None:
+    """Un ruscadb.db corrupto falla con accion concreta (no degrada a LanceDB)."""
     (tmp_path / "data").mkdir(parents=True)
     (tmp_path / "data" / "ruscadb.db").write_bytes(b"corrupto")
     (tmp_path / "data" / "lancedb" / "rag_chunks.lance" / "data").mkdir(parents=True)
 
     check = verify_swarmind_setup.check_memory_central(tmp_path)
 
-    assert check["ok"] is True
-    assert "LEGADO" in check["why"]
+    assert check["ok"] is False
+    assert "setup_memory_central" in check["why"]
 
 
 @pytest.mark.parametrize(
@@ -426,3 +429,72 @@ def test_persist_env_no_duplica_pythonpath(monkeypatch: pytest.MonkeyPatch,
     result = verify_swarmind_setup.persist_env_vars()
 
     assert "PYTHONPATH" not in result["set_vars"]
+
+
+# ---------------------------------------------------------------------------
+# 5. Salud de backups de la memoria central (AC-MC4)
+# ---------------------------------------------------------------------------
+
+
+def _backup_dir(root: Path, ts: str) -> Path:
+    """Crea un directorio de backup vacio con timestamp dado."""
+    path = root / "backups" / f"ruscadb_{ts}" / "ruscadb"
+    path.mkdir(parents=True)
+    (path / "ruscadb.db").write_bytes(b"db")
+    return path.parent
+
+
+def test_backup_reciente_es_ok(tmp_path: Path) -> None:
+    """Un backup dentro de 2*intervalo da check ok y no fatal."""
+    from datetime import UTC, datetime
+
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    _backup_dir(tmp_path, ts)
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is True
+    assert check["fatal"] is False
+    assert check["backups"] == 1
+    assert check["age_hours"] is not None
+
+
+def test_backup_vencido_avisa_sin_fallar(tmp_path: Path) -> None:
+    """Un backup viejo es warning no fatal; _report devuelve 0."""
+    _backup_dir(tmp_path, "20200101_000000")
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is False
+    assert check["fatal"] is False
+    assert verify_swarmind_setup._report({"memory_backup": check}) == 0
+
+
+def test_backup_sin_copias_avisa(tmp_path: Path) -> None:
+    """Backup habilitado sin directorio de copias es warning no fatal."""
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is False
+    assert check["fatal"] is False
+    assert check["backups"] == 0
+
+
+def test_backup_deshabilitado_es_ok(tmp_path: Path) -> None:
+    """Si la config deshabilita backup el check no exige copias."""
+    (tmp_path / ".swarmind_config.json").write_text(
+        '{"backup_enabled": false}', encoding="utf-8"
+    )
+
+    check = verify_swarmind_setup.check_memory_backup(tmp_path)
+
+    assert check["ok"] is True
+    assert check["enabled"] is False
+
+
+def test_run_checks_incluye_memory_backup(tmp_path: Path) -> None:
+    """run_checks reporta el check memory_backup."""
+    results = verify_swarmind_setup.run_checks(
+        global_dir=tmp_path, memory_root=tmp_path
+    )
+
+    assert "memory_backup" in results

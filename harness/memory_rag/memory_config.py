@@ -9,17 +9,17 @@ Permite:
 
 Uso:
     from harness.memory_rag.memory_config import MemoryConfig
-    
+
     # Default: usa LanceDB en harness/db/lancedb/
     config = MemoryConfig()
-    
+
     # Custom: apunta a la memoria central (rutas portables via MEMORY_ROOT/
     # LANCEDB_PATH o el .swarmind_config.json de la memoria central)
     config = MemoryConfig(
         backend="lancedb",
         lancedb_path="<ruta-a-lancedb>",
     )
-    
+
     # Modo memoria (sin persistencia)
     config = MemoryConfig(backend="memory")
 """
@@ -58,7 +58,11 @@ def _safe_home() -> Path | None:
     """
     try:
         return Path.home()
-    except (RuntimeError, OSError):
+    except (RuntimeError, OSError) as exc:
+        logger.debug(
+            "memory_config: WHAT=home no disponible; WHY=%s; WHERE=_safe_home",
+            exc,
+        )
         return None
 
 
@@ -78,12 +82,52 @@ def _discover_swarmind_config() -> Path | None:
         candidates.append(Path(env_root) / ".swarmind_config.json")
     home = _safe_home()
     if home is not None:
-        candidates.append(
-            home / _DOCUMENTS_DIR / _DEFAULT_MEMORY_ROOT / ".swarmind_config.json"
-        )
+        candidates.append(home / _DOCUMENTS_DIR / _DEFAULT_MEMORY_ROOT / ".swarmind_config.json")
     for candidate in candidates:
         if candidate.is_file():
             return candidate
+    return None
+
+
+def _config_payload() -> dict[str, object] | None:
+    """Lee el `.swarmind_config.json` de la memoria central (si existe).
+
+    Returns:
+        Dict con la configuración, o ``None`` si no hay archivo legible.
+    """
+    config_path = _discover_swarmind_config()
+    if config_path is None:
+        return None
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "No se pudo leer %s: %s. WHY: config corrupta o inaccesible. WHERE: memory_config._config_payload",
+            config_path,
+            exc,
+        )
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _ruscadb_path_from_config() -> str | None:
+    """Resuelve la ruta de RuscaDB desde la configuración de la memoria central.
+
+    Prioridad: ``ruscadb_path`` explícito del config, luego
+    ``<memory_root>/data/ruscadb.db`` cuando el directorio de datos existe.
+
+    Returns:
+        Ruta configurada, o ``None`` si no hay config o no declara memoria.
+    """
+    data = _config_payload()
+    if data is None:
+        return None
+    configured = data.get("ruscadb_path")
+    if configured:
+        return str(configured)
+    root = data.get("memory_root")
+    if root and (Path(str(root)) / "data").is_dir():
+        return str(Path(str(root)) / "data" / "ruscadb.db")
     return None
 
 
@@ -93,21 +137,12 @@ def _memory_root_from_config() -> str | None:
     Returns:
         Ruta del memory_root, o None si no hay config valida.
     """
-    config_path = _discover_swarmind_config()
-    if config_path is None:
+    data = _config_payload()
+    if data is None:
         return None
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-        root = data.get("memory_root")
-        if root and Path(root).is_dir():
-            return str(Path(root))
-    except (OSError, ValueError) as exc:
-        logger.warning(
-            "No se pudo leer %s: %s. "
-            "WHY: config corrupta o inaccesible. "
-            "WHERE: memory_config._memory_root_from_config",
-            config_path, exc,
-        )
+    root = data.get("memory_root")
+    if root and Path(str(root)).is_dir():
+        return str(Path(str(root)))
     return None
 
 
@@ -115,21 +150,72 @@ def _memory_root_from_config() -> str | None:
 # Enums
 # ---------------------------------------------------------------------------
 
+
 class MemoryBackend(str, Enum):
-    LANCEDB = "lancedb"          # LanceDB (default, recomendado)
-    RUSCADB = "ruscadb"          # RuscaDB (multi-modelo + vector, Rust)
-    MEMORY = "memory"            # In-memory (sin persistencia, tests)
+    RUSCADB = "ruscadb"  # RuscaDB (multi-modelo + vector, Rust) — UNICO
+    MEMORY = "memory"  # In-memory (sin persistencia, solo tests)
+
+    @classmethod
+    def _missing_(cls, value: object) -> MemoryBackend | None:
+        """Mapea backends retirados (``lancedb``) a RuscaDB con aviso.
+
+        LanceDB salio de la ecuacion (ADR-0111): un config viejo que lo
+        declare sigue arrancando, pero sobre RuscaDB.
+
+        Args:
+            value: Valor crudo recibido por el enum.
+
+        Returns:
+            ``MemoryBackend.RUSCADB`` para valores retirados; ``None`` si el
+            valor no es conocido (el enum lanza ``ValueError``).
+        """
+        if str(value).lower() in {"lancedb", "lance"}:
+            logger.warning(
+                "WHAT: backend 'lancedb' retirado; usando RuscaDB "
+                "(WHY: ADR-0111 unico backend; WHERE: MemoryBackend._missing_)"
+            )
+            return cls.RUSCADB
+        return None
 
 
 class TelemetryLevel(str, Enum):
-    OFF = "off"                  # No guardar telemetría
-    BASIC = "basic"              # Solo eventos principales
-    FULL = "full"                # Todos los eventos + vectores
+    OFF = "off"  # No guardar telemetría
+    BASIC = "basic"  # Solo eventos principales
+    FULL = "full"  # Todos los eventos + vectores
 
 
 # ---------------------------------------------------------------------------
 # Config dataclass
 # ---------------------------------------------------------------------------
+
+
+def _resolve_lancedb_path(memory_root: str | None) -> str:
+    """Resuelve lancedb_path: memoria central o legado local con aviso.
+
+    Args:
+        memory_root: Ruta de la memoria central o None si no hay config.
+
+    Returns:
+        Ruta de LanceDB a usar.
+    """
+    central_db = (
+        Path(memory_root) / "data" / "lancedb"
+        if memory_root and (Path(memory_root) / "data" / "lancedb").is_dir()
+        else None
+    )
+    if central_db is not None:
+        return str(central_db)
+    base = Path(__file__).resolve().parent.parent  # harness/
+    logger.warning(
+        "WHAT: usando memoria local legacy (harness/db/lancedb). "
+        "WHY: no se encontró .swarmind_config.json con memory_root "
+        "válido (primera instalación sin bootstrap). "
+        "WHERE: memory_config.__post_init__; "
+        "FIX: ejecuta `python scripts/setup_swarmind.py` o "
+        "`bootstrap_memory()` para crear la memoria colectiva."
+    )
+    return str(base / "db" / "lancedb")
+
 
 @dataclass
 class MemoryConfig:
@@ -144,12 +230,16 @@ class MemoryConfig:
         telemetry_level: Nivel de telemetría a registrar.
         kpi_collections: Conjunto de colecciones KPI activas.
         auto_create_collections: Crear colecciones automáticamente al iniciar.
+        ruscadb_pool_capacity: Marcos del buffer pool de RuscaDB (>= 1). Un
+            valor bajo provoca ``buffer pool lleno`` y pérdida de inserts.
     """
+
     backend: MemoryBackend = MemoryBackend.RUSCADB
 
     # Rutas
     lancedb_path: str = ""
     ruscadb_path: str = ""
+    ruscadb_pool_capacity: int = 64
 
     # Embeddings
     embedding_dim: int = 384
@@ -160,38 +250,28 @@ class MemoryConfig:
     auto_create_collections: bool = True
 
     # Colecciones KPI activas (por defecto todas activas)
-    kpi_collections: set[str] = field(default_factory=lambda: {
-        "agent_performance",
-        "skill_effectiveness",
-        "telemetry_events",
-        "session_kpis",
-    })
+    kpi_collections: set[str] = field(
+        default_factory=lambda: {
+            "agent_performance",
+            "skill_effectiveness",
+            "telemetry_events",
+            "session_kpis",
+        }
+    )
 
     def __post_init__(self) -> None:
         """Resuelve rutas por defecto si no se especificaron."""
         memory_root = _memory_root_from_config()
-
         # Resolver lancedb_path por defecto
         if not self.lancedb_path:
-            # Prioridad: memoria central (Memory_Proyects/data/lancedb)
-            central_db = (
-                Path(memory_root) / "data" / "lancedb"
-                if memory_root and (Path(memory_root) / "data" / "lancedb").is_dir()
-                else None
-            )
-            if central_db is not None:
-                self.lancedb_path = str(central_db)
-            else:
-                base = Path(__file__).resolve().parent.parent  # harness/
-                self.lancedb_path = str(base / "db" / "lancedb")
-                logger.warning(
-                    "WHAT: usando memoria local legacy (harness/db/lancedb). "
-                    "WHY: no se encontró .swarmind_config.json con memory_root "
-                    "válido (primera instalación sin bootstrap). "
-                    "WHERE: memory_config.__post_init__; "
-                    "FIX: ejecuta `python scripts/setup_swarmind.py` o "
-                    "`bootstrap_memory()` para crear la memoria colectiva."
-                )
+            self.lancedb_path = _resolve_lancedb_path(memory_root)
+        # Resolver ruscadb_path por defecto con la MISMA prioridad que LanceDB:
+        # una memoria central sin env vars no debe partir la base en silencio.
+        if not self.ruscadb_path:
+            configured = _ruscadb_path_from_config()
+            if configured:
+                self.ruscadb_path = configured
+
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -217,11 +297,10 @@ class MemoryConfig:
             backend=MemoryBackend(os.environ.get("MEMORY_BACKEND", "ruscadb")),
             lancedb_path=os.environ.get(_LANCEDB_PATH_ENV, ""),
             ruscadb_path=os.environ.get("RUSCADB_PATH", ""),
+            ruscadb_pool_capacity=int(os.environ.get("RUSCADB_POOL_CAPACITY", "64") or 64),
             embedding_dim=int(os.environ.get("EMBEDDING_DIM", "384")),
             allow_fallback=os.environ.get("MEMORY_FALLBACK", "false").lower() == "true",
-            telemetry_level=TelemetryLevel(
-                os.environ.get("TELEMETRY_LEVEL", "basic")
-            ),
+            telemetry_level=TelemetryLevel(os.environ.get("TELEMETRY_LEVEL", "basic")),
         )
 
 

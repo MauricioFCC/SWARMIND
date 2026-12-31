@@ -6,6 +6,27 @@ import pytest
 from harness.memory_rag.legal_verifier import LegalAnswer, LegalSource, LegalVerifier
 
 
+def _verify_case_threshold(
+    verifier: LegalVerifier,
+    question: str,
+    colombia_source: LegalSource,
+    outdated_source: LegalSource,
+) -> LegalAnswer:
+    """Construye la respuesta del escenario y la verifica."""
+    sources: list[LegalSource] = []
+    if "perfect" in question:
+        sources = [colombia_source]
+    elif "outdated" in question:
+        sources = [outdated_source]
+    answer = LegalAnswer(
+        question=question,
+        answer="Respuesta de prueba.",
+        sources=sources,
+        jurisdiction="Colombia",
+    )
+    return verifier.verify(answer)
+
+
 class TestLegalVerifier:
     """Suite de pruebas para LegalVerifier."""
 
@@ -251,19 +272,9 @@ class TestLegalVerifier:
             question: Pregunta parametrizada.
             confidence_threshold: Limite superior/inferior segun caso.
         """
-        sources: list[LegalSource] = []
-        if "perfect" in question:
-            sources = [colombia_source]
-        elif "outdated" in question:
-            sources = [outdated_source]
-
-        answer = LegalAnswer(
-            question=question,
-            answer="Respuesta de prueba.",
-            sources=sources,
-            jurisdiction="Colombia",
+        result = _verify_case_threshold(
+            verifier, question, colombia_source, outdated_source
         )
-        result = verifier.verify(answer)
 
         if "perfect" in question:
             assert result.confidence >= confidence_threshold

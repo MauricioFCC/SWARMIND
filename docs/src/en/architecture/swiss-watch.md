@@ -9,14 +9,14 @@ Swarmind's architecture is built on the **Swiss Watch Pattern**: each component 
 1. **User Interface Layer** — CLI, Gateway, IDE Adapters
 2. **Orchestration Layer** — TaskOrchestrator, A2A Protocol, Event Bus
 3. **Agent Layer** — Coordinator → Builder/Scientist/Guardian/Evolve → sub-agents
-4. **Memory & RAG Layer** — LanceDB, Chroma, Qdrant, SQLite-vec
+4. **Memory & RAG Layer** - RuscaDB local-first (default), SQLite-vec, federated search
 5. **Tools & Security Layer** — MCP Servers, Hooks, Zero Trust
 
 ## Agent Hierarchy
 
 ![Agents Hierarchy](/assets/diagrams/agents-hierarchy.svg)
 
-The coordinator delegates to 5 specialist agents, each of which can spawn sub-agents for complex tasks.
+The coordinator delegates to 26 specialist agents (5 core roles + support), each of which can spawn sub-agents for complex tasks.
 
 ## Multi-Harness
 

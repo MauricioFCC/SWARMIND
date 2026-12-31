@@ -145,8 +145,21 @@ def _read_registry(path: Path) -> list[dict[str, Any]]:
         return list(_FALLBACK_REGISTRY)
 
     raw = data.get("skills", []) if isinstance(data, dict) else []
+    return _parse_registry_entries(raw)
+
+
+def _parse_registry_entries(raw: Any) -> list[dict[str, Any]]:
+    """Convierte las entradas crudas del registry en entradas normalizadas.
+
+    Args:
+        raw: Lista cruda de items del registry YAML.
+
+    Returns:
+        Lista de entradas ``{name, domain, keywords}``; fallback curado si
+        ninguna entrada es valida.
+    """
     entries: list[dict[str, Any]] = []
-    for item in raw:
+    for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict) or not item.get("name"):
             continue
         name = str(item["name"])
@@ -243,30 +256,46 @@ class SkillRouter:
         """
         if not message or not message.strip():
             return list(ALWAYS_ACTIVE)
-
-        # 1. Matching por keywords (rapido, sin embedding)
         keyword_matches = self._keyword_match(message)
         if keyword_matches:
-            result = list(ALWAYS_ACTIVE)
-            for s in keyword_matches[:max_skills]:
-                if s not in result:
-                    result.append(s)
-            return result
+            return self._merge_skills(keyword_matches, max_skills)
+        return self._semantic_match(message, max_skills)
 
-        # 2. Matching semantico (embedding)
+    @staticmethod
+    def _merge_skills(names: list[str], max_skills: int) -> list[str]:
+        """Combina skills candidatos con los siempre activos sin duplicados.
+
+        Args:
+            names: Nombres de skills candidatos ordenados por relevancia.
+            max_skills: Maximo de skills candidatos a agregar.
+
+        Returns:
+            Lista de skills que incluye siempre ``ALWAYS_ACTIVE``.
+        """
+        result = list(ALWAYS_ACTIVE)
+        for name in names[:max_skills]:
+            if name not in result:
+                result.append(name)
+        return result
+
+    def _semantic_match(self, message: str, max_skills: int) -> list[str]:
+        """Matching semantico por embeddings con fallback a siempre activos.
+
+        Args:
+            message: Mensaje del usuario.
+            max_skills: Maximo de skills a retornar.
+
+        Returns:
+            Lista de nombres de skills relevantes.
+        """
         query_vec = self._embedding_fn(message)
         if self._skill_vectors is not None and len(self._skill_vectors) > 0:
             scores = np.dot(self._skill_vectors, query_vec) / (
                 np.linalg.norm(self._skill_vectors, axis=1) * np.linalg.norm(query_vec) + 1e-8
             )
             top_indices = np.argsort(scores)[::-1][:max_skills]
-            result = list(ALWAYS_ACTIVE)
-            for idx in top_indices:
-                name = self._skill_names[idx]
-                if name not in result:
-                    result.append(name)
-            return result
-
+            names = [self._skill_names[idx] for idx in top_indices]
+            return self._merge_skills(names, max_skills)
         return list(ALWAYS_ACTIVE)
 
     def _keyword_match(self, message: str) -> list[str]:

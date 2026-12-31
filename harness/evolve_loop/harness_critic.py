@@ -306,17 +306,26 @@ class HarnessCritic:
         for message in failures:
             cause = self.analyze(message, component=component)
             grouped.setdefault(cause.category, cause)
+        return [self._diff_for_cause(cause, component) for cause in grouped.values()]
 
-        return [
-            HarnessDiff(
-                cause=cause,
-                target=component or _TARGET_BY_CAUSE[cause.category],
-                change=cause.proposal,
-                validated=False,
-                regression_risk=round(1.0 - cause.confidence, _RISK_PRECISION),
-            )
-            for cause in grouped.values()
-        ]
+    @staticmethod
+    def _diff_for_cause(cause: HarnessCause, component: str) -> HarnessDiff:
+        """Construye un diff no validado para una causa agrupada.
+
+        Args:
+            cause: Causa harness-level agrupada.
+            component: Componente/archivo afectado (opcional).
+
+        Returns:
+            ``HarnessDiff`` con riesgo derivado de la confianza.
+        """
+        return HarnessDiff(
+            cause=cause,
+            target=component or _TARGET_BY_CAUSE[cause.category],
+            change=cause.proposal,
+            validated=False,
+            regression_risk=round(1.0 - cause.confidence, _RISK_PRECISION),
+        )
 
     def validate(
         self,
@@ -376,32 +385,63 @@ class HarnessCritic:
         """
         accuracy_delta = accuracy_after - accuracy_before
         wall_delta = wall_clock_after - wall_clock_before
-        no_accuracy_regression = accuracy_delta >= -ACCURACY_TOLERANCE
-        time_ok = wall_delta <= WALL_CLOCK_TOLERANCE
-        accuracy_gain = accuracy_delta > MIN_ACCURACY_GAIN
+        return _pareto_verdict(accuracy_delta, wall_delta)
 
-        if no_accuracy_regression and time_ok:
-            return (
-                True,
-                (
-                    "domina o empata la linea base: accuracy no degrada y "
-                    f"wall-clock no empeora (d_acc={accuracy_delta:.4f}, "
-                    f"d_wall={wall_delta:.4f})"
-                ),
-            )
-        if accuracy_gain:
-            return (
-                True,
-                (
-                    f"ganancia de accuracy {accuracy_delta:.4f} > "
-                    f"{MIN_ACCURACY_GAIN} justifica el trade-off de tiempo "
-                    f"(d_wall={wall_delta:.4f})"
-                ),
-            )
-        return (
-            False,
-            (
-                "rechazado: fuera de la frontera Pareto "
-                f"(d_acc={accuracy_delta:.4f}, d_wall={wall_delta:.4f})"
-            ),
-        )
+
+def _pareto_dominance_message(accuracy_delta: float, wall_delta: float) -> str:
+    """Redacta el motivo cuando el cambio domina o empata la linea base.
+
+    Args:
+        accuracy_delta: Cambio de accuracy.
+        wall_delta: Cambio de wall-clock.
+
+    Returns:
+        Motivo legible del veredicto.
+    """
+    return (
+        "domina o empata la linea base: accuracy no degrada y "
+        f"wall-clock no empeora (d_acc={accuracy_delta:.4f}, "
+        f"d_wall={wall_delta:.4f})"
+    )
+
+
+def _pareto_gain_message(accuracy_delta: float, wall_delta: float) -> str:
+    """Redacta el motivo cuando la ganancia de accuracy justifica el tiempo.
+
+    Args:
+        accuracy_delta: Cambio de accuracy.
+        wall_delta: Cambio de wall-clock.
+
+    Returns:
+        Motivo legible del veredicto.
+    """
+    return (
+        f"ganancia de accuracy {accuracy_delta:.4f} > "
+        f"{MIN_ACCURACY_GAIN} justifica el trade-off de tiempo "
+        f"(d_wall={wall_delta:.4f})"
+    )
+
+
+def _pareto_verdict(accuracy_delta: float, wall_delta: float) -> tuple[bool, str]:
+    """Decide y redacta el veredicto sobre la frontera Pareto.
+
+    Args:
+        accuracy_delta: Cambio de accuracy (despues - antes).
+        wall_delta: Cambio de wall-clock (despues - antes).
+
+    Returns:
+        Tupla ``(aceptado, motivo)`` con explicacion determinista.
+    """
+    no_accuracy_regression = accuracy_delta >= -ACCURACY_TOLERANCE
+    time_ok = wall_delta <= WALL_CLOCK_TOLERANCE
+    if no_accuracy_regression and time_ok:
+        return True, _pareto_dominance_message(accuracy_delta, wall_delta)
+    if accuracy_delta > MIN_ACCURACY_GAIN:
+        return True, _pareto_gain_message(accuracy_delta, wall_delta)
+    return (
+        False,
+        (
+            "rechazado: fuera de la frontera Pareto "
+            f"(d_acc={accuracy_delta:.4f}, d_wall={wall_delta:.4f})"
+        ),
+    )

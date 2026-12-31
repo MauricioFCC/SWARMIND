@@ -4,7 +4,7 @@ Swarmind es un **sistema multi-agente evolutivo** disenido para operar como un r
 
 ## 1. Multi-Agente Evolutivo
 
-El sistema opera con **22 agentes** organizados en una jerarquia funcional donde el coordinator planifica, delega a especialistas (builder, scientist, guardian) y el meta-agente evolve orquesta la auto-mejora continua. Para la jerarquia detallada, ver [Agentes y Skills](agentes-y-skills.md#agentes-20).
+El sistema opera con **26 agentes** organizados en una jerarquia funcional donde el coordinator planifica, delega a especialistas (builder, scientist, guardian) y el meta-agente evolve orquesta la auto-mejora continua. Para la jerarquia detallada, ver [Agentes y Skills](agentes-y-skills.md).
 
 **Principio**: ningun agente es isla. Cuando uno escribe, otro investiga y un tercero verifica. El resultado es siempre auditado por al menos dos agentes.
 
@@ -45,7 +45,7 @@ Tres doctrinas que gobiernan cada operacion:
 | **No Reimplementar** | Si un skill o solucion ya existe en el cognition store, se recicla. No se reinventa la rueda. |
 | **ShapedCache** | Cache semantico con LRU+TTL que aprende que resultados son reutilizables. Hit rate >60% en ciclos evolutivos. |
 
-El **cognition store** (LanceDB vector store) almacena todo: decisiones, fragmentos de codigo, patrones, experimentos fallidos. Cada busqueda empieza preguntando "¿esto ya se resolvio?".
+El **cognition store** (RuscaDB) almacena todo: decisiones, fragmentos de codigo, patrones, experimentos fallidos. Cada busqueda empieza preguntando "¿esto ya se resolvio?".
 
 ## 5. Token Economics
 

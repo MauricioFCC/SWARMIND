@@ -19,14 +19,9 @@ class _RACIMixin:
 
     # ── RACI ──────────────────────────────────────────────────────────
 
-    def create_raci(
-        self,
-        task: str,
-        responsible: str,
-        accountable: str,
-        consulted: list[str] | None = None,
-        informed: list[str] | None = None,
-    ) -> RACIMatrix:
+    def create_raci(self, task: str, responsible: str, accountable: str,
+                    consulted: list[str] | None = None,
+                    informed: list[str] | None = None) -> RACIMatrix:
         """Crea y registra una matriz RACI para una tarea.
 
         Args:

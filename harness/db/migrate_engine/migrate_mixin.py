@@ -24,6 +24,9 @@ from .constants import _get_current_collections
 
 logger = logging.getLogger("harness.db.migrate_engine")
 
+#: Columnas estandar de LanceDB que no se incorporan a la metadata.
+_STANDARD_COLS = {"id", "vector", "metadata", "created_at"}
+
 
 class _MigrateMixin:
     """Mixin con el pipeline de migracion, rollback y archivo."""
@@ -32,31 +35,9 @@ class _MigrateMixin:
     # Public API
     # ------------------------------------------------------------------
 
-    def migrate(
-        self,
-        import_path: str,
-        target_path: str | None = None,
-    ) -> dict[str, Any]:
-        """
-        Migra una base de datos desde import_path hacia target_path.
-
-        Pipeline:
-          1. Backup automatico del import a _backup_<timestamp>/
-          2. Conecta BD origen y destino
-          3. Para cada coleccion compartida -> lee datos, transforma, inserta
-          4. Colecciones nuevas -> creadas vacias
-          5. Colecciones obsoletas -> archivadas a JSON
-
-        Args:
-            import_path: Ruta a la BD legacy.
-            target_path: Ruta destino (default: harness/db/lancedb/).
-
-        Returns:
-            Dict con: migrated_collections[], skipped[], errors[], created[],
-            backup_path.
-        """
-        target = target_path or self.target_dir
-        result: dict[str, Any] = {
+    def _new_migration_result(self) -> dict[str, Any]:
+        """Inicializa el diccionario de resultado de una migracion."""
+        return {
             "migrated_collections": [],
             "skipped": [],
             "errors": [],
@@ -64,12 +45,10 @@ class _MigrateMixin:
             "backup_path": None,
         }
 
-        lancedb = self._import_lancedb()
-        if lancedb is None:
-            result["errors"].append("LanceDB no esta instalado. pip install lancedb")
-            return result
-
-        # 1. Backup automatico
+    def _backup_before_migration(
+        self, import_path: str, result: dict[str, Any]
+    ) -> None:
+        """Crea el backup automatico y registra la ruta en el resultado."""
         backup_path = self._backup_import(import_path)
         if backup_path:
             result["backup_path"] = backup_path
@@ -77,28 +56,26 @@ class _MigrateMixin:
         else:
             logger.warning("No se pudo crear backup automatico")
 
-        current = _get_current_collections()
-
-        # 2. Conectar origen
+    def _connect_source_db(
+        self, lancedb: Any, import_path: str, result: dict[str, Any]
+    ) -> Any | None:
+        """Conecta la BD origen; en error registra en result y retorna None."""
         try:
-            old_db = lancedb.connect(import_path)
+            return lancedb.connect(import_path)
         except Exception as exc:  # noqa: BLE001
-            result["errors"].append(f"No se pudo abrir BD origen '{import_path}': {exc}")
-            return result
+            result["errors"].append(
+                f"No se pudo abrir BD origen '{import_path}': {exc}"
+            )
+            return None
 
-        old_tables = set(old_db.list_tables().tables)
-        new_tables = set(current.keys())
-
-        # Abrir el store destino (LanceVectorStore crea colecciones al vuelo)
-        from harness.memory_rag.lance_vector_store import LanceVectorStore
-
-        target_store = LanceVectorStore(target)
-
-        # --- 3. Migrar colecciones compartidas ---
-        shared = old_tables & new_tables
-        if not shared:
-            logger.info("No hay colecciones compartidas entre origen y destino.")
-
+    def _migrate_shared_collections(
+        self,
+        old_db: Any,
+        target_store: Any,
+        shared: set[str],
+        result: dict[str, Any],
+    ) -> None:
+        """Migra cada coleccion compartida registrando resultados y errores."""
         for name in sorted(shared):
             try:
                 count = self._migrate_collection(
@@ -109,12 +86,14 @@ class _MigrateMixin:
                 result["migrated_collections"].append(f"{name} ({count} registros)")
                 logger.info("Migrada '%s': %d registros", name, count)
             except Exception as exc:
-                err_msg = f"{name}: {exc}"
-                result["errors"].append(err_msg)
+                result["errors"].append(f"{name}: {exc}")
                 logger.exception("Error migrando '%s'", name)
 
-        # --- 4. Crear colecciones nuevas ---
-        for name in sorted(new_tables - old_tables):
+    def _create_new_collections(
+        self, target_store: Any, new_names: set[str], result: dict[str, Any]
+    ) -> None:
+        """Crea las colecciones nuevas del schema actual."""
+        for name in sorted(new_names):
             try:
                 target_store.create_collection(name)
                 result["created"].append(name)
@@ -122,19 +101,48 @@ class _MigrateMixin:
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append(f"Error creando '{name}': {exc}")
 
-        # --- 5. Archivar colecciones obsoletas ---
-        for name in sorted(old_tables - new_tables):
+    def _archive_obsolete_collections(
+        self, old_db: Any, obsolete: set[str], result: dict[str, Any]
+    ) -> None:
+        """Archiva las colecciones obsoletas que ya no existen en el schema."""
+        for name in sorted(obsolete):
             try:
                 archive_path = self._archive_old_collection(old_db, name)
                 result["skipped"].append(f"{name} -> archivada")
                 logger.warning(
                     "Coleccion '%s' archivada en %s (ya no existe en schema nuevo)",
-                    name,
-                    archive_path,
+                    name, archive_path,
                 )
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append(f"Error archivando '{name}': {exc}")
 
+    def migrate(
+        self,
+        import_path: str,
+        target_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Migra una base de datos desde import_path hacia target_path."""
+        target = target_path or self.target_dir
+        result = self._new_migration_result()
+        lancedb = self._import_lancedb()
+        if lancedb is None:
+            result["errors"].append("LanceDB no esta instalado. pip install lancedb")
+            return result
+        self._backup_before_migration(import_path, result)
+        current = _get_current_collections()
+        old_db = self._connect_source_db(lancedb, import_path, result)
+        if old_db is None:
+            return result
+        old_tables = set(old_db.list_tables().tables)
+        new_tables = set(current.keys())
+        from harness.memory_rag.lance_vector_store import LanceVectorStore
+        target_store = LanceVectorStore(target)
+        shared = old_tables & new_tables
+        if not shared:
+            logger.info("No hay colecciones compartidas entre origen y destino.")
+        self._migrate_shared_collections(old_db, target_store, shared, result)
+        self._create_new_collections(target_store, new_tables - old_tables, result)
+        self._archive_obsolete_collections(old_db, old_tables - new_tables, result)
         return result
 
     def rollback(self, backup_path: str) -> bool:
@@ -223,21 +231,34 @@ class _MigrateMixin:
         Returns:
             Numero de registros migrados.
         """
-        old_tbl = old_db.open_table(collection_name)
-
-        row_count = old_tbl.count_rows()
-        if row_count == 0:
-            logger.info("Coleccion '%s' vacia -- sin datos que migrar.", collection_name)
-            return 0
-        rows = old_tbl.head(row_count).to_pylist()
-
+        rows = _load_collection_rows(old_db, collection_name)
         if not rows:
-            logger.info("Coleccion '%s' vacia - sin datos que migrar.", collection_name)
             return 0
 
+        vectors_list, metadata_list = self._build_vectors_and_metadata(rows)
+        if not vectors_list:
+            return 0
+
+        vectors_list = _normalize_vector_dims(vectors_list, collection_name)
+        vectors = np.stack(vectors_list)
+        self._warn_dimension_mismatch(vectors, target_store, collection_name)
+
+        ids = target_store.insert(collection_name, vectors, metadata_list)
+        return len(ids)
+
+    def _build_vectors_and_metadata(
+        self, rows: list[dict[str, Any]]
+    ) -> tuple[list[np.ndarray], list[dict[str, Any]]]:
+        """Convierte filas legacy en vectores float32 y metadata.
+
+        Args:
+            rows: Filas leidas de la coleccion origen.
+
+        Returns:
+            (vectors_list, metadata_list) alineadas por fila.
+        """
         vectors_list: list[np.ndarray] = []
         metadata_list: list[dict[str, Any]] = []
-
         for row in rows:
             vec_raw = row.get("vector")
             if vec_raw is not None:
@@ -245,28 +266,19 @@ class _MigrateMixin:
             else:
                 vec = np.zeros(384, dtype=np.float32)
             vectors_list.append(vec)
+            metadata_list.append(self._reconstruct_metadata(row))
+        return vectors_list, metadata_list
 
-            meta = self._reconstruct_metadata(row)
-            metadata_list.append(meta)
+    def _warn_dimension_mismatch(
+        self, vectors: np.ndarray, target_store: Any, collection_name: str
+    ) -> None:
+        """Registra una advertencia si la dimension no coincide con la esperada.
 
-        if not vectors_list:
-            return 0
-
-        # Verificar dimension de vectores
-        dims = {v.shape[0] for v in vectors_list}
-        if len(dims) > 1:
-            logger.warning(
-                "Coleccion '%s': dimension de vectores variable %s. "
-                "Se truncara/padeara a %d.",
-                collection_name,
-                dims,
-                max(dims),
-            )
-            target_dim = max(dims)
-            vectors_list = [adapt_vector(v, target_dim) for v in vectors_list]
-
-        vectors = np.stack(vectors_list)
-
+        Args:
+            vectors: Matriz apilada de vectores.
+            target_store: Store destino con ``_embedding_dim`` opcional.
+            collection_name: Nombre de la coleccion migrada.
+        """
         expected_dim = getattr(target_store, "_embedding_dim", 384)
         if vectors.shape[1] != expected_dim:
             logger.warning(
@@ -275,9 +287,6 @@ class _MigrateMixin:
                 vectors.shape[1],
                 expected_dim,
             )
-
-        ids = target_store.insert(collection_name, vectors, metadata_list)
-        return len(ids)
 
     @staticmethod
     def _reconstruct_metadata(row: dict[str, Any]) -> dict[str, Any]:
@@ -298,9 +307,8 @@ class _MigrateMixin:
         else:
             meta = {}
 
-        STANDARD_COLS = {"id", "vector", "metadata", "created_at"}
         for key, val in row.items():
-            if key in STANDARD_COLS:
+            if key in _STANDARD_COLS:
                 continue
             if isinstance(val, str):
                 try:
@@ -311,3 +319,51 @@ class _MigrateMixin:
                 meta[key] = val
 
         return meta
+
+
+def _load_collection_rows(old_db: Any, collection_name: str) -> list[dict[str, Any]]:
+    """Lee todas las filas de una coleccion legacy.
+
+    Args:
+        old_db: Conexion LanceDB origen.
+        collection_name: Nombre de la coleccion.
+
+    Returns:
+        Lista de filas (vacia si la coleccion no tiene datos).
+    """
+    old_tbl = old_db.open_table(collection_name)
+    row_count = old_tbl.count_rows()
+    if row_count == 0:
+        logger.info("Coleccion '%s' vacia -- sin datos que migrar.", collection_name)
+        return []
+    rows: list[dict[str, Any]] = old_tbl.head(row_count).to_pylist()
+    if not rows:
+        logger.info("Coleccion '%s' vacia - sin datos que migrar.", collection_name)
+        return []
+    return rows
+
+
+def _normalize_vector_dims(
+    vectors_list: list[np.ndarray], collection_name: str
+) -> list[np.ndarray]:
+    """Trunca/rellena vectores si la coleccion mezcla dimensiones.
+
+    Args:
+        vectors_list: Vectores de la coleccion.
+        collection_name: Nombre de la coleccion (para logging).
+
+    Returns:
+        Lista de vectores homogeneos a la dimension maxima.
+    """
+    dims = {v.shape[0] for v in vectors_list}
+    if len(dims) > 1:
+        logger.warning(
+            "Coleccion '%s': dimension de vectores variable %s. "
+            "Se truncara/padeara a %d.",
+            collection_name,
+            dims,
+            max(dims),
+        )
+        target_dim = max(dims)
+        vectors_list = [adapt_vector(v, target_dim) for v in vectors_list]
+    return vectors_list

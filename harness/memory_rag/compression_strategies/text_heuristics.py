@@ -106,14 +106,10 @@ class _TextHeuristicsMixin:
         return len(non_stop) == 0
 
     def _enforce_target_ratio(self, original: str, compressed: str, ratio: float) -> str:
-        """
-        Asegura que el texto comprimido cumpla con el ratio objetivo.
+        """Asegura que el texto comprimido cumpla con el ratio objetivo.
 
-        Si el texto comprimido es mas largo de lo esperado, aplica
-        truncado de lineas de baja prioridad para alcanzar el target.
-
-        NOTA: Este metodo NO llama a extractive_compress() para evitar
-        recursion infinita. Usa truncado directo de lineas.
+        Trunca lineas de baja prioridad sin llamar a ``extractive_compress``
+        (evita recursion infinita) y luego acota caracteres si hace falta.
 
         Args:
             original: Texto original (para referencia).
@@ -123,53 +119,71 @@ class _TextHeuristicsMixin:
         Returns:
             Texto que cumple (o se acerca) al ratio objetivo.
         """
-        max_iterations = 3
-        iteration = 0
         current = compressed
         target_tokens = max(1, int(self._count_tokens(original) * ratio))
-
-        while iteration < max_iterations:
+        for _ in range(3):
             current_tokens = self._count_tokens(current)
-            if current_tokens <= target_tokens:
+            if current_tokens <= target_tokens or current_tokens / max(target_tokens, 1) <= 1.1:
                 break
-
-            over_pct = current_tokens / max(target_tokens, 1)
-            if over_pct <= 1.1:
-                break  # Dentro del 10% de margen
-
-            # Truncado directo: eliminar lineas cortas no criticas
-            lines = current.split("\n")
-            # Eliminar lineas vacias o muy cortas (< 3 chars)
-            lines = [line for line in lines if len(line.strip()) > 3]
-            # Si aun excede, eliminar lineas con solo stop words
-            if self._count_tokens("\n".join(lines)) > target_tokens:
-                critical_lines: list[str] = []
-                for line in lines:
-                    stripped = line.strip()
-                    if self._has_preserved_keywords(stripped) or self._looks_like_code(stripped) or not self._line_is_only_stop_words(stripped):
-                        critical_lines.append(line)
-                # Asegurar que no quedamos vacios
-                if len(critical_lines) >= len(lines) // 2:
-                    lines = critical_lines
-                else:
-                    # Si perdimos demasiado, mantener al menos 50% de lineas
-                    keep_count = max(len(critical_lines), len(lines) // 2)
-                    # Mantener las mas largas (mas informacion)
-                    sorted_lines = sorted(lines, key=len, reverse=True)
-                    lines = sorted_lines[:keep_count]
-
-            current = "\n".join(lines)
-            iteration += 1
-
-        # Si aun excede, truncar caracteres directamente
+            current = self._prune_lines_once(current, target_tokens)
         if self._count_tokens(current) > target_tokens:
-            max_chars = int(target_tokens * CHARS_PER_TOKEN)
-            if len(current) > max_chars:
-                # Truncar al final, pero no en medio de una palabra
-                truncated = current[:max_chars]
-                last_space = truncated.rfind(" ")
-                if last_space > max_chars * 0.8:
-                    truncated = truncated[:last_space]
-                current = truncated + "..."
-
+            current = self._truncate_to_target(current, target_tokens)
         return current
+
+    def _prune_lines_once(self, current: str, target_tokens: int) -> str:
+        """Aplica una pasada de poda de lineas de baja prioridad.
+
+        Args:
+            current: Texto actual.
+            target_tokens: Tokens objetivo.
+
+        Returns:
+            Texto tras eliminar lineas cortas y/o de baja prioridad.
+        """
+        lines = [line for line in current.split("\n") if len(line.strip()) > 3]
+        if self._count_tokens("\n".join(lines)) > target_tokens:
+            lines = self._select_critical_lines(lines)
+        return "\n".join(lines)
+
+    def _select_critical_lines(self, lines: list[str]) -> list[str]:
+        """Conserva lineas criticas o al menos la mitad de las mas largas.
+
+        Args:
+            lines: Lineas candidatas actuales.
+
+        Returns:
+            Lineas seleccionadas para la siguiente iteracion.
+        """
+        critical_lines: list[str] = []
+        for line in lines:
+            stripped = line.strip()
+            keep = (
+                self._has_preserved_keywords(stripped)
+                or self._looks_like_code(stripped)
+                or not self._line_is_only_stop_words(stripped)
+            )
+            if keep:
+                critical_lines.append(line)
+        if len(critical_lines) >= len(lines) // 2:
+            return critical_lines
+        keep_count = max(len(critical_lines), len(lines) // 2)
+        return sorted(lines, key=len, reverse=True)[:keep_count]
+
+    def _truncate_to_target(self, current: str, target_tokens: int) -> str:
+        """Recorta por caracteres al final sin partir una palabra.
+
+        Args:
+            current: Texto actual que excede el objetivo.
+            target_tokens: Tokens objetivo.
+
+        Returns:
+            Texto truncado con ``...`` si excede ``max_chars``.
+        """
+        max_chars = int(target_tokens * CHARS_PER_TOKEN)
+        if len(current) <= max_chars:
+            return current
+        truncated = current[:max_chars]
+        last_space = truncated.rfind(" ")
+        if last_space > max_chars * 0.8:
+            truncated = truncated[:last_space]
+        return truncated + "..."

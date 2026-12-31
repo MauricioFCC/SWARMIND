@@ -280,12 +280,33 @@ class EvalReport:
     results: list[EvalResult] = field(default_factory=list)
     recommendations: list[str] = field(default_factory=list)
 
+    @staticmethod
+    def _aggregate_stats(
+        results: list[EvalResult], elapsed: float,
+        latency_per_result: list[float] | None,
+    ) -> tuple[int, int, int, float, float]:
+        """Calcula totales, tasa de exito y latencia promedio.
+
+        Args:
+            results: Resultados individuales de evaluacion.
+            elapsed: Tiempo total de ejecucion en segundos.
+            latency_per_result: Latencia individual por resultado (opcional).
+
+        Returns:
+            Tupla (total, passed, failed, pass_rate, avg_lat).
+        """
+        total = len(results)
+        passed = sum(1 for r in results if r.passed)
+        failed = total - passed
+        pass_rate = passed / total if total > 0 else 0.0
+        avg_lat = elapsed / total if total > 0 and latency_per_result is None else 0.0
+        if latency_per_result:
+            avg_lat = mean(latency_per_result) if latency_per_result else 0.0
+        return total, passed, failed, pass_rate, avg_lat
+
     @classmethod
     def from_results(
-        cls,
-        suite_name: str,
-        results: list[EvalResult],
-        elapsed: float,
+        cls, suite_name: str, results: list[EvalResult], elapsed: float,
         latency_per_result: list[float] | None = None,
     ) -> EvalReport:
         """Construye un EvalReport a partir de la lista de resultados y tiempo transcurrido.
@@ -301,26 +322,14 @@ class EvalReport:
         """
         from .recommend import _generate_recommendations
 
-        total = len(results)
-        passed = sum(1 for r in results if r.passed)
-        failed = total - passed
-        pass_rate = passed / total if total > 0 else 0.0
-
-        avg_lat = elapsed / total if total > 0 and latency_per_result is None else 0.0
-        if latency_per_result:
-            avg_lat = mean(latency_per_result) if latency_per_result else 0.0
-
+        total, passed, failed, pass_rate, avg_lat = cls._aggregate_stats(
+            results, elapsed, latency_per_result
+        )
         recommendations = _generate_recommendations(results)
-
         return cls(
-            suite_name=suite_name,
-            total=total,
-            passed=passed,
-            failed=failed,
-            pass_rate=round(pass_rate, 4),
-            avg_latency=round(avg_lat, 6),
-            results=results,
-            recommendations=recommendations,
+            suite_name=suite_name, total=total, passed=passed, failed=failed,
+            pass_rate=round(pass_rate, 4), avg_latency=round(avg_lat, 6),
+            results=results, recommendations=recommendations,
         )
 
 

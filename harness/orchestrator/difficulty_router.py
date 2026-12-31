@@ -14,214 +14,41 @@ Heurísticas de clasificación:
   5. Presencia de ambigüedad o requisitos implícitos
 """
 
+
 from __future__ import annotations
 
 import logging
-import os
+import os  # noqa: F401
 import re
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum  # noqa: F401
+from typing import Any
+
+from harness.orchestrator.difficulty_router_types import (  # noqa: F401
+    _COMPLEXITY_TO_AGENTS,
+    AMBIGUITY_PATTERNS,
+    COMPLEX_SCORE_MAX,
+    DOMAIN_KEYWORDS,
+    ENV_MAX_FANOUT,
+    HIGH_COMPLEXITY_KEYWORDS,
+    LONG_TEXT_THRESHOLD_CHARS,
+    LOW_COMPLEXITY_KEYWORDS,
+    MAX_FANOUT_DEFAULT,
+    MAX_FANOUT_XLARGE,
+    MEDIUM_TEXT_THRESHOLD_CHARS,
+    MODERATE_SCORE_MAX,
+    SHORT_TEXT_THRESHOLD_CHARS,
+    SIMPLE_SCORE_MAX,
+    TECH_VERBS,
+    TRIVIAL_SCORE_MAX,
+    ComplexityLevel,
+    PipelineType,
+    ScaleDecider,
+    resolve_max_fanout,
+)
 
 logger = logging.getLogger(__name__)
 
-# Umbrales de score (exclusivos) que separan los niveles de complejidad.
-TRIVIAL_SCORE_MAX = 0.1
-SIMPLE_SCORE_MAX = 0.25
-MODERATE_SCORE_MAX = 0.45
-COMPLEX_SCORE_MAX = 0.7
-
-# Umbrales de longitud del mensaje (chars, exclusivos) que graduan la
-# contribucion de tamano al score (MAG: sin literales en las comparaciones).
-SHORT_TEXT_THRESHOLD_CHARS = 200
-MEDIUM_TEXT_THRESHOLD_CHARS = 500
-LONG_TEXT_THRESHOLD_CHARS = 1000
-
-
-# ---------------------------------------------------------------------------
-# Enums
-# ---------------------------------------------------------------------------
-
-class ComplexityLevel(str, Enum):
-    """Nivel de complejidad de una tarea."""
-    TRIVIAL = "trivial"        # 1 step, 1 agent, respuesta directa
-    SIMPLE = "simple"          # 1-2 subtasks, 1-2 agents
-    MODERATE = "moderate"      # 2-3 subtasks, 2-3 agents, 1-2 niveles
-    COMPLEX = "complex"        # 3-5 subtasks, 3+ agents, 2-3 niveles
-    VERY_COMPLEX = "very_complex"  # 5+ subtasks, 4+ agents, 3+ niveles
-
-
-class PipelineType(str, Enum):
-    """Tipo de pipeline a ejecutar."""
-    SHALLOW = "shallow"     # Directo: detect agent → execute → return
-    STANDARD = "standard"   # Plan → execute 1-2 levels → return
-    DEEP = "deep"           # Plan → execute multi-level → iterate → consolidate
-
-
-# ---------------------------------------------------------------------------
-# Fan-out cap (FR-C3, ADR-0103/WS-C)
-# ---------------------------------------------------------------------------
-#
-# RSV/EDV — por que cap 5 (no 11):
-#   - Ringelmann (efecto social): el rendimiento cae al crecer el grupo; 2
-#     agentes DIVERSOS superan a 16 homogeneos (la diversidad, no el volumen,
-#     es lo que aporta).
-#   - "Capability ceiling": el fan-out rinde +45% sobre el baseline single-agent
-#     y luego satura; por encima de ~5 agentes el retorno marginal se anula y
-#     el ruido no estructurado amplifica errores.
-#   (arXiv:2512.08296 — scaling; arXiv:2602.07787 — amplificacion de ruido).
-# El escalado XLarge (11) queda disponible SOLO si el operador lo habilita via
-# ``SWARMIND_MAX_FANOUT``. Default: 5.
-
-#: Fan-out maximo por defecto (agentes concurrentes) — cap de seguridad.
-MAX_FANOUT_DEFAULT = 5
-#: Escalado XLarge historico (3-11), tras override explicito del operador.
-MAX_FANOUT_XLARGE = 11
-#: Env que sobreescribe el cap de fan-out (entero >= 1).
-ENV_MAX_FANOUT = "SWARMIND_MAX_FANOUT"
-
-#: Agentes deseados por nivel de complejidad (antes de aplicar el cap).
-_COMPLEXITY_TO_AGENTS: dict[ComplexityLevel, int] = {
-    ComplexityLevel.TRIVIAL: 1,
-    ComplexityLevel.SIMPLE: 2,
-    ComplexityLevel.MODERATE: 3,
-    ComplexityLevel.COMPLEX: 5,
-    ComplexityLevel.VERY_COMPLEX: MAX_FANOUT_XLARGE,
-}
-
-
-def resolve_max_fanout(default: int = MAX_FANOUT_DEFAULT) -> int:
-    """Resuelve el cap de fan-out desde ``SWARMIND_MAX_FANOUT`` o el default.
-
-    Args:
-        default: Valor a usar si la env no existe, no es entero o es ``< 1``.
-
-    Returns:
-        Entero ``>= 1``. Nunca lanza: ante env invalido retorna ``default``.
-    """
-    raw = os.getenv(ENV_MAX_FANOUT, "")
-    if not raw or not raw.strip():
-        return default
-    try:
-        value = int(raw.strip())
-    except (TypeError, ValueError) as exc:
-        logger.warning(
-            "difficulty_router: WHAT: %s='%s' invalido: %s. "
-            "WHY: debe ser un entero >= 1. WHERE: resolve_max_fanout",
-            ENV_MAX_FANOUT,
-            raw,
-            exc,
-        )
-        return default
-    if value < 1:
-        logger.warning(
-            "difficulty_router: WHAT: %s=%d < 1. "
-            "WHY: un fan-out no puede ser cero/negativo. WHERE: resolve_max_fanout",
-            ENV_MAX_FANOUT,
-            value,
-        )
-        return default
-    return value
-
-
-class ScaleDecider:
-    """Decide el tamano del swarm (fan-out) capado por ``MAX_FANOUT_DEFAULT``.
-
-    Traduce ``ComplexityLevel`` a un numero de agentes deseados (1..11) y lo
-    limita al cap efectivo (env ``SWARMIND_MAX_FANOUT`` o 5). Nunca devuelve
-    mas agentes que el cap.
-
-    Uso:
-        ScaleDecider().decide(ComplexityLevel.VERY_COMPLEX)  # -> 5 (cap default)
-    """
-
-    def __init__(self, max_fanout: int | None = None) -> None:
-        """Inicializa el decider.
-
-        Args:
-            max_fanout: Cap explicito; si es ``None`` usa
-                :func:`resolve_max_fanout` (env ``SWARMIND_MAX_FANOUT`` o
-                ``MAX_FANOUT_DEFAULT``).
-        """
-        self._max_fanout = (
-            max_fanout if max_fanout is not None else resolve_max_fanout()
-        )
-
-    @property
-    def max_fanout(self) -> int:
-        """Cap efectivo de agentes concurrentes."""
-        return self._max_fanout
-
-    def decide(self, complexity: ComplexityLevel) -> int:
-        """Numero de agentes para ``complexity``, nunca mayor que el cap.
-
-        Args:
-            complexity: Nivel de complejidad clasificado por ``DifficultyRouter``.
-
-        Returns:
-            Entero en ``[1, max_fanout]`` = ``min(agentes_deseados, cap)``.
-        """
-        desired = _COMPLEXITY_TO_AGENTS.get(complexity, MAX_FANOUT_XLARGE)
-        return min(desired, self._max_fanout)
-
-
-# ---------------------------------------------------------------------------
-# Complexity Features
-# ---------------------------------------------------------------------------
-
-# Palabras que indican alta complejidad
-HIGH_COMPLEXITY_KEYWORDS = {
-    "arquitectura", "architecture", "diseñar", "design",
-    "investigar", "research", "analizar", "analyze",
-    "optimizar", "optimize", "migrar", "migrate",
-    "integrar", "integrate", "refactorizar", "refactor",
-    "arquitectónico", "infraestructura", "infrastructure",
-    "escalar", "scale", "distribuido", "distributed",
-    "microservicio", "microservices", "event driven",
-    "dominio", "domain", "ddd", "hexagonal", "clean architecture",
-}
-
-# Palabras que indican tarea simple
-LOW_COMPLEXITY_KEYWORDS = {
-    "hola", "hello", "hi",
-    "test", "prueba",
-}
-
-# Verbos técnicos que indican acción compleja
-TECH_VERBS = {
-    "implementar", "implement", "desarrollar", "develop",
-    "construir", "build", "crear", "create",
-    "desplegar", "deploy", "configurar", "configure",
-    "automatizar", "automate", "orquestar", "orchestrate",
-}
-
-# Patrones de ambigüedad (tarea mal definida = más compleja)
-AMBIGUITY_PATTERNS = [
-    r'\b(etc|etcétera)\b',
-    r'\.\.\.',
-    r'\by\s+otras\b',
-    r'\band\s+more\b',
-    r'\bentre\s+otras\b',
-    r'\bcomo\s+sea\b',
-    r'\bwhatever\b',
-]
-
-# Dominios detectables
-DOMAIN_KEYWORDS = {
-    "backend": {"api", "rest", "endpoint", "servicio", "service", "server", "database", "db", "sql", "nosql"},
-    "frontend": {"ui", "ux", "frontend", "react", "vue", "angular", "diseño", "componente", "página", "web"},
-    "mobile": {"mobile", "android", "ios", "app", "kotlin", "swift", "flutter", "react native"},
-    "devops": {"devops", "docker", "kubernetes", "ci/cd", "deploy", "infra", "terraform", "ansible"},
-    "data": {"data", "ml", "ai", "modelo", "train", "entrenar", "dataset", "pipeline", "analytics"},
-    "security": {"security", "seguridad", "auth", "oauth", "jwt", "hipaa", "pci", "encrypt"},
-    "trading": {"trading", "quant", "estrategia", "strategy", "broker", "market", "alpha", "portfolio"},
-    "healthtech": {"health", "healthcare", "clinical", "patient", "fhir", "hl7", "hipaa", "ehr"},
-    "retail": {"pos", "retail", "ecommerce", "inventory", "stock", "invoice", "checkout", "payment"},
-}
-
-
-# ---------------------------------------------------------------------------
-# Dataclasses
-# ---------------------------------------------------------------------------
 
 @dataclass
 class ComplexityFeatures:
@@ -254,43 +81,37 @@ class ComplexityFeatures:
           - Code blocks: +0.15
           - Low complexity keywords: -0.1 c/u
         """
-        s = 0.0
-
-        # Length
-        if self.length_chars > LONG_TEXT_THRESHOLD_CHARS:
-            s += 0.3
-        elif self.length_chars > MEDIUM_TEXT_THRESHOLD_CHARS:
-            s += 0.2
-        elif self.length_chars > SHORT_TEXT_THRESHOLD_CHARS:
-            s += 0.1
-
-        # High complexity keywords
+        s = self._length_score()
         s += min(self.high_complexity_matches * 0.15, 0.4)
-
-        # Tech verbs
         s += min(self.tech_verb_count * 0.1, 0.3)
-
-        # Ambiguity
         s += self.ambiguity_count * 0.1
-
-        # Domains
-        if self.domain_count >= 3:
-            s += 0.3
-        elif self.domain_count >= 2:
-            s += 0.15
-
-        # Structure
+        s += self._domain_score()
         if self.has_bullet_points:
             s += 0.1
         if self.has_code_blocks:
             s += 0.15
-
-        # Low complexity (discount)
         s -= min(self.low_complexity_matches * 0.1, 0.3)
-
         return max(0.0, min(1.0, s))
 
-    def to_dict(self) -> dict:
+    def _length_score(self) -> float:
+        """Contribucion al score por longitud del mensaje."""
+        if self.length_chars > LONG_TEXT_THRESHOLD_CHARS:
+            return 0.3
+        if self.length_chars > MEDIUM_TEXT_THRESHOLD_CHARS:
+            return 0.2
+        if self.length_chars > SHORT_TEXT_THRESHOLD_CHARS:
+            return 0.1
+        return 0.0
+
+    def _domain_score(self) -> float:
+        """Contribucion al score por cantidad de dominios detectados."""
+        if self.domain_count >= 3:
+            return 0.3
+        if self.domain_count >= 2:
+            return 0.15
+        return 0.0
+
+    def to_dict(self) -> dict[str, Any]:
         return {
             "length_chars": self.length_chars,
             "word_count": self.word_count,
@@ -305,10 +126,6 @@ class ComplexityFeatures:
             "score": round(self.score(), 3),
         }
 
-
-# ---------------------------------------------------------------------------
-# DifficultyRouter
-# ---------------------------------------------------------------------------
 
 class DifficultyRouter:
     """
@@ -388,7 +205,7 @@ class DifficultyRouter:
         decision = self.route(message)
         return (decider or ScaleDecider()).decide(decision.complexity)
 
-    def route_slm(self, message: str, task_type: str = "classification") -> dict:
+    def route_slm(self, message: str, task_type: str = "classification") -> dict[str, Any]:
         """Recomienda la ruta de ejecución SLM-first (ADR-0034).
 
         Punto de integración con SlmRouter: para tareas de baja complejidad
@@ -441,49 +258,25 @@ class DifficultyRouter:
 
         msg_lower = message.lower()
         words = msg_lower.split()
-
         features = ComplexityFeatures(
             length_chars=len(message),
             word_count=len(words),
         )
-
-        # High complexity keywords
-        features.high_complexity_matches = sum(
-            1 for kw in HIGH_COMPLEXITY_KEYWORDS if kw in msg_lower
+        features.high_complexity_matches = _count_matches(
+            HIGH_COMPLEXITY_KEYWORDS, msg_lower
         )
-
-        # Low complexity keywords
-        features.low_complexity_matches = sum(
-            1 for kw in LOW_COMPLEXITY_KEYWORDS if kw in msg_lower
+        features.low_complexity_matches = _count_matches(
+            LOW_COMPLEXITY_KEYWORDS, msg_lower
         )
-
-        # Tech verbs
-        features.tech_verb_count = sum(
-            1 for v in TECH_VERBS if v in msg_lower
-        )
-
-        # Ambiguity patterns
+        features.tech_verb_count = _count_matches(TECH_VERBS, msg_lower)
         features.ambiguity_count = sum(
             1 for p in AMBIGUITY_PATTERNS if re.search(p, msg_lower)
         )
-
-        # Domains
-        features.domains_found = []
-        for domain, keywords in DOMAIN_KEYWORDS.items():
-            if any(kw in msg_lower for kw in keywords):
-                features.domains_found.append(domain)
+        features.domains_found = _matched_domains(msg_lower)
         features.domain_count = len(features.domains_found)
-
-        # Structure
-        features.has_bullet_points = bool(
-            re.search(r'(^|\n)\s*[*-]\s', message)
-        )
-        features.has_code_blocks = bool(
-            re.search(r'```|`[^`]+`', message)
-        )
-
+        features.has_bullet_points = bool(re.search(r'(^|\n)\s*[*-]\s', message))
+        features.has_code_blocks = bool(re.search(r'```|`[^`]+`', message))
         features.estimated_subtasks = self._estimate_subtasks(features)
-
         return features
 
     def _estimate_subtasks(self, features: ComplexityFeatures) -> int:
@@ -547,10 +340,6 @@ class DifficultyRouter:
         return {msg: self.route(msg) for msg in messages}
 
 
-# ---------------------------------------------------------------------------
-# RoutingDecision
-# ---------------------------------------------------------------------------
-
 @dataclass
 class RoutingDecision:
     """Decisión completa de ruteo para una tarea."""
@@ -568,7 +357,7 @@ class RoutingDecision:
     def is_shallow(self) -> bool:
         return self.pipeline == PipelineType.SHALLOW
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "message": self.message[:100],
             "complexity": self.complexity.value,
@@ -585,3 +374,32 @@ class RoutingDecision:
             f"score={self.score:.2f}, "
             f"domains={self.features.domains_found})"
         )
+
+
+def _count_matches(keywords: set[str], msg_lower: str) -> int:
+    """Cuenta keywords presentes en el mensaje en minusculas.
+
+    Args:
+        keywords: Coleccion de keywords.
+        msg_lower: Mensaje normalizado.
+
+    Returns:
+        Numero de keywords contenidas en el mensaje.
+    """
+    return sum(1 for kw in keywords if kw in msg_lower)
+
+
+def _matched_domains(msg_lower: str) -> list[str]:
+    """Lista dominios con alguna keyword presente en el mensaje.
+
+    Args:
+        msg_lower: Mensaje normalizado.
+
+    Returns:
+        Dominios detectados en orden de DOMAIN_KEYWORDS.
+    """
+    return [
+        domain
+        for domain, keywords in DOMAIN_KEYWORDS.items()
+        if any(kw in msg_lower for kw in keywords)
+    ]

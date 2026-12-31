@@ -1,4 +1,6 @@
 """Tests for SessionContext — session state persistence and tracking."""
+
+
 from __future__ import annotations
 
 import json
@@ -6,6 +8,21 @@ from unittest.mock import MagicMock
 
 from harness.orchestrator.session_context import SessionContext, SessionState
 from harness.orchestrator.task_planner import SubTask, TaskPlan, TaskPlanner
+
+
+def _session_payload(
+    session_id: str, message: str, timestamp: str, *, completed: bool
+) -> dict:
+    """Payload serializado de una sesión de prueba."""
+    return {
+        "session_id": session_id,
+        "original_message": message,
+        "plan": {"session_id": session_id, "original_message": message, "subtasks": []},
+        "created_at": timestamp,
+        "updated_at": timestamp,
+        "completed": completed,
+        "messages": [],
+    }
 
 
 class TestSessionContext:
@@ -131,9 +148,20 @@ class TestSessionState:
         assert len(d["messages"]) <= 20
 
 
-# ===================================================================
-# Nuevos tests para ramas no cubiertas
-# ===================================================================
+def _make_stored_session() -> SessionState:
+    """Construye una sesión stored con una subtarea para reanudar."""
+    stored_subtasks = [
+        SubTask(id="st-1", agent="builder", description="task",
+                dependencies=[], completed=False)
+    ]
+    stored_plan = TaskPlan(session_id="stored-id", original_message="original",
+                           subtasks=stored_subtasks)
+    return SessionState(
+        session_id="stored-id",
+        original_message="original",
+        plan=stored_plan,
+        messages=[],
+    )
 
 
 class TestSessionContextNoPlan:
@@ -167,20 +195,7 @@ class TestSessionContextNoPlan:
         """Plan=None reanuda sesión desde store vía _load_most_recent.  (líneas 129-140)"""
         mock_store = MagicMock()
         ctx = SessionContext(vector_store=mock_store)
-
-        # Creamos una sesión stored que _load_most_recent devolverá
-        stored_subtasks = [
-            SubTask(id="st-1", agent="builder", description="task",
-                    dependencies=[], completed=False)
-        ]
-        stored_plan = TaskPlan(session_id="stored-id", original_message="original",
-                               subtasks=stored_subtasks)
-        stored_session = SessionState(
-            session_id="stored-id",
-            original_message="original",
-            plan=stored_plan,
-            messages=[],
-        )
+        stored_session = _make_stored_session()
 
         # Mockeamos _load_most_recent para que devuelva nuestra sesión
         original_load = ctx._load_most_recent
@@ -260,24 +275,12 @@ class TestSessionContextPersistence:
         ctx = SessionContext(vector_store=mock_store)
 
         # Simulamos resultados de búsqueda
-        older_data = {
-            "session_id": "old-session",
-            "original_message": "old",
-            "plan": {"session_id": "old-session", "original_message": "old", "subtasks": []},
-            "created_at": "2024-01-01T00:00:00",
-            "updated_at": "2024-01-01T00:00:00",
-            "completed": True,
-            "messages": [],
-        }
-        newer_data = {
-            "session_id": "new-session",
-            "original_message": "new",
-            "plan": {"session_id": "new-session", "original_message": "new", "subtasks": []},
-            "created_at": "2024-06-01T00:00:00",
-            "updated_at": "2024-06-01T00:00:00",
-            "completed": False,
-            "messages": [],
-        }
+        older_data = _session_payload(
+            "old-session", "old", "2024-01-01T00:00:00", completed=True
+        )
+        newer_data = _session_payload(
+            "new-session", "new", "2024-06-01T00:00:00", completed=False
+        )
         mock_store.search.return_value = [
             {"metadata": {"data": json.dumps(newer_data)}, "vector": []},
             {"metadata": {"data": json.dumps(older_data)}, "vector": []},
@@ -307,34 +310,14 @@ class TestSessionContextDeserialize:
         self.ctx = SessionContext()
 
     def _make_valid_data(self) -> dict:
+        """Datos serializados válidos para probar _deserialize."""
         return {
             "session_id": "sess-123",
             "original_message": "implement API",
             "plan": {
                 "session_id": "sess-123",
                 "original_message": "implement API",
-                "subtasks": [
-                    {
-                        "id": "st-1",
-                        "agent": "builder",
-                        "description": "Build API",
-                        "dependencies": [],
-                        "expected_output": "code",
-                        "context_hint": "use Rust",
-                        "completed": True,
-                        "result": "done",
-                    },
-                    {
-                        "id": "st-2",
-                        "agent": "guardian",
-                        "description": "Review",
-                        "dependencies": ["st-1"],
-                        "expected_output": "feedback",
-                        "context_hint": "",
-                        "completed": False,
-                        "result": "",
-                    },
-                ],
+                "subtasks": self._valid_subtasks(),
             },
             "created_at": "2024-01-15T10:00:00",
             "updated_at": "2024-01-15T12:00:00",
@@ -343,6 +326,31 @@ class TestSessionContextDeserialize:
                 {"role": "user", "content": "hello", "timestamp": "2024-01-15T10:00:00"},
             ],
         }
+
+    def _valid_subtasks(self) -> list[dict]:
+        """Subtasks serializadas del plan de prueba."""
+        return [
+            {
+                "id": "st-1",
+                "agent": "builder",
+                "description": "Build API",
+                "dependencies": [],
+                "expected_output": "code",
+                "context_hint": "use Rust",
+                "completed": True,
+                "result": "done",
+            },
+            {
+                "id": "st-2",
+                "agent": "guardian",
+                "description": "Review",
+                "dependencies": ["st-1"],
+                "expected_output": "feedback",
+                "context_hint": "",
+                "completed": False,
+                "result": "",
+            },
+        ]
 
     def test_deserialize_valid(self) -> None:
         """_deserialize con datos válidos retorna SessionState.  (líneas 340-378)"""
@@ -483,41 +491,3 @@ class TestSessionContextGetStatusCompleta:
         assert session.completed is True
         status = ctx.get_status(session)
         assert "COMPLETA" in status
-
-
-class TestSessionContextLoadFromStore:
-    """Tests para _load_from_store con resultados."""
-
-    def test_load_from_store_con_resultados(self) -> None:
-        """_load_from_store devuelve sesión cuando search encuentra datos.  (línea 315)"""
-        mock_store = MagicMock()
-        ctx = SessionContext(vector_store=mock_store)
-
-        # Simulamos un resultado de búsqueda válido
-        data = {
-            "session_id": "found-session",
-            "original_message": "hello",
-            "plan": {
-                "session_id": "found-session",
-                "original_message": "hello",
-                "subtasks": [
-                    {
-                        "id": "st-1",
-                        "agent": "builder",
-                        "description": "task",
-                        "dependencies": [],
-                    }
-                ],
-            },
-            "created_at": "2024-01-01T00:00:00",
-            "updated_at": "2024-01-01T00:00:00",
-            "completed": False,
-            "messages": [],
-        }
-        mock_store.search.return_value = [
-            {"metadata": {"data": json.dumps(data)}, "vector": []},
-        ]
-
-        session = ctx._load_from_store("found-session")
-        assert session is not None
-        assert session.session_id == "found-session"

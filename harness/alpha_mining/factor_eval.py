@@ -121,12 +121,47 @@ def evaluate_values(
     """
     values = np.asarray(values, dtype=float)
     forward = np.asarray(forward, dtype=float)
+    _validate_shapes(values, forward)
+    ics, rank_ics = _row_correlations(values, forward)
+    return _build_metrics(ics, rank_ics, values, forward)
+
+
+def _validate_shapes(
+    values: NDArray[np.float64], forward: NDArray[np.float64]
+) -> None:
+    """Valida que valores y retornos forward tengan la misma forma.
+
+    Args:
+        values: Valores del factor (T, N).
+        forward: Retornos forward (T, N).
+
+    Raises:
+        ValueError: Si las formas no coinciden.
+    """
     if values.shape != forward.shape:
         raise ValueError(
             f"WHAT: values {values.shape} != forward {forward.shape}. "
             "WHY: se correlacionan celda a celda. WHERE: evaluate_values."
         )
-    ics, rank_ics = _row_correlations(values, forward)
+
+
+def _build_metrics(
+    ics: list[float],
+    rank_ics: list[float],
+    values: NDArray[np.float64],
+    forward: NDArray[np.float64],
+) -> FactorMetrics:
+    """Construye las metricas crudas desde las correlaciones por fila.
+
+    Args:
+        ics: IC de Pearson por fila valida.
+        rank_ics: RankIC por fila valida.
+        values: Valores del factor (T, N).
+        forward: Retornos forward (T, N).
+
+    Returns:
+        Metricas del factor (todas finitas; 0.0 si no hay filas validas).
+    """
     n_obs = int((np.isfinite(values) & np.isfinite(forward)).sum())
     nan_rate = float(np.isnan(values).mean()) if values.size else 1.0
     ic = float(np.mean(ics)) if ics else 0.0
@@ -166,6 +201,20 @@ def decide(
     Returns:
         Veredicto inmutable con razones legibles (vacio si acepta).
     """
+    reasons = _rejection_reasons(metrics, min_abs_ic, p_value_max, min_obs, nan_rate_max)
+    accepted = not reasons
+    score = _composite_score(metrics) if accepted else 0.0
+    return EvalVerdict(accepted=accepted, score=score, metrics=metrics, reasons=tuple(reasons))
+
+
+def _rejection_reasons(
+    metrics: FactorMetrics,
+    min_abs_ic: float,
+    p_value_max: float,
+    min_obs: int,
+    nan_rate_max: float,
+) -> list[str]:
+    """Lista todas las violaciones de umbrales del eval agent."""
     reasons: list[str] = []
     if metrics.n_obs < min_obs:
         reasons.append(f"observaciones {metrics.n_obs} < minimas {min_obs}")
@@ -177,13 +226,7 @@ def decide(
         reasons.append(f"p-value {metrics.p_value:.3f} >= maximo {p_value_max:.2f}")
     if metrics.nan_rate > nan_rate_max:
         reasons.append(f"nan_rate {metrics.nan_rate:.2f} > maximo {nan_rate_max:.2f}")
-    accepted = not reasons
-    return EvalVerdict(
-        accepted=accepted,
-        score=_composite_score(metrics) if accepted else 0.0,
-        metrics=metrics,
-        reasons=tuple(reasons),
-    )
+    return reasons
 
 
 def evaluate_factor(
@@ -212,6 +255,28 @@ def evaluate_factor(
     """
     values = evaluate(expr, panel)
     metrics = evaluate_values(values, forward_returns(panel, horizon))
+    return _decide_with(metrics, min_abs_ic, p_value_max, min_obs, nan_rate_max)
+
+
+def _decide_with(
+    metrics: FactorMetrics,
+    min_abs_ic: float,
+    p_value_max: float,
+    min_obs: int,
+    nan_rate_max: float,
+) -> EvalVerdict:
+    """Invoca ``decide`` con los umbrales configurados del pipeline.
+
+    Args:
+        metrics: Metricas crutas.
+        min_abs_ic: Umbral de |RankIC|.
+        p_value_max: Umbral de significancia.
+        min_obs: Observaciones minimas.
+        nan_rate_max: Fraccion maxima de NaN.
+
+    Returns:
+        Veredicto del eval agent.
+    """
     return decide(
         metrics,
         min_abs_ic=min_abs_ic,

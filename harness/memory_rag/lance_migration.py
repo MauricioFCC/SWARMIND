@@ -20,45 +20,44 @@ from typing import Any
 # Recursive schema inference
 # ---------------------------------------------------------------------------
 
-def _infer_schema_recursive(metadata: dict[str, Any], prefix: str = "") -> dict[str, str]:
-    """
-    Infiere schema LanceDB recursivamente desde un dict de metadata.
-    
-    Reemplaza el approach anterior de if/elif anidados para cada colección.
-    Recorre el dict recursivamente determinando tipos Python → tipos LanceDB.
-    
+def _infer_value_type(value: Any) -> str:
+    """Infiere el tipo LanceDB de un valor escalar o coleccion.
+
     Args:
-        metadata: Dict con datos de ejemplo para inferir tipos
-        prefix: Prefijo para keys anidadas (usado en recursión)
-    
+        value: Valor Python a clasificar.
+
     Returns:
-        Dict[str, str] con field_name → type_string
+        Nombre del tipo LanceDB (``boolean``, ``int64``, ``float64`` o
+        ``string``).
+    """
+    if isinstance(value, list):
+        return "string"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "int64"
+    if isinstance(value, float):
+        return "float64"
+    return "string"
+
+
+def _infer_schema_recursive(metadata: dict[str, Any], prefix: str = "") -> dict[str, str]:
+    """Infiere schema LanceDB recursivamente desde un dict de metadata.
+
+    Args:
+        metadata: Dict con datos de ejemplo para inferir tipos.
+        prefix: Prefijo para keys anidadas (usado en recursion).
+
+    Returns:
+        Dict ``field_name -> type_string``.
     """
     schema: dict[str, str] = {}
-
     for key, value in metadata.items():
         full_key = f"{prefix}.{key}" if prefix else key
-
         if isinstance(value, dict):
-            # RECURSIVO: explorar sub-dicts
             schema.update(_infer_schema_recursive(value, full_key))
-        elif isinstance(value, list):
-            if value and isinstance(value[0], dict):
-                # Lista de dicts → JSON string
-                schema[full_key] = "string"
-            elif value and isinstance(value[0], (int, float)):
-                schema[full_key] = "string"  # JSON-encoded list
-            else:
-                schema[full_key] = "string"  # JSON-encoded list
-        elif isinstance(value, bool):
-            schema[full_key] = "boolean"
-        elif isinstance(value, int):
-            schema[full_key] = "int64"
-        elif isinstance(value, float):
-            schema[full_key] = "float64"
         else:
-            schema[full_key] = "string"
-
+            schema[full_key] = _infer_value_type(value)
     return schema
 
 

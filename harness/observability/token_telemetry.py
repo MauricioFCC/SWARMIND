@@ -28,6 +28,7 @@ import threading
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger("harness.observability.token_telemetry")
 
@@ -93,19 +94,7 @@ class TokenTelemetry:
             ValueError: Si ``role`` esta vacio o algun conteo es negativo
                 (WHAT+WHY+WHERE).
         """
-        if not role or not role.strip():
-            raise ValueError(
-                "WHAT: rol vacio en record_usage. "
-                "WHY: sin rol no se puede atribuir el uso de tokens. "
-                "WHERE: TokenTelemetry.record_usage"
-            )
-        for name, value in (("cached", cached), ("input", input), ("output", output)):
-            if value < 0:
-                raise ValueError(
-                    f"WHAT: {name}={value} es negativo en record_usage. "
-                    "WHY: los conteos de tokens no pueden ser negativos. "
-                    "WHERE: TokenTelemetry.record_usage"
-                )
+        _validate_usage(role, cached, input, output)
         record = UsageRecord(
             role=role.strip(),
             cached_tokens=cached,
@@ -218,39 +207,11 @@ class TokenTelemetry:
             Instancia con los registros reconstruidos, o None ante
             ``OSError``/JSON invalido (se emite warning).
         """
-        try:
-            raw = Path(path).read_text(encoding="utf-8")
-        except OSError as exc:
-            logger.warning(
-                "WHAT: no se pudo leer telemetria de %s. "
-                "WHY: %s. WHERE: TokenTelemetry.from_json",
-                path,
-                exc,
-            )
+        payload = _load_telemetry_payload(path)
+        if payload is _UNSET:
             return None
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            logger.warning(
-                "WHAT: JSON invalido en %s. "
-                "WHY: %s. WHERE: TokenTelemetry.from_json",
-                path,
-                exc,
-            )
-            return None
-
         instance = cls()
-        records = [
-            UsageRecord(
-                role=str(item.get("role", "")),
-                cached_tokens=int(item.get("cached_tokens", 0)),
-                input_tokens=int(item.get("input_tokens", 0)),
-                output_tokens=int(item.get("output_tokens", 0)),
-                timestamp=str(item.get("timestamp", "")),
-            )
-            for item in payload.get("records", [])
-            if isinstance(item, dict)
-        ]
+        records = _usage_records_from_payload(payload)
         with instance._lock:
             instance._records = records
         return instance
@@ -324,6 +285,89 @@ class TelemetryGate:
             )
             return False, message
         return True, f"cache-hit OK: hit_rate {rate:.2f} >= {self._threshold:.2f}"
+
+
+def _validate_usage(role: str, cached: int, input: int, output: int) -> None:
+    """Valida el rol y los conteos de un uso de tokens.
+
+    Args:
+        role: Rol/agente (no vacio).
+        cached: Tokens servidos desde cache (>= 0).
+        input: Tokens de entrada no cacheados (>= 0).
+        output: Tokens de salida (>= 0).
+
+    Raises:
+        ValueError: Si ``role`` esta vacio o algun conteo es negativo.
+    """
+    if not role or not role.strip():
+        raise ValueError(
+            "WHAT: rol vacio en record_usage. "
+            "WHY: sin rol no se puede atribuir el uso de tokens. "
+            "WHERE: TokenTelemetry.record_usage"
+        )
+    for name, value in (("cached", cached), ("input", input), ("output", output)):
+        if value < 0:
+            raise ValueError(
+                f"WHAT: {name}={value} es negativo en record_usage. "
+                "WHY: los conteos de tokens no pueden ser negativos. "
+                "WHERE: TokenTelemetry.record_usage"
+            )
+
+
+_UNSET = object()
+
+
+def _load_telemetry_payload(path: Path) -> Any:
+    """Lee y decodifica el JSON de telemetria (best-effort).
+
+    Args:
+        path: Ruta del archivo a leer.
+
+    Returns:
+        Payload JSON decodificado, o el centinela ``_UNSET`` si fallo.
+    """
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.warning(
+            "WHAT: no se pudo leer telemetria de %s. "
+            "WHY: %s. WHERE: TokenTelemetry.from_json",
+            path,
+            exc,
+        )
+        return _UNSET
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        logger.warning(
+            "WHAT: JSON invalido en %s. "
+            "WHY: %s. WHERE: TokenTelemetry.from_json",
+            path,
+            exc,
+        )
+        return _UNSET
+
+
+def _usage_records_from_payload(payload: Any) -> list[UsageRecord]:
+    """Reconstruye registros ``UsageRecord`` desde el payload JSON.
+
+    Args:
+        payload: Dict cargado desde JSON con clave ``records``.
+
+    Returns:
+        Lista de ``UsageRecord`` para cada item dict valido.
+    """
+    return [
+        UsageRecord(
+            role=str(item.get("role", "")),
+            cached_tokens=int(item.get("cached_tokens", 0)),
+            input_tokens=int(item.get("input_tokens", 0)),
+            output_tokens=int(item.get("output_tokens", 0)),
+            timestamp=str(item.get("timestamp", "")),
+        )
+        for item in payload.get("records", [])
+        if isinstance(item, dict)
+    ]
 
 
 def _empty_bucket() -> dict[str, int]:

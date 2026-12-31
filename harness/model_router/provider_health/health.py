@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 import time
+from typing import Any
 
 from harness.model_router.multi_provider_types import (
     ProviderHealth,
@@ -61,67 +62,106 @@ def _check_single_provider(self, name: str) -> bool:
     Returns:
         True si el proveedor esta disponible.
     """
+    config = _lookup_provider_config(self, name)
+    if config is None:
+        return False
+    start = time.perf_counter()
+    available = _probe_availability(config)
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    _apply_health_result(self, name, available, elapsed_ms)
+    return available
+
+
+def _lookup_provider_config(self: Any, name: str) -> Any:
+    """Devuelve la config del proveedor o None si no está registrado.
+
+    Args:
+        self: Instancia de MultiAPIProvider.
+        name: Nombre del proveedor.
+
+    Returns:
+        ProviderConfig registrado o None.
+    """
     with self._lock:
         entry = self._providers.get(name)
-        if entry is None:
-            logger.warning(
-                "Health check: provider '%s' no registrado. WHERE: _check_single_provider",
-                name,
-            )
-            return False
-        config = entry["config"]
+    if entry is None:
+        logger.warning(
+            "Health check: provider '%s' no registrado. WHERE: _check_single_provider",
+            name,
+        )
+        return None
+    return entry["config"]
 
-    start = time.perf_counter()
-    available = False
+
+def _probe_availability(config: Any) -> bool:
+    """Sondea la disponibilidad del proveedor con una petición liviana.
+
+    Args:
+        config: Configuración del proveedor.
+
+    Returns:
+        True si el proveedor respondió según su protocolo; False si falló.
+    """
     try:
         import requests
 
-        timeout_s = max(5.0, config.timeout_ms / 2000.0)
-
-        base_url = config.base_url.rstrip("/")
-        api_key = os.environ.get(config.api_key_env, "")
-
-        if config.name.lower() == "anthropic":
-            resp = requests.get(
-                f"{base_url}/", timeout=timeout_s,
-                headers={"x-api-key": api_key},
-            )
-            available = resp.status_code < 500
-
-        elif config.name.lower() == "google":
-            resp = requests.get(
-                f"{base_url}/v1/models",
-                timeout=timeout_s,
-                headers={"x-goog-api-key": api_key},
-            )
-            available = resp.status_code == 200
-
-        else:
-            resp = requests.get(
-                f"{base_url}/models",
-                timeout=timeout_s,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-            )
-            available = resp.status_code == 200
-
+        return _probe_http(requests, config)
     except Exception as exc:  # noqa: BLE001
         logger.debug(
             "Health check fail for '%s': %s. WHERE: _check_single_provider",
-            name, exc,
+            config.name, exc,
         )
-        available = False
+        return False
 
-    elapsed_ms = (time.perf_counter() - start) * 1000
 
+def _probe_http(requests: Any, config: Any) -> bool:
+    """Ejecuta el GET de salud según el tipo de proveedor.
+
+    Args:
+        requests: Módulo requests importado.
+        config: Configuración del proveedor.
+    Returns:
+        True si el status code indica disponibilidad.
+    """
+    timeout_s = max(5.0, config.timeout_ms / 2000.0)
+    base_url = config.base_url.rstrip("/")
+    api_key = os.environ.get(config.api_key_env, "")
+    name = config.name.lower()
+    if name == "anthropic":
+        resp = requests.get(f"{base_url}/", timeout=timeout_s, headers={"x-api-key": api_key})
+        return bool(resp.status_code < 500)
+    if name == "google":
+        resp = requests.get(
+            f"{base_url}/v1/models", timeout=timeout_s,
+            headers={"x-goog-api-key": api_key},
+        )
+        return bool(resp.status_code == 200)
+    resp = requests.get(
+        f"{base_url}/models", timeout=timeout_s,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    )
+    return bool(resp.status_code == 200)
+
+
+def _apply_health_result(
+    self: Any, name: str, available: bool, elapsed_ms: float
+) -> None:
+    """Actualiza el estado de salud tras el sondeo de un proveedor.
+
+    Args:
+        self: Instancia de MultiAPIProvider.
+        name: Nombre del proveedor.
+        available: Resultado del sondeo.
+        elapsed_ms: Latencia del sondeo en milisegundos.
+    """
     with self._lock:
         health = self._health.get(name)
         if health is None:
             health = ProviderHealth()
             self._health[name] = health
-
         health.last_check = time.time()
         health.available = available
         if available:
@@ -136,8 +176,6 @@ def _check_single_provider(self, name: str) -> bool:
                 health.status = ProviderStatus.UNAVAILABLE
             else:
                 health.status = ProviderStatus.DEGRADED
-
-    return available
 
 def _update_percentiles(self, name: str, health: ProviderHealth) -> None:
     """Actualiza los percentiles de latencia para un proveedor.
@@ -170,26 +208,9 @@ def _start_health_checks(self) -> None:
     """
     if self._health_thread is not None and self._health_thread.is_alive():
         return
-
     self._health_stop.clear()
-
-    def _loop() -> None:
-        while not self._health_stop.is_set():
-            try:
-                health_check(self)
-            except Exception as exc:  # noqa: BLE001
-                logger.error(
-                    "Health check background error: %s. "
-                    "WHY: El hilo de health check no debe interrumpirse. "
-                    "WHERE: _loop en _start_health_checks",
-                    exc,
-                )
-            self._health_stop.wait(HEALTH_CHECK_INTERVAL_S)
-
     self._health_thread = threading.Thread(
-        target=_loop,
-        name="mapi-healthcheck",
-        daemon=True,
+        target=_health_loop, args=(self,), name="mapi-healthcheck", daemon=True,
     )
     self._health_thread.start()
     logger.debug(
@@ -197,6 +218,25 @@ def _start_health_checks(self) -> None:
         "WHERE: _start_health_checks",
         HEALTH_CHECK_INTERVAL_S,
     )
+
+
+def _health_loop(owner: Any) -> None:
+    """Loop de health checks periódicos hasta que se señale stop.
+
+    Args:
+        owner: Instancia de MultiAPIProvider dueña del hilo.
+    """
+    while not owner._health_stop.is_set():
+        try:
+            health_check(owner)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "Health check background error: %s. "
+                "WHY: El hilo de health check no debe interrumpirse. "
+                "WHERE: _loop en _start_health_checks",
+                exc,
+            )
+        owner._health_stop.wait(HEALTH_CHECK_INTERVAL_S)
 
 def stop_health_checks(self) -> None:
     """Detiene el hilo de health checks periodicos.

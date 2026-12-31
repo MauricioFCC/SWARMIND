@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from harness.memory_rag.knowledge_graph_temporal import GraphTemporalMixin
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -47,8 +49,40 @@ NODE_TYPES = {
 # Knowledge Graph
 # ---------------------------------------------------------------------------
 
+#: Mapa curado de skill -> agente primario usado por ``seed_from_skills``.
+_SKILL_AGENT = {
+    "alpha-research": "scientist",
+    "architecture": "scientist",
+    "behavioral-economics": "scientist",
+    "business-strategy": "coordinator",
+    "communication": "builder",
+    "creative-design": "builder",
+    "data-science": "scientist",
+    "devops-infra": "builder",
+    "education": "evolve",
+    "ethics": "guardian",
+    "evolve": "evolve",
+    "frontend-uiux": "builder",
+    "healthtech": "builder",
+    "hedgefund": "scientist",
+    "legal-doc": "scientist",
+    "linguistics": "scientist",
+    "math-doc": "scientist",
+    "physical-sciences": "scientist",
+    "pos-retail": "builder",
+    "project-management": "coordinator",
+    "psychology": "scientist",
+    "quant-trading": "scientist",
+    "risk-execution": "guardian",
+    "rust-lang": "builder",
+    "science-doc": "scientist",
+    "security-audit": "guardian",
+    "sociology": "scientist",
+    "sustainability": "scientist",
+}
 
-class KnowledgeGraph:
+
+class KnowledgeGraph(GraphTemporalMixin):
     """
     Grafo de conocimiento local-first para Swarmind.
     
@@ -112,99 +146,90 @@ class KnowledgeGraph:
                 created_at=datetime.now(UTC).isoformat(),
             )
 
-    def connect(
-        self,
-        source: str,
-        target: str,
-        relation: str,
-        weight: float = 1.0,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        """
-        Conectar dos nodos con una relacion.
-        
-        Args:
-            source: Nodo origen.
-            target: Nodo destino.
-            relation: Tipo de relacion (uses, implements, depends, related_to, etc.).
-            weight: Peso de la relacion (0-1).
-            metadata: Metadatos adicionales.
-        """
-        # Auto-crear nodos si no existen
-        if not self._graph.has_node(source):
-            stype = source.split(":")[0] if ":" in source else "concept"
-            self.add_node(source, stype)
-        if not self._graph.has_node(target):
-            ttype = target.split(":")[0] if ":" in target else "concept"
-            self.add_node(target, ttype)
+    def remove_node(self, node_id: str) -> bool:
+        """Elimina un nodo y sus aristas incidentes del grafo.
 
-        self._graph.add_edge(
-            source, target,
-            relation=relation,
-            weight=weight,
-            metadata=metadata or {},
-            created_at=datetime.now(UTC).isoformat(),
+        Args:
+            node_id: Identificador del nodo a eliminar.
+
+        Returns:
+            True si el nodo existia y se elimino; False en caso contrario.
+        """
+        if not self._graph.has_node(node_id):
+            return False
+        self._graph.remove_node(node_id)
+        return True
+
+    def _ensure_node(self, node_id: str) -> None:
+        """Crea el nodo con su tipo derivado del prefijo si no existe."""
+        if not self._graph.has_node(node_id):
+            ntype = node_id.split(":")[0] if ":" in node_id else "concept"
+            self.add_node(node_id, ntype)
+
+    def _neighbor_edges(self, node: str, reverse: bool) -> Any:
+        """Devuelve las aristas del nodo en la direccion pedida."""
+        return (
+            self._graph.in_edges(node, data=True)
+            if reverse
+            else self._graph.out_edges(node, data=True)
         )
 
+    def _query_step(
+        self, current: set[str], seen: set[str], results: list[dict[str, Any]],
+        relation: str | None, node_type: str | None, reverse: bool,
+    ) -> set[str]:
+        """Expande un nivel del grafo y agrega los nodos no vistos."""
+        next_level: set[str] = set()
+        for n in current:
+            for src, dst, data in self._neighbor_edges(n, reverse):
+                if data.get("valid_until"):
+                    continue
+                neighbor = src if reverse else dst
+                if neighbor in seen:
+                    continue
+                seen.add(neighbor)
+                if relation and data.get("relation") != relation:
+                    continue
+                if node_type:
+                    ndata = self._graph.nodes.get(neighbor, {})
+                    if ndata.get("type") != node_type:
+                        continue
+                results.append({
+                    "node": neighbor,
+                    "type": self._graph.nodes.get(neighbor, {}).get("type", "unknown"),
+                    "relation": data.get("relation", "unknown"),
+                    "weight": data.get("weight", 1.0),
+                    "metadata": data.get("metadata", {}),
+                })
+                next_level.add(neighbor)
+        return next_level
+
     def query(
-        self,
-        node: str,
-        relation: str | None = None,
-        node_type: str | None = None,
-        max_depth: int = 1,
-        reverse: bool = False,
+        self, node: str, relation: str | None = None, node_type: str | None = None,
+        max_depth: int = 1, reverse: bool = False,
     ) -> list[dict[str, Any]]:
         """
         Consultar el grafo desde un nodo.
-        
+
         Args:
             node: Nodo de inicio.
             relation: Filtrar por tipo de relacion.
             node_type: Filtrar por tipo de nodo destino.
             max_depth: Profundidad maxima de busqueda (1 = solo vecinos directos).
             reverse: Si True, busca aristas entrantes en vez de salientes.
-            
+
         Returns:
             Lista de nodos encontrados con sus relaciones.
         """
         if not self._graph.has_node(node):
             return []
-
-        results = []
+        results: list[dict[str, Any]] = []
         seen: set[str] = {node}
         current: set[str] = {node}
-
         for _ in range(max_depth):
-            next_level: set[str] = set()
-            for n in current:
-                # Vecinos directos y sus aristas en la dirección pedida.
-                aristas = (
-                    self._graph.in_edges(n, data=True)
-                    if reverse
-                    else self._graph.out_edges(n, data=True)
-                )
-                for src, dst, data in aristas:
-                    neighbor = src if reverse else dst
-                    if neighbor in seen:
-                        continue
-                    seen.add(neighbor)
-                    if relation and data.get("relation") != relation:
-                        continue
-                    if node_type:
-                        ndata = self._graph.nodes.get(neighbor, {})
-                        if ndata.get("type") != node_type:
-                            continue
-                    results.append({
-                        "node": neighbor,
-                        "type": self._graph.nodes.get(neighbor, {}).get("type", "unknown"),
-                        "relation": data.get("relation", "unknown"),
-                        "weight": data.get("weight", 1.0),
-                        "metadata": data.get("metadata", {}),
-                    })
-                    next_level.add(neighbor)
-
-            current = next_level
-
+            current = self._query_step(
+                current, seen, results, relation, node_type, reverse,
+            )
         return results
 
     def neighbors(self, node_id: str, *, reverse: bool = False) -> list[str]:
@@ -219,50 +244,48 @@ class KnowledgeGraph:
         """
         if not self._graph.has_node(node_id):
             return []
-        if reverse:
-            return list(self._graph.predecessors(node_id))
-        return list(self._graph.successors(node_id))
+        vecinos = [
+            src if reverse else dst
+            for src, dst, data in self._neighbor_edges(node_id, reverse)
+            if not data.get("valid_until")
+        ]
+        return list(dict.fromkeys(vecinos))
+
+    def _path_edges(self, path: list[str]) -> list[dict[str, Any]]:
+        """Convierte una ruta de nodos en aristas vigentes con su relacion."""
+        edges = []
+        for i in range(len(path) - 1):
+            relation = self._active_relation(path[i], path[i + 1])
+            if relation is not None:
+                edges.append({
+                    "source": path[i],
+                    "target": path[i + 1],
+                    "relation": relation,
+                })
+        return edges
 
     def find_path(
-        self,
-        source: str,
-        target: str,
-        max_length: int = 5,
+        self, source: str, target: str, max_length: int = 5,
     ) -> list[list[dict[str, Any]]]:
         """
         Encontrar caminos entre dos nodos.
-        
+
         Args:
             source: Nodo origen.
             target: Nodo destino.
             max_length: Longitud maxima del camino.
-            
+
         Returns:
             Lista de caminos, cada camino es una lista de aristas.
         """
         import networkx as nx
-        
         if not self._graph.has_node(source) or not self._graph.has_node(target):
             return []
-
         try:
             paths = nx.all_simple_paths(
-                self._graph, source=source, target=target,
-                cutoff=max_length,
+                self.active_view(), source=source, target=target, cutoff=max_length,
             )
-            result = []
-            for path in paths:
-                edges = []
-                for i in range(len(path) - 1):
-                    edge_data = self._graph.get_edge_data(path[i], path[i + 1])
-                    if edge_data:
-                        edges.append({
-                            "source": path[i],
-                            "target": path[i + 1],
-                            "relation": edge_data[0].get("relation", "unknown"),
-                        })
-                result.append(edges)
-            return result
+            return [self._path_edges(path) for path in paths]
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return []
 
@@ -381,45 +404,12 @@ class KnowledgeGraph:
         Returns:
             Numero de conexiones creadas.
         """
-        # Mapa de skill -> agente primario
-        skill_agent = {
-            "alpha-research": "scientist",
-            "architecture": "scientist",
-            "behavioral-economics": "scientist",
-            "business-strategy": "coordinator",
-            "communication": "builder",
-            "creative-design": "builder",
-            "data-science": "scientist",
-            "devops-infra": "builder",
-            "education": "evolve",
-            "ethics": "guardian",
-            "evolve": "evolve",
-            "frontend-uiux": "builder",
-            "healthtech": "builder",
-            "hedgefund": "scientist",
-            "legal-doc": "scientist",
-            "linguistics": "scientist",
-            "math-doc": "scientist",
-            "physical-sciences": "scientist",
-            "pos-retail": "builder",
-            "project-management": "coordinator",
-            "psychology": "scientist",
-            "quant-trading": "scientist",
-            "risk-execution": "guardian",
-            "rust-lang": "builder",
-            "science-doc": "scientist",
-            "security-audit": "guardian",
-            "sociology": "scientist",
-            "sustainability": "scientist",
-        }
-
         count = 0
-        for skill_name, agent in skill_agent.items():
+        for skill_name, agent in _SKILL_AGENT.items():
             self.add_node(f"skill:{skill_name}", "skill")
             self.add_node(f"agent:{agent}", "agent")
             self.connect(f"agent:{agent}", f"skill:{skill_name}", "uses")
             count += 1
-
         return count
 
     def seed_from_adrs(self, adrs_dir: Path) -> int:

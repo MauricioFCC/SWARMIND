@@ -20,6 +20,7 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 logger = logging.getLogger("harness.orchestrator.trace_viewer")
 
@@ -42,6 +43,28 @@ def export_trace(decisions: list[dict], path: Path) -> Path:
     return path
 
 
+def _require_trace_file(path: Path) -> None:
+    """Valida que la traza exista antes de reproducirla (WHAT+WHY+WHERE)."""
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"WHAT: traza no encontrada: {path}. "
+            "WHY: el replay necesita una traza exportada. "
+            "WHERE: replay_trace"
+        )
+
+
+def _parse_trace_line(line: str, lineno: int, path: Path) -> dict[str, Any]:
+    """Parsea una linea JSON de la traza con error contextual."""
+    try:
+        return cast(dict[str, Any], json.loads(line))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"WHAT: linea {lineno} no es JSON valido en {path}. "
+            f"WHY: la traza debe ser 1 dict por linea ({exc}). "
+            "WHERE: replay_trace"
+        ) from exc
+
+
 def replay_trace(
     path: Path, player: Callable[[dict], str]
 ) -> list[str]:
@@ -58,24 +81,11 @@ def replay_trace(
         FileNotFoundError: Si la traza no existe (WHAT+WHY+WHERE).
         ValueError: Si una linea no es JSON valido.
     """
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"WHAT: traza no encontrada: {path}. "
-            "WHY: el replay necesita una traza exportada. "
-            "WHERE: replay_trace"
-        )
+    _require_trace_file(path)
     results: list[str] = []
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
-        try:
-            decision = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"WHAT: linea {lineno} no es JSON valido en {path}. "
-                f"WHY: la traza debe ser 1 dict por linea ({exc}). "
-                "WHERE: replay_trace"
-            ) from exc
-        results.append(player(decision))
+        results.append(player(_parse_trace_line(line, lineno, path)))
     logger.info("trace_viewer: replay de %d decisiones desde %s", len(results), path)
     return results

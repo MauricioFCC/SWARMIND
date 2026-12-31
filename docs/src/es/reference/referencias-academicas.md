@@ -49,10 +49,10 @@
 
 | Herramienta | Licencia | Propósito en Swarmind |
 |-------------|----------|----------------------|
-| [LanceDB](https://lancedb.github.io/) | Apache 2.0 | Vector store principal (embeddings persistentes) |
-| [Chroma](https://www.trychroma.com/) | Apache 2.0 | Vector store secundario (benchmarking y federación) |
+| RuscaDB | Motor propio local-first | Vector store/FTS/grafo principal (embeddings persistentes) |
+| [Chroma](https://www.trychroma.com/) | Apache 2.0 | Vector store legacy (benchmarking historico) |
 | [Hypothesis](https://hypothesis.works/) | MPL 2.0 | Property-based testing (PBT Core, Swarmind PBT) |
-| [pytest](https://pytest.org/) | MIT | Framework de testing (4414 tests) |
+| [pytest](https://pytest.org/) | MIT | Framework de testing (8.8k+ tests) |
 | [PyTorch](https://pytorch.org/) | BSD-3 | GPU acceleration, embeddings |
 | [Qdrant](https://qdrant.tech/) | Apache 2.0 | Vector store terciario (federated search) |
 | [SQLite-vec](https://github.com/asg017/sqlite-vec) | Apache 2.0 | Vector store edge/offline (sin dependencias) |

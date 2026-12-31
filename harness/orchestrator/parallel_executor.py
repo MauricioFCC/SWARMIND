@@ -168,34 +168,41 @@ class ParallelExecutor:
         role_by_id = {t.id: t.agent_role for t in tasks}
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             futures = {
-                pool.submit(
-                    self._execute_one, task, role_by_id[task.id]
-                ): task.id
+                pool.submit(self._execute_one, task, role_by_id[task.id]): task.id
                 for task in tasks
             }
-            completed: dict[str, ParallelResult] = {}
-            for future in as_completed(futures):
-                task_id = futures[future]
-                try:
-                    completed[task_id] = self._apply_guard(future.result())
-                except Exception as exc:  # noqa: BLE001 - aislamiento de fallos
-                    logger.error(
-                        "Task %s lanzo excepcion: %s. "
-                        "WHY: error no controlado en ejecucion paralela. "
-                        "WHERE: ParallelExecutor.run_parallel",
-                        task_id, exc,
-                    )
-                    completed[task_id] = ParallelResult(
-                        task_id=task_id, success=False, output="",
-                        model="", provider="", tokens_used=0,
-                        duration_ms=0.0,
-                        error=(
-                            f"Task {task_id} failed: {exc}. "
-                            "WHY: excepcion no controlada. "
-                            "WHERE: ParallelExecutor.run_parallel"
-                        ),
-                    )
+            completed = self._collect_futures(futures)
         return [completed[t.id] for t in tasks]
+
+    def _collect_futures(self, futures: dict[Any, str]) -> dict[str, ParallelResult]:
+        """Recoge resultados de futures aislando fallos por tarea."""
+        completed: dict[str, ParallelResult] = {}
+        for future in as_completed(futures):
+            task_id = futures[future]
+            completed[task_id] = self._resolve_future(future, task_id)
+        return completed
+
+    def _resolve_future(self, future: Any, task_id: str) -> ParallelResult:
+        """Obtiene y protege el resultado de un future, o falla aislada."""
+        try:
+            return self._apply_guard(future.result())
+        except Exception as exc:  # noqa: BLE001 - aislamiento de fallos
+            logger.error(
+                "Task %s lanzo excepcion: %s. "
+                "WHY: error no controlado en ejecucion paralela. "
+                "WHERE: ParallelExecutor.run_parallel",
+                task_id, exc,
+            )
+            return ParallelResult(
+                task_id=task_id, success=False, output="",
+                model="", provider="", tokens_used=0,
+                duration_ms=0.0,
+                error=(
+                    f"Task {task_id} failed: {exc}. "
+                    "WHY: excepcion no controlada. "
+                    "WHERE: ParallelExecutor.run_parallel"
+                ),
+            )
 
     def _apply_guard(self, result: ParallelResult) -> ParallelResult:
         """Screen-ea el output de una tarea contra los guardrails (FR-0007).
@@ -215,6 +222,11 @@ class ParallelExecutor:
         screen = self._guard.screen(result.output, "output")
         if screen.passed:
             return result
+        return self._blocked_result(result, screen)
+
+    @staticmethod
+    def _blocked_result(result: ParallelResult, screen: Any) -> ParallelResult:
+        """Construye el resultado fallido tras bloqueo del guardrail."""
         return ParallelResult(
             task_id=result.task_id,
             success=False,
@@ -231,42 +243,44 @@ class ParallelExecutor:
         )
 
     def vote_on_task(
-        self,
-        task: ParallelTask,
-        n: int = DEFAULT_VOTE_N,
+        self, task: ParallelTask, n: int = DEFAULT_VOTE_N,
         score_threshold: float = VOTE_SCORE_THRESHOLD,
         min_confidence: float = VOTE_MIN_CONFIDENCE,
         baseline_success: float | None = None,
     ) -> VotingOutcome:
         """Ejecuta con votacion gobernada (solo si el gate lo justifica).
 
-        Gate: el ModelRouter marca la tarea como compleja y ambigua
-        (score >= score_threshold y confidence < min_confidence). Si no
-        pasa el gate, ejecuta UNA sola vez (sin costo extra).
-
-        Gate anti-sobre-descomposicion (ADR-0075): si el caller aporta un
-        probe single-agent con baseline_success >= SINGLE_AGENT_THRESHOLD
-        (>= 0.8), NO se vota (el fan-out anade ruido x17.2; arXiv:2602.07787).
-
-        Presupuesto: los tokens totales quedan acotados por
-        MAX_TOKENS_BY_AGENT[rol] * budget_factor (defensa contra
-        failure-spend, ADR-0040).
-
-        Args:
-            task: Tarea a resolver.
-            n: Numero de variantes (default 3).
-            score_threshold: Score minimo del router para votar.
-            min_confidence: Confidence maxima para votar (baja = ambigua).
-            baseline_success: Success rate del probe single-agent (0..1);
-                None = sin probe (solo gate score/confidence).
-
         Returns:
             VotingOutcome con ganador, gate_applied y metricas.
         """
         route = self._router.route(task.prompt)
-        score = float(route.model_route.score)
-        confidence = float(route.model_route.confidence)
+        gate_applied = self._should_vote(
+            float(route.model_route.score), float(route.model_route.confidence),
+            baseline_success, score_threshold, min_confidence,
+        )
+        attempts = n if gate_applied else 1
+        variants = self._build_variants(task, attempts, gate_applied)
+        results = self.run_parallel(variants, agent_role=task.agent_role)
+        self._enforce_budget(task, results, attempts)
+        if gate_applied:
+            with self._lock:
+                self._voting_events += 1
+        outcome = self.vote(results)
+        return VotingOutcome(
+            winner=outcome.winner, gate_applied=gate_applied,
+            total_tokens=outcome.total_tokens,
+            total_duration_ms=outcome.total_duration_ms, scores=outcome.scores,
+        )
 
+    @staticmethod
+    def _should_vote(
+        score: float,
+        confidence: float,
+        baseline_success: float | None,
+        score_threshold: float,
+        min_confidence: float,
+    ) -> bool:
+        """Evalua gate score/confidence y probe single-agent (ADR-0075)."""
         gate_applied = score >= score_threshold and confidence < min_confidence
         if baseline_success is not None:
             decision = should_fanout(baseline_success)
@@ -277,9 +291,14 @@ class ParallelExecutor:
                     baseline_success * 100, SINGLE_AGENT_THRESHOLD * 100,
                 )
                 gate_applied = False
-        attempts = n if gate_applied else 1
+        return gate_applied
 
-        variants = [
+    @staticmethod
+    def _build_variants(
+        task: ParallelTask, attempts: int, gate_applied: bool,
+    ) -> list[ParallelTask]:
+        """Crea las variantes de tarea (ids sufijados si hay voting)."""
+        return [
             ParallelTask(
                 id=f"{task.id}#{i}" if gate_applied else task.id,
                 prompt=task.prompt,
@@ -288,9 +307,11 @@ class ParallelExecutor:
             )
             for i in range(attempts)
         ]
-        results = self.run_parallel(variants, agent_role=task.agent_role)
 
-        # Tope de presupuesto (defensa): si se excede, log y reporte igual
+    def _enforce_budget(
+        self, task: ParallelTask, results: list[ParallelResult], attempts: int,
+    ) -> None:
+        """Loggea warning si los tokens exceden el tope del rol."""
         budget = MAX_TOKENS_BY_AGENT.get(task.agent_role, MAX_TOKENS_BY_AGENT["*"])
         max_budget = budget * self.budget_factor
         total_tokens = sum(r.tokens_used for r in results)
@@ -302,32 +323,11 @@ class ParallelExecutor:
                 total_tokens, int(max_budget), task.agent_role, attempts,
             )
 
-        if gate_applied:
-            with self._lock:
-                self._voting_events += 1
-
-        outcome = self.vote(results)
-        return VotingOutcome(
-            winner=outcome.winner,
-            gate_applied=gate_applied,
-            total_tokens=outcome.total_tokens,
-            total_duration_ms=outcome.total_duration_ms,
-            scores=outcome.scores,
-        )
-
     def vote(self, results: list[ParallelResult]) -> VotingOutcome:
         """Vota por mayoria de similitud entre outputs.
 
-        Clasifica los outputs por similitud coseno (embeddings del harness,
-        GPU acelerado si disponible). Gana el cluster mas grande; si hay
-        empate o todos son unicos, gana el de menor duration_ms (menos
-        tokens esperados).
-
-        NOTA: esta funcion es pura (no acumula stats; el contador de tokens
-        se acumula en _execute_one para evitar doble conteo).
-
-        Args:
-            results: Resultados de las variantes.
+        Clasifica por similitud coseno; gana el cluster mas grande o, en
+        empate/sin mayoria, el de menor duration_ms. Funcion pura.
 
         Returns:
             VotingOutcome con winner (None si no hay resultados).
@@ -337,8 +337,25 @@ class ParallelExecutor:
                 winner=None, gate_applied=False, total_tokens=0,
                 total_duration_ms=0.0, scores={},
             )
+        clusters = self._cluster_results(results)
+        winner: ParallelResult | None = None
+        scores: dict[str, float] = {}
+        if clusters:
+            winner = self._select_winner(results, clusters)
+            for r in results:
+                scores[r.task_id] = 1.0 if winner is not None and r is winner else 0.0
+        total_tokens = sum(r.tokens_used for r in results)
+        total_duration_ms = sum(r.duration_ms for r in results)
+        return VotingOutcome(
+            winner=winner, gate_applied=False, total_tokens=total_tokens,
+            total_duration_ms=total_duration_ms, scores=scores,
+        )
 
-        # Clusterizar por similitud de embeddings
+    @staticmethod
+    def _cluster_results(
+        results: list[ParallelResult],
+    ) -> list[list[ParallelResult]]:
+        """Agrupa resultados no vacios por similitud coseno de embeddings."""
         from harness.common import fallback_embedding
         from harness.gpu_accel import cosine_similarity
 
@@ -356,29 +373,19 @@ class ParallelExecutor:
                     break
             if not placed:
                 clusters.append([r])
+        return clusters
 
-        # Ganador: cluster mas grande; sin mayoria -> el mas rapido
-        winner: ParallelResult | None = None
-        scores: dict[str, float] = {}
-        if clusters:
-            max_size = max(len(c) for c in clusters)
-            biggest = [c for c in clusters if len(c) == max_size]
-            if max_size == 1:
-                # Sin mayoria real: gana el de menor duracion entre todos
-                winner = min(results, key=lambda r: r.duration_ms)
-            else:
-                # Empate de clusters -> el mas rapido dentro de los candidatos
-                candidates = [min(c, key=lambda r: r.duration_ms) for c in biggest]
-                winner = min(candidates, key=lambda r: r.duration_ms)
-            for r in results:
-                scores[r.task_id] = 1.0 if winner is not None and r is winner else 0.0
-
-        total_tokens = sum(r.tokens_used for r in results)
-        total_duration_ms = sum(r.duration_ms for r in results)
-        return VotingOutcome(
-            winner=winner, gate_applied=False, total_tokens=total_tokens,
-            total_duration_ms=total_duration_ms, scores=scores,
-        )
+    @staticmethod
+    def _select_winner(
+        results: list[ParallelResult], clusters: list[list[ParallelResult]],
+    ) -> ParallelResult:
+        """Elige ganador: cluster mayoritario o el mas rapido si unico."""
+        max_size = max(len(c) for c in clusters)
+        biggest = [c for c in clusters if len(c) == max_size]
+        if max_size == 1:
+            return min(results, key=lambda r: r.duration_ms)
+        candidates = [min(c, key=lambda r: r.duration_ms) for c in biggest]
+        return min(candidates, key=lambda r: r.duration_ms)
 
     # ------------------------------------------------------------------
     # Metricas (token economics)
@@ -432,22 +439,7 @@ class ParallelExecutor:
                 model=model, prompt=task.prompt, agent_role=role,
             )
         except Exception as exc:  # noqa: BLE001 - failover a resultado fallido
-            logger.error(
-                "Execucion fallida para %s: %s. "
-                "WHY: error de provider/router. "
-                "WHERE: ParallelExecutor._execute_one",
-                task.id, exc,
-            )
-            return ParallelResult(
-                task_id=task.id, success=False, output="",
-                model="", provider="", tokens_used=0,
-                duration_ms=(time.perf_counter() - t0) * 1000,
-                error=(
-                    f"Execution failed for {task.id}: {exc}. "
-                    "WHY: error de provider/router. "
-                    "WHERE: ParallelExecutor._execute_one"
-                ),
-            )
+            return self._failure_result(task, t0, exc)
         duration_ms = (time.perf_counter() - t0) * 1000
         with self._lock:
             self._total_tokens += exec_result.tokens_used
@@ -462,6 +454,28 @@ class ParallelExecutor:
             tokens_used=exec_result.tokens_used,
             duration_ms=duration_ms,
             error=exec_result.error,
+        )
+
+    @staticmethod
+    def _failure_result(
+        task: ParallelTask, t0: float, exc: Exception,
+    ) -> ParallelResult:
+        """Registra el fallo de ejecucion y construye el resultado fallido."""
+        logger.error(
+            "Execucion fallida para %s: %s. "
+            "WHY: error de provider/router. "
+            "WHERE: ParallelExecutor._execute_one",
+            task.id, exc,
+        )
+        return ParallelResult(
+            task_id=task.id, success=False, output="",
+            model="", provider="", tokens_used=0,
+            duration_ms=(time.perf_counter() - t0) * 1000,
+            error=(
+                f"Execution failed for {task.id}: {exc}. "
+                "WHY: error de provider/router. "
+                "WHERE: ParallelExecutor._execute_one"
+            ),
         )
 
 

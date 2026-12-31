@@ -85,6 +85,36 @@ POLICY: tuple[Gate, ...] = (
         "PERF/FURB/RUF nunca suben sobre el baseline",
     ),
     Gate(
+        "except-ratchet", "ratchet",
+        (PY, "scripts/check_silent_except.py", "--gate"),
+        True, 300,
+        "excepciones silenciosas (ERR) nunca suben sobre el baseline",
+    ),
+    Gate(
+        "mypy-ratchet", "ratchet",
+        (PY, "scripts/check_mypy_ratchet.py", "--gate"),
+        False, 1200,
+        "deuda mypy por paquete nunca sube sobre scripts/mypy_baseline.json",
+    ),
+    Gate(
+        "review-rules", "ratchet",
+        (PY, "scripts/check_review_rules_ratchet.py", "--gate"),
+        True, 300,
+        "hallazgos de review_rules por rule_id nunca suben sobre el baseline",
+    ),
+    Gate(
+        "cli-contract", "ratchet",
+        (PY, "scripts/cli_audit.py", "--paths", "scripts", "--gate"),
+        True, 300,
+        "CLI de scripts sin ERROR ni WARN nuevo por regla",
+    ),
+    Gate(
+        "module-test-map", "ratchet",
+        (PY, "scripts/module_test_map.py", "--gate"),
+        True, 300,
+        "modulos nuevos sin test directo ni por import bloqueados",
+    ),
+    Gate(
         "arquitectura", "ratchet",
         (PY, "scripts/check_architecture.py", "--gate", "--ratchet"),
         True, 600,
@@ -113,6 +143,18 @@ POLICY: tuple[Gate, ...] = (
         (PY, "scripts/gen_docs_index.py", "--check"),
         True, 300,
         "índices de documentación generados y sin drift",
+    ),
+    Gate(
+        "docs-consistency", "gate",
+        (PY, "scripts/check_docs_consistency.py"),
+        True, 120,
+        "docs alineados con la SSOT (conteos, stack, sin claims legacy)",
+    ),
+    Gate(
+        "docs-api", "gate",
+        (PY, "scripts/gen_docs_api.py", "--check"),
+        True, 600,
+        "referencia API generada por Griffe sin drift",
     ),
     Gate(
         "workflows", "gate",

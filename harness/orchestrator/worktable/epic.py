@@ -34,6 +34,32 @@ class EpicMode:
         self._max_iterations = max_iterations
         self._artifacts: list[dict[str, Any]] = []
 
+    def _run_iterations(self, topic: str) -> int:
+        """Ejecuta ciclos Plan-Ejecutar-Revisar y retorna la ultima iteracion."""
+        wt = Worktable()
+        current_topic = topic
+        iteration = 0
+        for iteration in range(self._max_iterations):
+            # Plan
+            plan = wt.debate(f"Planificar: {current_topic}", rounds=2)
+            # Execute via creative debate
+            execution = wt.debate(
+                f"Ejecutar: {current_topic}", creative_mode=True, rounds=2
+            )
+            # Review
+            review = wt.debate(f"Revisar: {current_topic}", rounds=2)
+            self._artifacts.append({
+                "iteration": iteration,
+                "plan": plan.summary,
+                "execution": execution.summary,
+                "review": review.summary,
+            })
+            # Check if done
+            low = review.summary.lower()
+            if "completo" in low or "aceptado" in low:
+                break
+        return iteration
+
     def run(self, topic: str) -> Compendium:
         """
         Ejecutar workflow epico completo.
@@ -47,32 +73,7 @@ class EpicMode:
         Returns:
             Compendium con resumen del workflow epico.
         """
-        wt = Worktable()
-        current_topic = topic
-        iteration = 0
-
-        for iteration in range(self._max_iterations):
-            # Plan
-            plan = wt.debate(f"Planificar: {current_topic}", rounds=2)
-
-            # Execute via creative debate
-            execution = wt.debate(f"Ejecutar: {current_topic}",
-                                  creative_mode=True, rounds=2)
-
-            # Review
-            review = wt.debate(f"Revisar: {current_topic}", rounds=2)
-
-            self._artifacts.append({
-                "iteration": iteration,
-                "plan": plan.summary,
-                "execution": execution.summary,
-                "review": review.summary,
-            })
-
-            # Check if done
-            if "completo" in review.summary.lower() or "aceptado" in review.summary.lower():
-                break
-
+        iteration = self._run_iterations(topic)
         return Compendium(
             summary=f"Epic mode completado en {iteration + 1} iteraciones",
             agreements=[f"{len(self._artifacts)} artefactos generados"],

@@ -99,6 +99,47 @@ def estimate_retrieval_precision(n_skills: int) -> float:
     return max(_PRECISION_FLOOR, min(1.0, precision))
 
 
+def _estimate_success(n_skills: int) -> float:
+    """Estima el éxito en tarea según el tamaño de la biblioteca.
+
+    Args:
+        n_skills: Número de skills en la biblioteca.
+
+    Returns:
+        Éxito estimado en tarea en [0, 1].
+    """
+    return SUCCESS_AT_5_SKILLS + (
+        SUCCESS_AT_100_SKILLS - SUCCESS_AT_5_SKILLS
+    ) * min(1.0, math.log(max(n_skills, 1) / _ANCHOR_SMALL) / math.log(
+        _ANCHOR_LARGE / _ANCHOR_SMALL
+    ))
+
+
+def _library_warnings(n_skills: int, precision: float) -> list[str]:
+    """Genera advertencias accionables según la salud de la biblioteca.
+
+    Args:
+        n_skills: Número de skills en la biblioteca.
+        precision: Precisión de recuperación estimada.
+
+    Returns:
+        Lista de advertencias (vacía si la biblioteca está sana).
+    """
+    warnings: list[str] = []
+    if precision < _WARN_PRECISION_THRESHOLD:
+        warnings.append(
+            f"Precisión de recuperación estimada {precision:.1%} < "
+            f"{_WARN_PRECISION_THRESHOLD:.0%}: podar o fusionar skills "
+            "(el agente deja de leer el expediente correcto)"
+        )
+    if n_skills >= ROI_FLATTEN_SIZE:
+        warnings.append(
+            f"Biblioteca >= {ROI_FLATTEN_SIZE} skills: el ROI de añadir más "
+            "se aplana; priorizar anclaje procedimental sobre nuevas skills"
+        )
+    return warnings
+
+
 def assess_library(n_skills: int) -> SkillLibraryReport:
     """Evalúa la salud de la biblioteca y genera advertencias accionables.
 
@@ -112,26 +153,10 @@ def assess_library(n_skills: int) -> SkillLibraryReport:
         ValueError: Si ``n_skills`` es menor que 1.
     """
     precision = estimate_retrieval_precision(n_skills)
-    success = SUCCESS_AT_5_SKILLS + (
-        SUCCESS_AT_100_SKILLS - SUCCESS_AT_5_SKILLS
-    ) * min(1.0, math.log(max(n_skills, 1) / _ANCHOR_SMALL) / math.log(
-        _ANCHOR_LARGE / _ANCHOR_SMALL
-    ))
-    warnings: list[str] = []
-    if precision < _WARN_PRECISION_THRESHOLD:
-        warnings.append(
-            f"Precisión de recuperación estimada {precision:.1%} < "
-            f"{_WARN_PRECISION_THRESHOLD:.0%}: podar o fusionar skills "
-            "(el agente deja de leer el expediente correcto)"
-        )
-    if n_skills >= ROI_FLATTEN_SIZE:
-        warnings.append(
-            f"Biblioteca >= {ROI_FLATTEN_SIZE} skills: el ROI de añadir más "
-            "se aplana; priorizar anclaje procedimental sobre nuevas skills"
-        )
+    success = _estimate_success(n_skills)
+    warnings = _library_warnings(n_skills, precision)
     return SkillLibraryReport(
-        n_skills=n_skills,
-        estimated_precision=precision,
+        n_skills=n_skills, estimated_precision=precision,
         estimated_success=success,
         is_healthy=precision >= _WARN_PRECISION_THRESHOLD,
         warnings=tuple(warnings),

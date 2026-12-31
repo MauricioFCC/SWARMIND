@@ -1,5 +1,7 @@
 # Analisis Retrospectivo y Comparativo — Swarmind 2026
 
+> Documento historico (agosto 2026); el estado vigente esta en el roadmap.
+
 ## Resumen Ejecutivo
 
 Swarmind ha evolucionado de un proyecto experimental multi-agente a un sistema

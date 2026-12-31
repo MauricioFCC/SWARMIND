@@ -12,6 +12,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+# Persistencia LanceDB: extra legacy opcional (ADR-0111).
+pytest.importorskip("lancedb", reason="legacy-lance extra no instalado")
+
 from harness.memory_rag.lance_vector_store import (
     CollectionNotFoundError,
     _Collection,

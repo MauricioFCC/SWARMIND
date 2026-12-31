@@ -77,24 +77,31 @@ class TaskPlan:
         levels: list[list[SubTask]] = []
 
         while remaining:
-            level = [
-                s for s in remaining.values()
-                if all(dep in completed_ids for dep in s.dependencies)
-            ]
-            if not level:
-                # Circular dependency — break it by adding all remaining
-                level = list(remaining.values())
-                _pkg.logger.warning(
-                    "Circular dependency detected in plan %s. "
-                    "Breaking by adding %d remaining subtasks.",
-                    self.session_id, len(level),
-                )
+            level = self._select_level(remaining, completed_ids)
             levels.append(self._order_level(level))
             for s in level:
                 del remaining[s.id]
                 completed_ids.add(s.id)
 
         return levels
+
+    def _select_level(
+        self, remaining: dict[str, SubTask], completed_ids: set[str],
+    ) -> list[SubTask]:
+        """Selecciona subtasks listas o rompe un ciclo con las restantes."""
+        level = [
+            s for s in remaining.values()
+            if all(dep in completed_ids for dep in s.dependencies)
+        ]
+        if not level:
+            # Circular dependency — break it by adding all remaining
+            level = list(remaining.values())
+            _pkg.logger.warning(
+                "Circular dependency detected in plan %s. "
+                "Breaking by adding %d remaining subtasks.",
+                self.session_id, len(level),
+            )
+        return level
 
     def _order_level(self, level: list[SubTask]) -> list[SubTask]:
         """Ordena un nivel priorizando la ruta crítica (LAMaS-lite, ADR-0034).

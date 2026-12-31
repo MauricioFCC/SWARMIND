@@ -65,7 +65,19 @@ class FederatedMemoryStore(_StoreMixin, _SyncMixin):
             sync_interval_sec: Intervalo de sync en segundos (default 5min).
         """
         self._project_name = project_name
+        self._init_federated_dir(federated_dir)
+        self._init_sync_state(auto_sync, sync_interval_sec)
 
+        # Cargar conocimiento local existente
+        self._load_local()
+
+        logger.info(
+            "FederatedMemoryStore initialized | project=%s | dir=%s",
+            self._project_name, self._federated_dir,
+        )
+
+    def _init_federated_dir(self, federated_dir: str | None) -> None:
+        """Resuelve el directorio federado y lo crea si no existe."""
         if federated_dir:
             self._federated_dir = Path(federated_dir)
         else:
@@ -74,9 +86,10 @@ class FederatedMemoryStore(_StoreMixin, _SyncMixin):
                 Path(__file__).resolve().parent.parent.parent.parent
                 / ".opencode" / "federated"
             )
-
         self._federated_dir.mkdir(parents=True, exist_ok=True)
 
+    def _init_sync_state(self, auto_sync: bool, sync_interval_sec: int) -> None:
+        """Inicializa cache local, lock y estado del thread de sync periodico."""
         # In-memory cache
         self._local_store: dict[str, KnowledgeRecord] = {}
 
@@ -90,11 +103,3 @@ class FederatedMemoryStore(_StoreMixin, _SyncMixin):
 
         if auto_sync:
             self._start_sync_thread()
-
-        # Cargar conocimiento local existente
-        self._load_local()
-
-        logger.info(
-            "FederatedMemoryStore initialized | project=%s | dir=%s",
-            self._project_name, self._federated_dir,
-        )

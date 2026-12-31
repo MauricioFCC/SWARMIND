@@ -173,28 +173,35 @@ class CognitionSeeder:
         """
         creadas: list[CognitionLesson] = []
         for linea in _leer_lineas(path):
-            match = _ADR_LINE_RE.match(linea)
-            if match is None:
-                continue
-
-            numero = match.group("numero").replace("/", "-")
-            titulo_adr = (match.group("titulo") or "").strip()
-            estado = match.group("estado").lower()
-            contenido = (match.group("contenido") or titulo_adr).strip()
-            prefijo = (
-                f"ADR-{numero}" if not titulo_adr else f"ADR-{numero}: {titulo_adr}"
-            )
-
-            lesson = self._crear_si_nueva(
-                lesson_id=f"adr-{numero}",
-                title=_truncar(prefijo, _MAX_TITLE_CHARS),
-                content=_truncar(contenido, _MAX_CONTENT_CHARS),
-                domain="architecture",
-                tags=["adr", estado, numero],
-            )
+            lesson = self._lesson_from_adr_line(linea)
             if lesson is not None:
                 creadas.append(lesson)
         return creadas
+
+    def _lesson_from_adr_line(self, linea: str) -> CognitionLesson | None:
+        """Parsea una linea ADR y crea la leccion si es nueva.
+
+        Args:
+            linea: Linea del documento roadmap.
+
+        Returns:
+            La leccion creada, o None si la linea no es ADR o ya existia.
+        """
+        match = _ADR_LINE_RE.match(linea)
+        if match is None:
+            return None
+        numero = match.group("numero").replace("/", "-")
+        titulo_adr = (match.group("titulo") or "").strip()
+        estado = match.group("estado").lower()
+        contenido = (match.group("contenido") or titulo_adr).strip()
+        prefijo = f"ADR-{numero}" if not titulo_adr else f"ADR-{numero}: {titulo_adr}"
+        return self._crear_si_nueva(
+            lesson_id=f"adr-{numero}",
+            title=_truncar(prefijo, _MAX_TITLE_CHARS),
+            content=_truncar(contenido, _MAX_CONTENT_CHARS),
+            domain="architecture",
+            tags=["adr", estado, numero],
+        )
 
     def seed_from_mejoras(self, path: Path) -> list[CognitionLesson]:
         """Siembra lecciones de mejora desde ``.MEJORAS_SWARMIND.md``.
@@ -248,16 +255,25 @@ class CognitionSeeder:
         for source in efectivas:
             parser = parser_por_dominio.get(source.domain)
             if parser is None:
-                logger.warning(
-                    "cognition_seeder: dominio '%s' sin parser para '%s' "
-                    "(WHAT=fuente ignorada; WHY=no hay parser registrado; "
-                    "WHERE=seed_all)",
-                    source.domain,
-                    source.path,
-                )
+                self._log_unsupported_source(source)
                 continue
             creadas.extend(parser(source.path))
         return creadas
+
+    @staticmethod
+    def _log_unsupported_source(source: SeedSource) -> None:
+        """Registra un warning por una fuente sin parser asociado.
+
+        Args:
+            source: Fuente cuyo dominio no tiene parser.
+        """
+        logger.warning(
+            "cognition_seeder: dominio '%s' sin parser para '%s' "
+            "(WHAT=fuente ignorada; WHY=no hay parser registrado; "
+            "WHERE=seed_all)",
+            source.domain,
+            source.path,
+        )
 
     # ------------------------------------------------------------------
     # Helpers internos
@@ -290,13 +306,27 @@ class CognitionSeeder:
                 "cognition_seeder: leccion '%s' ya existe, se omite.", lesson_id
             )
             return None
+        return self._persist_lesson(
+            lesson_id=lesson_id, title=title, content=content, domain=domain, tags=tags)
 
+    def _persist_lesson(
+        self, *, lesson_id: str, title: str, content: str, domain: str, tags: list[str]
+    ) -> CognitionLesson | None:
+        """Persiste la leccion en el store con manejo best-effort.
+
+        Args:
+            lesson_id: Id determinista del origen.
+            title: Titulo corto de la leccion.
+            content: Cuerpo resumido de la leccion.
+            domain: Dominio cognitivo.
+            tags: Etiquetas de filtrado.
+
+        Returns:
+            La leccion creada, o None si la insercion fallo.
+        """
         try:
             return self._sync.add_lesson(
-                title=title,
-                content=content,
-                domain=domain,
-                tags=tags,
+                title=title, content=content, domain=domain, tags=tags,
                 lesson_id=lesson_id,
             )
         except Exception:
@@ -315,9 +345,7 @@ class CognitionSeeder:
 # ---------------------------------------------------------------------------
 
 
-def _iterar_secciones_mejora(
-    lineas: list[str],
-) -> list[tuple[str, str, list[str]]]:
+def _iterar_secciones_mejora(lineas: list[str]) -> list[tuple[str, str, list[str]]]:
     """Agrupa lineas en secciones ``## N. Titulo`` con su cuerpo.
 
     WHAT: separa encabezados y cuerpo. WHY: el resumen de cada mejora vive en el
@@ -333,7 +361,6 @@ def _iterar_secciones_mejora(
     num_actual: str | None = None
     titulo_actual = ""
     cuerpo_actual: list[str] = []
-
     for linea in lineas:
         match = _MEJORA_HEADING_RE.match(linea)
         if match is not None:
@@ -345,11 +372,35 @@ def _iterar_secciones_mejora(
             continue
         if num_actual is not None:
             cuerpo_actual.append(linea)
-
     if num_actual is not None:
         secciones.append((num_actual, titulo_actual, cuerpo_actual))
-
     return secciones
+
+
+def _partes_etiqueta(cuerpo: list[str], etiqueta: str) -> list[str]:
+    """Extrae las lineas asociadas a una etiqueta de mejora.
+
+    Args:
+        cuerpo: Lineas del cuerpo de la seccion.
+        etiqueta: Marcador a buscar (p. ej. ``**Problema:**``).
+
+    Returns:
+        Lista de fragmentos de texto encontrados tras la etiqueta.
+    """
+    indice = next(
+        (i for i, linea in enumerate(cuerpo) if linea.strip().startswith(etiqueta)),
+        None,
+    )
+    if indice is None:
+        return []
+    inline = cuerpo[indice].strip()[len(etiqueta):].strip()
+    partes = [inline] if inline else []
+    for linea in cuerpo[indice + 1:]:
+        texto = linea.strip()
+        if not texto or texto.startswith("**"):
+            break
+        partes.append(texto)
+    return partes
 
 
 def _resumen_mejora(cuerpo: list[str], titulo: str) -> str:
@@ -368,27 +419,8 @@ def _resumen_mejora(cuerpo: list[str], titulo: str) -> str:
     """
     partes: list[str] = []
     for etiqueta in ("**Problema:**", "**Solución:**"):
-        indice = next(
-            (
-                i
-                for i, linea in enumerate(cuerpo)
-                if linea.strip().startswith(etiqueta)
-            ),
-            None,
-        )
-        if indice is None:
-            continue
-        inline = cuerpo[indice].strip()[len(etiqueta):].strip()
-        if inline:
-            partes.append(inline)
-        for linea in cuerpo[indice + 1:]:
-            texto = linea.strip()
-            if not texto or texto.startswith("**"):
-                break
-            partes.append(texto)
-
+        partes.extend(_partes_etiqueta(cuerpo, etiqueta))
     if not partes:
         partes = [linea.strip() for linea in cuerpo if linea.strip()][:3]
-
     resumen = " ".join(partes).strip()
     return resumen or titulo

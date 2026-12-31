@@ -12,7 +12,10 @@ por el CLI scripts/self_update.py --audit.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from harness.self_update.versions import NO_VERSION, fmt_version, parse_semver
 
@@ -29,7 +32,10 @@ def _read_entries(log_path: Path) -> list[dict]:
             continue
         try:
             dato = json.loads(linea)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            logger.debug(
+                "journal: linea invalida en %s omitida: %s", log_path, exc
+            )
             continue
         if isinstance(dato, dict):
             entradas.append(dato)

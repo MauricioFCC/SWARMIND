@@ -39,18 +39,13 @@ def test_default_backend_returns_ruscadb(tmp_path):
         store.close()
 
 
-def test_explicit_lancedb_backend(tmp_path):
-    """backend='lancedb' construye LanceVectorStore (fallback in-memory)."""
-    store = get_vector_store(
-        backend="lancedb",
-        db_path=str(tmp_path / "lance"),
-        allow_fallback=True,
-    )
-    try:
-        assert type(store) is LanceVectorStore
-        assert isinstance(store, VectorStorePort)
-    finally:
-        store.close()
+def test_lancedb_backend_is_retired(tmp_path):
+    """backend='lancedb' falla cerrado y senala el migrador (ADR-0111)."""
+    with pytest.raises(ValueError) as excinfo:
+        get_vector_store(backend="lancedb", db_path=str(tmp_path / "lance"))
+    message = str(excinfo.value)
+    assert "backend_retirado" in message
+    assert "migrate_lance_to_rusca" in message
 
 
 def test_memory_backend_forces_fallback(tmp_path):
@@ -106,10 +101,10 @@ def test_lance_store_redirects_to_ruscadb(tmp_path):
         store.close()
 
 
-def test_lance_store_explicit_backend_stays_lance(tmp_path):
-    """backend explicito 'lancedb' no se redirige a RuscaDB."""
+def test_lance_store_explicit_backend_stays_legacy(tmp_path):
+    """El doble legacy sigue existiendo para tests, pero no via factory."""
     store = LanceVectorStore(
-        db_path=str(tmp_path / "lance2"), allow_fallback=True, backend="lancedb"
+        db_path=str(tmp_path / "lance2"), allow_fallback=True, backend="memory"
     )
     try:
         assert type(store) is LanceVectorStore

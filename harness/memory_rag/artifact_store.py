@@ -66,6 +66,26 @@ def _handle_for(content: str) -> str:
     return short_hash(content, _HASH_LEN)
 
 
+def _build_preview(content: str, handle: str, original: int) -> str:
+    """Construye el preview inline (primeras lineas + handle + tamano).
+
+    Args:
+        content: Contenido original.
+        handle: Handle del artifact persistido.
+        original: Tamano original en chars.
+
+    Returns:
+        Texto de preview para el contexto.
+    """
+    head_lines = "\n".join(
+        line[:HEAD_LINE_CHARS] for line in content.splitlines()[:HEAD_LINES]
+    )
+    return (
+        f"{head_lines}\n{PREVIEW_SUFFIX} handle={handle} "
+        f"chars={original} (preview: primeras {HEAD_LINES} lineas)"
+    )
+
+
 class ArtifactStore:
     """Store de artifacts en disco con preview + handle en contexto.
 
@@ -106,19 +126,9 @@ class ArtifactStore:
             return EvictionResult(inline=content, persisted=False, original_chars=original)
         handle = _handle_for(content)
         path = self._cache_dir / f"{handle}.json"
-        payload = {
-            "handle": handle,
-            "content": content,
-            "chars": original,
-        }
+        payload = {"handle": handle, "content": content, "chars": original}
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        head_lines = "\n".join(
-            line[:HEAD_LINE_CHARS] for line in content.splitlines()[:HEAD_LINES]
-        )
-        preview = (
-            f"{head_lines}\n{PREVIEW_SUFFIX} handle={handle} "
-            f"chars={original} (preview: primeras {HEAD_LINES} lineas)"
-        )
+        preview = _build_preview(content, handle, original)
         logger.info("artifact_store: evicted %d chars -> handle=%s", original, handle)
         return EvictionResult(
             inline=preview, persisted=True, handle=handle, original_chars=original
@@ -129,7 +139,7 @@ class ArtifactStore:
 
         Args:
             handle: Identificador del artifact.
-            offset: Linea inicial (0-based) para recupera desde ahi.
+            offset: Linea inicial (0-based).
 
         Returns:
             Contenido desde la linea ``offset`` (completo si offset=0).
@@ -144,6 +154,26 @@ class ArtifactStore:
                 "WHY: los offsets son 0-based no negativos. "
                 "WHERE: ArtifactStore.retrieve"
             )
+        payload = json.loads(self._resolve_path(handle).read_text(encoding="utf-8"))
+        content = str(payload.get("content", ""))
+        lines = content.splitlines()
+        out = "\n".join(lines[offset:])
+        if content.endswith("\n") and out:
+            out += "\n"
+        return out
+
+    def _resolve_path(self, handle: str) -> Path:
+        """Resuelve la ruta del artifact o lanza FileNotFoundError.
+
+        Args:
+            handle: Identificador del artifact.
+
+        Returns:
+            Ruta del archivo JSON del artifact.
+
+        Raises:
+            FileNotFoundError: Si el artifact no existe en este store.
+        """
         path = self._cache_dir / f"{handle}.json"
         if not path.is_file():
             raise FileNotFoundError(
@@ -151,10 +181,4 @@ class ArtifactStore:
                 f"WHY: el handle no fue evitado en este store (o la cache fue "
                 f"limpiada). WHERE: ArtifactStore.retrieve (dir={self._cache_dir})"
             )
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        content = str(payload.get("content", ""))
-        lines = content.splitlines()
-        out = "\n".join(lines[offset:])
-        if content.endswith("\n") and out:
-            out += "\n"
-        return out
+        return path

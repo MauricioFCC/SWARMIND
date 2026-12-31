@@ -2,7 +2,7 @@
 
 # API — `harness.memory_rag.fts_search`
 
-FTS Search â€” Full-text search sobre memoria (inspirado en FTS5 de Hermes Agent).
+FTS Search — Full-text search sobre memoria (inspirado en SQLite FTS5).
 
 ## `FTSSearch`
 
@@ -12,13 +12,36 @@ Full-text search sobre documentos indexados.
 
 Indexa un documento para busqueda full-text.
 
+**Parámetros:**
+
+- `doc\_id`: Identificador unico del documento.
+- `content`: Contenido textual a indexar.
+- `metadata`: Metadatos opcionales (dict).
+- `domain`: Dominio del documento.
+
+**Retorna:** True si se indexo correctamente.
+
 ### `index\_batch(documents: list[tuple[str, str, dict[str, Any] \| None, str]]) -> int`
 
 Indexa multiples documentos en batch.
 
+**Parámetros:**
+
+- `documents`: Lista de (doc\_id, content, metadata, domain).
+
+**Retorna:** Numero de documentos indexados.
+
 ### `search(query: str, top\_k: int = 10, domain\_filter: str \| None = None) -> list[dict[str, Any]]`
 
 Busca documentos por contenido full-text.
+
+**Parámetros:**
+
+- `query`: Texto a buscar.
+- `top\_k`: Maximo resultados.
+- `domain\_filter`: Filtrar por dominio.
+
+**Retorna:** Lista de dicts con: id, score, snippet, metadata.
 
 ### `delete(doc\_id: str) -> bool`
 

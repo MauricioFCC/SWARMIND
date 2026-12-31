@@ -136,25 +136,56 @@ class SessionSnapshotter:
         task = str(state.get("task", ""))
         if task:
             lines.append(f"TAREA: {task[:200]}")
-        turns = state.get("turns", [])
-        if isinstance(turns, list) and turns:
-            lines.append(f"ULTIMOS {VIEW_TURNS} TURNOS:")
-            for turn in turns[-VIEW_TURNS:]:
-                if isinstance(turn, dict):
-                    summary = str(turn.get("summary", turn.get("tool", "?")))
-                else:
-                    summary = str(turn)
-                lines.append(f"- {summary[:160]}")
-        facts = state.get("facts", [])
-        if isinstance(facts, list) and facts:
-            lines.append("HECHOS:")
-            for fact in facts[:VIEW_FACTS]:
-                lines.append(f"- {str(fact)[:160]}")
+        self._append_turns(lines, state.get("turns", []))
+        self._append_facts(lines, state.get("facts", []))
         lines.append(f"RESTORE: handle={handle} (query_memory on-demand)")
-        view = "\n".join(lines)
-        if len(view.encode("utf-8")) > ESSENTIAL_MAX_CHARS:
-            view = view[: ESSENTIAL_MAX_CHARS - 3].rstrip() + "..."
+        return _truncate_view("\n".join(lines))
+
+    @staticmethod
+    def _append_turns(lines: list[str], turns: Any) -> None:
+        """Agrega a la vista los ultimos turnos resumidos.
+
+        Args:
+            lines: Lineas de la vista a mutar.
+            turns: Lista de turnos del estado (o valor invalido).
+        """
+        if not isinstance(turns, list) or not turns:
+            return
+        lines.append(f"ULTIMOS {VIEW_TURNS} TURNOS:")
+        for turn in turns[-VIEW_TURNS:]:
+            if isinstance(turn, dict):
+                summary = str(turn.get("summary", turn.get("tool", "?")))
+            else:
+                summary = str(turn)
+            lines.append(f"- {summary[:160]}")
+
+    @staticmethod
+    def _append_facts(lines: list[str], facts: Any) -> None:
+        """Agrega a la vista la lista de hechos (hasta VIEW_FACTS).
+
+        Args:
+            lines: Lineas de la vista a mutar.
+            facts: Lista de hechos del estado (o valor invalido).
+        """
+        if not isinstance(facts, list) or not facts:
+            return
+        lines.append("HECHOS:")
+        for fact in facts[:VIEW_FACTS]:
+            lines.append(f"- {str(fact)[:160]}")
+
+
+def _truncate_view(view: str) -> str:
+    """Acota la vista a ESSENTIAL_MAX_CHARS en bytes UTF-8.
+
+    Args:
+        view: Texto completo de la vista.
+
+    Returns:
+        Vista acotada con sufijo ``...`` si excede el tope.
+    """
+    if len(view.encode("utf-8")) <= ESSENTIAL_MAX_CHARS:
         return view
+    return view[: ESSENTIAL_MAX_CHARS - 3].rstrip() + "..."
 
 
 def save_snapshot(state: dict[str, Any]) -> SnapshotOutput:

@@ -65,15 +65,15 @@
     "body_keywords": [
       "branch",
       "rigor",
-      "lint",
       "gate",
+      "lint",
+      "check",
       "hubiera",
       "matado",
-      "passed",
-      "trae"
+      "passed"
     ]
   },
-  "source_sha256": "60c9b35ce80cefa59f7d3ccb3c7024a9dd8744381690f701ba17ef96afa3a318",
+  "source_sha256": "1a4e0091cf43f12f93a8999c2c79080053d1cfceb11b22e7a2410bdec6d5888e",
   "provenance": {
     "generator": "scripts/generate_skill_specs.py",
     "generator_version": "1.0.0",

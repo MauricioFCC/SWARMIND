@@ -5,6 +5,7 @@ CRITIQUE y DELIBERATION, incluyendo la variante asincrona (PaCoRe).
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from .models import (
@@ -15,10 +16,14 @@ from .models import (
     DebateStrategy,
     DispatchFn,
 )
+from .strategy_support import _StrategySupportMixin
 
 
-class _StrategiesMixin:
+class _StrategiesMixin(_StrategySupportMixin):
     """Estrategias de debate usadas por DebateOrchestrator."""
+    _majority_winner: Callable[[dict[str, str]], tuple[str, float]]
+    _text_similarity: Callable[[str, str], float]
+
     def _execute_consensus(
         self,
         task: str,
@@ -30,8 +35,29 @@ class _StrategiesMixin:
         """All agents produce answers independently, then vote (conference)."""
         rounds: list[DebateRound] = []
         all_outputs: dict[str, str] = {}
+        rounds.append(self._consensus_round1(
+            task, agents, dispatch_fn, session_id, all_outputs
+        ))
+        if max_rounds >= 2:
+            rounds.append(self._consensus_round2(
+                task, agents, dispatch_fn, all_outputs
+            ))
+            final_answer = rounds[-1].synthesis
+        else:
+            final_answer, _ = self._majority_winner(all_outputs)
+        return self._build_consensus_result(
+            task, agents, session_id, rounds, final_answer
+        )
 
-        # --- Round 1: Independent answers ---
+    def _consensus_round1(
+        self,
+        task: str,
+        agents: list[str],
+        dispatch_fn: DispatchFn,
+        session_id: str,
+        all_outputs: dict[str, str],
+    ) -> DebateRound:
+        """Ejecuta la ronda 1 independiente y devuelve el DebateRound."""
         round1 = DebateRound(round_num=1)
         for agent in agents:
             context = {
@@ -44,62 +70,52 @@ class _StrategiesMixin:
             output = dispatch_fn(agent, task, context)
             round1.agent_outputs[agent] = output
             all_outputs[agent] = output
-
-            # Log via AgentBus
             self._log_agent_message(session_id, agent, task, output, round_num=1)
-
-        # Round 1 confidence: how much do initial answers agree?
         round1.confidence = self._compute_agreement(round1.agent_outputs)
         round1.synthesis = self._synthesize_answers(round1.agent_outputs)
-        rounds.append(round1)
+        return round1
 
-        # --- Round 2 (if max_rounds > 1): Conference / Voting ---
-        if max_rounds >= 2:
-            round2 = DebateRound(round_num=2)
+    def _consensus_round2(
+        self,
+        task: str,
+        agents: list[str],
+        dispatch_fn: DispatchFn,
+        all_outputs: dict[str, str],
+    ) -> DebateRound:
+        """Ejecuta la conferencia/voto de la ronda 2 y fija el ganador."""
+        round2 = DebateRound(round_num=2)
+        for agent in agents:
+            other_outputs = {
+                a: out for a, out in all_outputs.items() if a != agent
+            }
+            conference_context = {
+                "strategy": DebateStrategy.CONSENSUS.value,
+                "round": 2,
+                "previous_outputs": dict(all_outputs),
+                "feedback": {},
+                "phase": "conference_vote",
+                "other_answers": other_outputs,
+            }
+            vote = dispatch_fn(agent, task, conference_context)
+            round2.critique_feedback[agent] = vote
+        winner_output, winner_agreement = self._majority_winner(all_outputs)
+        round2.synthesis = f"Consenso tras conferencia: {winner_output[:200]}"
+        round2.confidence = winner_agreement
+        return round2
 
-            # Each agent reviews all other answers
-            for agent in agents:
-                other_outputs = {
-                    a: out for a, out in all_outputs.items() if a != agent
-                }
-                conference_context = {
-                    "strategy": DebateStrategy.CONSENSUS.value,
-                    "round": 2,
-                    "previous_outputs": dict(all_outputs),
-                    "feedback": {},
-                    "phase": "conference_vote",
-                    "other_answers": other_outputs,
-                }
-                vote = dispatch_fn(agent, task, conference_context)
-                round2.critique_feedback[agent] = vote
-
-            # Determine winner by similarity clustering
-            winner_output, winner_agreement = self._majority_winner(all_outputs)
-
-            round2.synthesis = (
-                f"Consenso tras conferencia: {winner_output[:200]}"
-            )
-            round2.confidence = winner_agreement
-            rounds.append(round2)
-
-        else:
-            # Single round — pick best by agreement directly
-            winner_output, winner_agreement = self._majority_winner(all_outputs)
-
-        # Determine final answer
-        if max_rounds >= 2:
-            final_answer = rounds[-1].synthesis
-        else:
-            final_answer = winner_output
-
-        # Overall confidence: average of round confidences
+    def _build_consensus_result(
+        self,
+        task: str,
+        agents: list[str],
+        session_id: str,
+        rounds: list[DebateRound],
+        final_answer: str,
+    ) -> DebateResult:
+        """Construye el DebateResult final de la estrategia CONSENSUS."""
         overall_confidence = (
             sum(r.confidence for r in rounds) / len(rounds) if rounds else 0.0
         )
-
-        # Agent agreement: how aligned were agents in the final round
         final_agreement = rounds[-1].confidence if rounds else 0.0
-
         return DebateResult(
             session_id=session_id,
             task=task,
@@ -126,102 +142,17 @@ class _StrategiesMixin:
         convergence_threshold: float = CONVERGENCE_THRESHOLD,
         fallback_confidence: float = DEFAULT_CONSENSUS_CONFIDENCE,
     ) -> DebateResult:
-        """
-        Version asincrona de consenso: agentes responden en paralelo (PaCoRe).
-
-        Usa ``asyncio.gather`` para ejecutar el dispatch de todos los agentes
-        de una ronda simultaneamente, reduciendo la latencia de O(n) a O(1).
-        La confianza final se deriva del acuerdo real entre agentes (promedio
-        de la confianza de cada ronda); solo si no hubo rondas validas se usa
-        ``fallback_confidence``. La convergencia temprana usa
-        ``convergence_threshold`` (parametrizable, default historico 0.9).
-
-        Args:
-            task: Tarea a debatir.
-            agents: Lista de agentes participantes.
-            max_rounds: Maximo de rondas de consenso.
-            dispatch_fn: Callable ``(agent, task, context) -> str``.
-            session_id: ID de sesion.
-            convergence_threshold: Acuerdo minimo por ronda (estricto ``>``)
-                para converger y detener rondas adicionales.
-            fallback_confidence: Confianza de respaldo cuando no hay rondas
-                validas que promediar.
-
-        Returns:
-            DebateResult con las respuestas y la confianza derivada del acuerdo.
-        """
-        import asyncio
-
-        rounds: list[DebateRound] = []
-        all_outputs: dict[str, str] = {}
-
-        for rnd in range(max_rounds):
-            round_num = rnd + 1
-            phase = "independent_answer" if round_num == 1 else "conference_vote"
-            contexts = [
-                {
-                    "strategy": DebateStrategy.CONSENSUS.value,
-                    "round": round_num,
-                    "previous_outputs": dict(all_outputs),
-                    "feedback": {},
-                    "phase": phase,
-                }
-                for _ in agents
-            ]
-            round_responses = await asyncio.gather(
-                *[
-                    self._run_async_dispatch(agent, task, dispatch_fn, context)
-                    for agent, context in zip(agents, contexts)
-                ],
-                return_exceptions=True,
-            )
-
-            dr = DebateRound(round_num=round_num)
-            for agent, response in zip(agents, round_responses):
-                if not isinstance(response, str):
-                    continue
-                dr.agent_outputs[agent] = response
-                all_outputs[agent] = response
-                self._log_agent_message(
-                    session_id, agent, task, response, round_num=round_num,
-                )
-
-            if not dr.agent_outputs:
-                break
-
-            dr.confidence = self._compute_agreement(dict(dr.agent_outputs))
-            dr.synthesis = self._synthesize_answers(dict(dr.agent_outputs))
-            rounds.append(dr)
-
-            # Verificar convergencia temprana
-            if (
-                len(dr.agent_outputs) == len(agents)
-                and dr.confidence > convergence_threshold
-            ):
-                break
-
-        overall_confidence = (
-            sum(r.confidence for r in rounds) / len(rounds)
-            if rounds
-            else fallback_confidence
+        """Version asincrona de consenso: agentes responden en paralelo (PaCoRe)."""
+        rounds = await self._run_consensus_rounds_async(
+            task, agents, max_rounds, dispatch_fn, session_id,
+            convergence_threshold,
         )
-
-        return DebateResult(
-            session_id=session_id,
-            task=task,
-            strategy=DebateStrategy.CONSENSUS,
-            rounds=rounds,
-            final_answer=rounds[-1].synthesis if rounds else "",
-            confidence=overall_confidence,
-            agent_agreement=rounds[-1].confidence if rounds else 0.0,
-            metadata={
-                "num_agents": len(agents),
-                "num_rounds": len(rounds),
-                "agents": list(agents),
-                "strategy": DebateStrategy.CONSENSUS.value,
-                "async": True,
-                "convergence_threshold": convergence_threshold,
-            },
+        overall_confidence = self._average_round_confidence(
+            rounds, fallback_confidence
+        )
+        return self._build_async_consensus_result(
+            task, agents, session_id, rounds, overall_confidence,
+            convergence_threshold,
         )
 
     async def _run_async_dispatch(
@@ -263,102 +194,25 @@ class _StrategiesMixin:
     ) -> DebateResult:
         """Primary agent produces an answer, secondary agent critiques, then refinement."""
         rounds: list[DebateRound] = []
-        primary = agents[0]
-        critic = agents[1] if len(agents) > 1 else agents[0]
-        refiners = agents[2:] if len(agents) > 2 else []
-
-        # --- Round 1: Primary agent produces answer ---
-        round1 = DebateRound(round_num=1)
-        context_r1 = {
-            "strategy": DebateStrategy.CRITIQUE.value,
-            "round": 1,
-            "previous_outputs": {},
-            "feedback": {},
-            "phase": "primary_answer",
-        }
-        primary_output = dispatch_fn(primary, task, context_r1)
-        round1.agent_outputs[primary] = primary_output
-        self._log_agent_message(session_id, primary, task, primary_output, round_num=1, phase="primary")
-
-        outputs_so_far: dict[str, str] = {primary: primary_output}
-        feedback_so_far: dict[str, str] = {}
-
-        # Round 1 confidence: baseline
-        round1.confidence = 0.5
-        rounds.append(round1)
-
-        # --- Round 2: Critique ---
-        if max_rounds >= 2:
-            round2 = DebateRound(round_num=2)
-            critique_context = {
-                "strategy": DebateStrategy.CRITIQUE.value,
-                "round": 2,
-                "previous_outputs": dict(outputs_so_far),
-                "feedback": {},
-                "phase": "critique",
-                "answer_to_review": primary_output,
-            }
-            critique = dispatch_fn(critic, task, critique_context)
-            round2.critique_feedback[critic] = critique
-            feedback_so_far[critic] = critique
-            self._log_agent_message(session_id, critic, task, critique, round_num=2, phase="critique")
-            round2.confidence = 0.4  # critique phase — lower confidence
-            rounds.append(round2)
-
-        # --- Round 3 (optional): Refinement by primary ---
-        has_refinement = max_rounds >= 3 or refiners
-        if has_refinement:
-            refiner = refiners[0] if refiners else primary
-            round3 = DebateRound(round_num=3)
-            refine_context = {
-                "strategy": DebateStrategy.CRITIQUE.value,
-                "round": 3,
-                "previous_outputs": dict(outputs_so_far),
-                "feedback": dict(feedback_so_far),
-                "phase": "refinement",
-                "original_answer": primary_output,
-                "critique": feedback_so_far.get(critic, ""),
-            }
-            refined = dispatch_fn(refiner, task, refine_context)
-            round3.agent_outputs[refiner] = refined
-            outputs_so_far[refiner] = refined
-            self._log_agent_message(session_id, refiner, task, refined, round_num=3, phase="refinement")
-
-            # Check if critique was addressed (agreement improvement)
-            addressed = self._critique_addressed(primary_output, refined, feedback_so_far.get(critic, ""))
-            round3.confidence = 0.7 if addressed else 0.4
-            round3.synthesis = refined
-            rounds.append(round3)
-
-        # Final answer: best available
-        if has_refinement:
-            final_answer = rounds[-1].agent_outputs.get(
-                next(iter(rounds[-1].agent_outputs.keys())),
-                rounds[-1].synthesis or primary_output,
-            )
-        else:
-            final_answer = primary_output
-
-        overall_confidence = (
-            sum(r.confidence for r in rounds) / len(rounds) if rounds else 0.0
+        primary, critic, refiners = self._critique_roles(agents)
+        round1, primary_output = self._run_critique_round1(
+            task, primary, dispatch_fn, session_id
         )
-
-        return DebateResult(
-            session_id=session_id,
-            task=task,
-            strategy=DebateStrategy.CRITIQUE,
-            rounds=rounds,
-            final_answer=final_answer,
-            confidence=overall_confidence,
-            agent_agreement=overall_confidence,
-            metadata={
-                "num_agents": len(agents),
-                "num_rounds": len(rounds),
-                "agents": list(agents),
-                "primary_agent": primary,
-                "critic_agent": critic,
-                "strategy": DebateStrategy.CRITIQUE.value,
-            },
+        rounds.append(round1)
+        outputs_so_far = {primary: primary_output}
+        feedback_so_far: dict[str, str] = {}
+        extra, has_refinement = self._run_critique_extra_rounds(
+            task, max_rounds, critic, primary, refiners, primary_output,
+            outputs_so_far, feedback_so_far, dispatch_fn, session_id,
+        )
+        rounds.extend(extra)
+        final_answer = self._critique_final_answer(
+            rounds, primary_output, has_refinement
+        )
+        overall = self._average_round_confidence(rounds, 0.0)
+        return self._build_critique_result(
+            task, agents, session_id, rounds, primary, critic,
+            final_answer, overall,
         )
 
     def _execute_deliberation(
@@ -372,59 +226,130 @@ class _StrategiesMixin:
         """Sequential debate where each agent builds on the previous output."""
         rounds: list[DebateRound] = []
         outputs_so_far: dict[str, str] = {}
-        num_agents = len(agents)
+        self._run_deliberation_rounds(
+            task, agents, max_rounds, dispatch_fn, session_id,
+            rounds, outputs_so_far,
+        )
+        final_answer = self._deliberation_final_answer(rounds)
+        overall_confidence = self._average_round_confidence(rounds, 0.0)
+        agreement = self._deliberation_agreement(rounds)
+        return self._build_deliberation_result(
+            task, agents, session_id, rounds, final_answer,
+            overall_confidence, agreement,
+        )
 
+    def _run_deliberation_rounds(
+        self,
+        task: str,
+        agents: list[str],
+        max_rounds: int,
+        dispatch_fn: DispatchFn,
+        session_id: str,
+        rounds: list[DebateRound],
+        outputs_so_far: dict[str, str],
+    ) -> None:
+        """Ejecuta y acumula las rondas secuenciales de deliberacion."""
+        num_agents = len(agents)
         for i, agent in enumerate(agents):
             if i >= max_rounds:
                 break
-
-            round_i = DebateRound(round_num=i + 1)
-            context = {
-                "strategy": DebateStrategy.DELIBERATION.value,
-                "round": i + 1,
-                "previous_outputs": dict(outputs_so_far),
-                "feedback": {},
-                "phase": "deliberation",
-                "agent_index": i,
-                "total_agents": num_agents,
-            }
-
-            output = dispatch_fn(agent, task, context)
-            round_i.agent_outputs[agent] = output
-            outputs_so_far[agent] = output
-            self._log_agent_message(session_id, agent, task, output, round_num=i + 1, phase="deliberation")
-
-            # Confidence increases as more agents contribute
-            progress = (i + 1) / num_agents
-            round_i.confidence = 0.3 + (progress * 0.5)
-            round_i.synthesis = output
-
+            round_i = self._deliberation_round(
+                task, agent, i, num_agents, outputs_so_far,
+                dispatch_fn, session_id,
+            )
             rounds.append(round_i)
 
-        # Final round's output is the synthesized answer
+    @staticmethod
+    def _deliberation_context(
+        index: int, num_agents: int, outputs_so_far: dict[str, str]
+    ) -> dict[str, Any]:
+        """Construye el contexto de deliberacion de una ronda."""
+        return {
+            "strategy": DebateStrategy.DELIBERATION.value,
+            "round": index + 1,
+            "previous_outputs": dict(outputs_so_far),
+            "feedback": {},
+            "phase": "deliberation",
+            "agent_index": index,
+            "total_agents": num_agents,
+        }
+
+    def _deliberation_round(
+        self,
+        task: str,
+        agent: str,
+        index: int,
+        num_agents: int,
+        outputs_so_far: dict[str, str],
+        dispatch_fn: DispatchFn,
+        session_id: str,
+    ) -> DebateRound:
+        """Ejecuta una ronda de deliberacion secuencial para un agente.
+
+        Args:
+            task: Tarea; agent: agente; index: indice; num_agents: total;
+            outputs_so_far: salidas acumuladas; dispatch_fn: dispatch;
+            session_id: ID de sesion.
+        """
+        round_i = DebateRound(round_num=index + 1)
+        context = self._deliberation_context(index, num_agents, outputs_so_far)
+        output = dispatch_fn(agent, task, context)
+        round_i.agent_outputs[agent] = output
+        outputs_so_far[agent] = output
+        self._log_agent_message(
+            session_id, agent, task, output, round_num=index + 1, phase="deliberation"
+        )
+        round_i.confidence = 0.3 + (((index + 1) / num_agents) * 0.5)
+        round_i.synthesis = output
+        return round_i
+
+    @staticmethod
+    def _deliberation_final_answer(rounds: list[DebateRound]) -> str:
+        """Extrae la respuesta final de la ultima ronda (o cadena vacia).
+
+        Args:
+            rounds: Rondas ejecutadas.
+
+        Returns:
+            Synthesis de la ultima ronda o su primera salida.
+        """
         final_round = rounds[-1] if rounds else DebateRound(round_num=0)
-        final_answer = final_round.synthesis or (
+        return final_round.synthesis or (
             next(iter(final_round.agent_outputs.values()))
             if final_round.agent_outputs else ""
         )
 
-        overall_confidence = (
-            sum(r.confidence for r in rounds) / len(rounds) if rounds else 0.0
-        )
+    def _deliberation_agreement(self, rounds: list[DebateRound]) -> float:
+        """Calcula el acuerdo promedio por pares entre las rondas.
 
-        # Agreement: how consistent were the outputs across rounds
-        texts = [r.synthesis or next(iter(r.agent_outputs.values()), "") for r in rounds]
-        pairwise_similarities = []
-        for i in range(len(texts)):
-            for j in range(i + 1, len(texts)):
-                pairwise_similarities.append(
-                    self._text_similarity(texts[i], texts[j])
-                )
-        agreement = (
-            sum(pairwise_similarities) / len(pairwise_similarities)
-            if pairwise_similarities else 0.0
-        )
+        Args:
+            rounds: Rondas ejecutadas.
 
+        Returns:
+            Similitud promedio por pares o 0.0 si no hay pares.
+        """
+        texts = [
+            r.synthesis or next(iter(r.agent_outputs.values()), "")
+            for r in rounds
+        ]
+        similarities = [
+            self._text_similarity(texts[i], texts[j])
+            for i in range(len(texts))
+            for j in range(i + 1, len(texts))
+        ]
+        return sum(similarities) / len(similarities) if similarities else 0.0
+
+    def _build_deliberation_result(
+        self,
+        task: str,
+        agents: list[str],
+        session_id: str,
+        rounds: list[DebateRound],
+        final_answer: str,
+        overall_confidence: float,
+        agreement: float,
+    ) -> DebateResult:
+        """Construye el DebateResult final de la estrategia DELIBERATION."""
         return DebateResult(
             session_id=session_id,
             task=task,

@@ -1,3 +1,1131 @@
+## [11.137] - 2026-12-30
+
+### Changed
+- **Maintenance activo por defecto (medido)**: `guard_from_env` activo
+  (pass-through sin schemas; `SWARMIND_MEMORY_GUARD=0` off), `HeatPolicy()`
+  default de recencia sin evicción automática (`SWARMIND_MEMORY_HEAT=0` off)
+  y reconciliación SSGM cada `DEFAULT_RECONCILE_EVERY=500` writes
+  (`SWARMIND_RECONCILE_EVERY=0` off). Medición sobre copia de memoria central:
+  0 cuarentenas, 0 duplicados, 0 evictados.
+- **Grafo bi-temporal**: `knowledge_graph_temporal.py` con `valid_from` /
+  `valid_until` / `superseded_at`, `invalidate_edge`, `supersede_outgoing` y
+  `active_view`; `query`/`neighbors`/`find_path` solo sirven aristas vigentes;
+  actualizar una entrada del catálogo supersede sus aristas previas; JSON
+  conserva la historia.
+- **Retiro de stores JSON legacy**: eliminados `persistent_memory.py`,
+  `strategic_memory.py`, sus tests y docs API; docs activas actualizadas
+  (nota de retiro en `investigacion-aplicada.md`).
+- **Refs FRONTIER_RESEARCH**: 15/15 entradas con `local://FRONTIER_RESEARCH/...`
+  marcadas `unverified` y reingeridas (14 revisiones registradas en `history`).
+- **Skips 7 → 0**: `test_fleet_config_drift` usa la flota declarada si Ollama
+  no responde; `test_secure_tmpdir_mode` espía `os.chmod` (portable);
+  `generate_skill_specs` fusiona digest/routing en el contrato manual
+  `atdd-spec` (`provenance.contract=manual`).
+- **Mutación scopeada**: campana de 6 módulos nuevos/cambiados de memoria en
+  WSL/mutmut (`1398` mutantes: `792` killed, `450` survived, `156` no_tests;
+  score evaluable **63.8 %** > baseline `memory_rag` 0.49; ver research).
+- `pyproject.toml` `11.137.0`, `.env.example` documenta opt-out de
+  maintenance; research/spec/ADR del cierre.
+
+## [11.136] - 2026-12-30
+
+### Added
+- **Provenance temporal del catálogo**: `entry_metadata()` y `export()`
+  conservan `retrieved_at` (0/127 → 133/133 entradas tras backfill);
+  `knowledge_catalog_lifecycle.py` registra `created_at`, `updated_at` e
+  `history` (`valid_from`, `superseded_at`, hash/título/URL/estado previos)
+  al actualizar contenido y refresca metadata sin subir versión ni historial
+  cuando solo cambia `retrieved_at`.
+- **CLI `history <catalog_id>`** y `temporal_record()` para auditar versiones
+  y supersesión de entradas; `history` inexistente devuelve exit 1.
+- **Seed público 17 → 23 fuentes**: Mem0, LongMemEval, surveys de memoria de
+  agentes 2025-2026 (2512.13564, 2606.24775, 2602.19320, 2603.07670)
+  verificados por HTTP; research
+  `frontier-2026-12-30-memorias-harness-provenance-temporal.md` y spec
+  `memoria-provenance-temporal.md`.
+
+### Fixed
+- **`KnowledgeGraph.connect` idempotente** por `(source, target, relation)`:
+  reindexar ya no duplica aristas (grafo central 1530 → 772 aristas tras
+  deduplicar); test de regresión.
+
+### Changed
+- Catálogo central: 133 entradas, grafo 523/772, 0 gaps, 26 consultas de uso
+  (22 `useful`, 4 `missing` históricos); `KNOWLEDGE_CATALOG.md` regenerado.
+- `knowledge_catalog.py` refactorizado con mixin de ciclo de vida (475
+  líneas ≤500); version `11.136.0`.
+
+## [11.135] - 2026-12-30
+
+### Added
+- **Catálogo derivado**: `knowledge_catalog_doc.render_catalog_markdown` y CLI
+  `knowledge_catalog.py doc [--write]` regeneran `$MEMORY_ROOT/KNOWLEDGE_CATALOG.md`
+  desde stats y uso vivos (sin copias manuales que derivan); 127 entradas y
+  0 gaps tras la auditoría.
+- **Validación de refs locales**: `knowledge_catalog_refs.missing_local_refs` y
+  `verify <seed> --check-local` detectan `local://DEV-SPACE/...` ausentes o con
+  traversal (42/42 OK en el seed local).
+- **Ciclo de vida completo**: `KnowledgeCatalog.remove(catalog_id)` +
+  `KnowledgeGraph.remove_node(node_id)` + CLI `remove` eliminan filas/indice/grafo
+  sin huérfanos (URL muerta de Misellium corregida).
+- **Doctor de backup**: check no fatal `memory_backup` en
+  `verify_swarmind_setup.py` (OK reciente o deshabilitado; aviso si falta o
+  vence > 2× intervalo).
+
+### Changed
+- **Memoria central auditada**: 3 gaps cerrados con 12 fuentes verificadas en
+  `local_sources.seed.json` (30 → 42 entradas); feedback 16 → 21 `useful`
+  (25 consultas, 4 `missing` históricos); `KNOWLEDGE_CATALOG.md` regenerado
+  con conteos reales (antes 104/6/0 vs 115/20/3).
+- **Backup diario**: tarea `SwarmindMemoryBackup` registrada y ejecutada
+  (nueva copia `ruscadb_20261230_202506`, rotación a 5); `verify_swarmind_setup`
+  6/6 checks OK.
+- Research `frontier-2026-12-30-auditoria-memoria-central.md`, spec
+  `auditoria-memoria-central.md`; docs de conocimiento/spec actualizados;
+  version `11.135.0`.
+
+## [11.134] - 2026-12-30
+
+### Changed
+- **SSOT de ratio N/2N/4N**: nueva `effective_doubling_ratio(times, scales)` en
+  `harness/quality/principle_metrics.py`; `scripts/check_complexity.py` delega
+  en ella (misma fórmula y contrato del gate); tests unit + PBT geométrico y
+  equivalencia con `_effective_ratio`.
+- **Límites auditados**: fórmulas-modelo no eliminables (se blinda
+  `[UNVERIFIED]`/N/2N/4N con test documental); stdlib puro verificado con test
+  AST de imports; sin dependencias nuevas.
+- **Skips 13 → 7**: `test_skill_pec` solo parametriza directorios con
+  `SKILL.md` (excluye `.opencode/skills/auto/`, 5 skips menos);
+  `test_propagation` simula symlink con monkeypatch portable (1 skip menos).
+  Restan 4 local-only Ollama, 1 ACL/chmod Windows y 2 contratos manuales
+  curados, documentados.
+- Research `frontier-2026-12-30-limites-cleanup-formulas-skips.md`, spec
+  `limits-cleanup-formulas-skips.md`; roadmap/MEJORAS/ADR actualizados.
+- Version `11.134.0`.
+
+## [11.133] - 2026-12-28
+
+### Added
+- **`O(·)` como métrica universal**: N1 `CPD` explicita `O(·) medido ANTES de
+  codear` (52 códigos y 4 490/4 500 chars); N2 añade "Métricas y fórmulas
+  universales" con definición formal de `O(·)`, `R(N)=T(2N)/T(N)`, Master
+  theorem/amortizado, ROI/Pareto, precio efectivo de tokens, Amdahl, Little,
+  coverage/MS/detección `1-(1-p)^n`/Beta posterior, riesgo `P×I`/ALE,
+  fiabilidad serie/paralelo, McCabe `E-N+2P` y entropía de Shannon; matriz
+  fórmula→principio (`EDV/CPD/TST/SEG/TKN/FDE/LBM`). N3 amplía unidades,
+  ejemplos y límites ("no reemplaza el benchmark").
+- **Calculadores**: `harness/quality/principle_metrics.py` con 16 funciones
+  puras tipadas y validación de dominio (`ValueError` con WHAT/WHY/WHERE):
+  `scaling_ratio`, `is_linear_scaling`, `amdahl_speedup`, `little_law_wip`,
+  `series_reliability`, `parallel_reliability`, `risk_score`,
+  `annualized_loss_expectancy`, `mutation_score`, `detection_probability`,
+  `shannon_entropy`, `cyclomatic_complexity`, `effective_token_cost`,
+  `return_on_investment`, `pareto_improves`, `beta_posterior_mean`.
+- Tests `harness/tests/test_principle_metrics.py` (unit + PBT); principios
+  v4.3.0 sincronizados en base/min/full y tests/docs de contrato actualizados;
+  research `docs/research/frontier-2026-12-28-principles-metrics-formulas.md`,
+  spec `docs/specs/principles-metrics-o-formulas.md`.
+- Version `11.133.0`.
+
+## [11.132] - 2026-12-28
+
+### Changed
+- **`/frontera` adaptativo**: plantilla ≤1200 chars que detecta stack/lenguaje,
+  gates y docs reales desde `AGENTS.md`, README/docs, CI y manifiestos; ya no
+  exige gates fijos de Python ni ceremonia documental de SWARMIND en proyectos
+  que no la usan. Mantiene 6 fases, `$ARGUMENTS`, esencia frontera, memoria,
+  `publish.py`/push condicional y principios universales.
+- **Skill `frontier-engineering`**: `SKILL.md` y `SKILL.min.md` enlazan
+  `reference/project-adaptation.md`; cierre/TDD con gates del stack detectado,
+  `O(·)` y fórmulas solo si aplican, docs/spec/ADR/commit condicionales a la
+  convención real.
+- **Guía de adaptación** (`reference/project-adaptation.md`): matriz Python,
+  Rust, JS/TS, Go, Java/Kotlin/C#, Ruby/PHP/C/C++, Shell/IaC/SQL y docs-only;
+  situaciones monorepo, legacy sin tests, no algorítmica, docs-only y
+  SWARMIND vs otro proyecto; anti-patrones y principios RSF/FRS, IDP, VER, SMP.
+- Tests `harness/tests/test_frontier_command_adaptation.py`; research
+  `docs/research/frontier-2026-12-28-frontera-adaptativa.md`; spec
+  `docs/specs/frontier-command-adaptativo.md`; guía y `.opencode/README`
+  actualizados; `SKILL.spec.json` y digest de registry regenerados.
+- Version `11.132.0`.
+
+## [11.131] - 2026-12-23
+
+### Added
+- **`gen_docs_api.py --check`**: compara los `.md` esperados contra disco sin
+  escribir (falta/desactualizado/obsoleto); exit 0 sin drift, 1 con drift, 2
+  error; gate `docs-api` en `xtask` (21 gates). `--dry-run` valida el paquete
+  sin mutar. Render con parser Griffe automático: Args/Returns/Raises y
+  métodos de clase ya aparecen en la API generada.
+- **Enlaces externos en CI**: `check_docs_links.py --external` (HEAD→GET,
+  timeout, workers, fetcher inyectable; 4xx transitorios/bloqueos anti-bot y
+  timeouts no bloquean, 404/4xx definitivos sí). Workflow semanal
+  `.github/workflows/docs-external-links.yml` independiente de PR. Medición:
+  202 URLs, 0 fallidos, 7 no verificables.
+- **Sitio HTML mdBook**: `scripts/build_docs_site.py` (ES primario + EN con
+  `book.toml` temporal, landing `index.html`, `--dry-run`, `--json`,
+  `--mdbook-bin`); `.github/workflows/docs.yml` instala mdBook 0.5.4 y usa el
+  script. Build local real OK en `docs/book/{es,en}`.
+- **Históricos ordenados**: `roadmap/estado.md` conciso (66 líneas) y registro
+  completo en `roadmap/estado-historico.md`; índices `docs/specs/README.md`,
+  `docs/research/README.md` y `docs/src/es/reference/README.md` (nota legacy);
+  el gate de enlaces cubre también specs y research (872 docs, 0 rotos).
+- Tests nuevos: `test_docs_external_links.py`, `test_build_docs_site.py`;
+  `test_docs_api.py` ampliado (render, check, dry-run, CLI, PBT); mutación del
+  generador **62/79 (78.5 %)**.
+- Version `11.131.0`.
+
+## [11.130] - 2026-12-23
+
+### Added
+- **API recursiva**: `scripts/gen_docs_api.py` recorre submodulos anidados
+  (`_iter_submodules`), omite privados y `tests`, limpia `.md` obsoletos con
+  cabecera generada y resuelve paquetes por ruta (`a/b`); regenera
+  `docs/src/es/api/` con **694 modulos publicos** y 695 archivos.
+- CLI `gen_docs_api.py --dry-run` para validar sin escribir; `_cleanup_stale_docs`
+  registra errores de lectura (sin `except` silencioso). Tests
+  `harness/tests/test_docs_api.py` (recursion, limpieza, enlaces, dry-run, PBT);
+  mutacion scopeada del generador: 62/79 (78.5 %) tras tests de render/CLI.
+- Research `docs/research/frontier-2026-12-23-auditoria-docs-api.md` y spec
+  `docs/specs/docs-api-recursiva.md`.
+
+### Changed
+- **Barrido CRUD de docs**: eliminadas 69 paginas duplicadas/obsoletas
+  (`agents/*.md` salvo INDEX; `skills/*.md` salvo INDEX/registry/tiers/otras;
+  stubs `technical/*.md`); `technical/manual-tecnico.md` pasa de 1825 a ~140
+  lineas; `registry.md`, `tiers.md` y `otras.md` actualizados a 50 skills;
+  referencias y guias alineadas con RuscaDB y conteos reales.
+- **Gate de enlaces**: `check_docs_links.py` valida todos los `.md` publicos
+  (743 archivos, 0 rotos) ademas de los documentos raiz.
+- Version `11.130.0`.
+
+## [11.129] - 2026-12-23
+
+### Changed
+- **Fachada y navegacion de documentacion**: `README.md` con enlaces rapidos,
+  tabla de comandos, 26 agentes / 50 skills / 8.8k+ tests y RuscaDB como
+  memoria por defecto; `docs/README.md` reorganizado por rol + Diataxis +
+  documentos del repo; `docs/src/es/README.md` y `docs/src/en/README.md`
+  alineados a los conteos reales; `SUMMARY.md` a 50 skills.
+- **Guias raiz racionalizadas**: `GUIA_SWARMIND.md` pasa de 888 a 118 lineas
+  (guia rapida) y `SETUP.md` a guia operativa paso a paso (129 lineas); `CONTRIBUTING.md`
+  (Python 3.12+, rama default, gates) y `SECURITY.md` (version 11.x) al dia.
+- **Detalles corregidos**: `harness/README.md` con ~8.8k tests, 20 gates y
+  comandos `map`/`run`/`test --changed`; guia de agentes y skills a v4.2.0;
+  `opcion-a-ssot-global.md` con 50 skills; research
+  `docs/research/frontier-2026-12-23-docs-navegacion.md` con patrones de
+  OpenHands, OpenAI Agents SDK, CrewAI y Aider.
+- **Propagacion del gate de docs**: `check_docs_links.py` valida 12 documentos
+  raiz (incluye GUIA, SETUP, harness/README y .opencode/README);
+  `check_docs_consistency.py` bloquea claims viejos en hubs publicos; tests
+  `test_docs_image.py`, `test_docs_consistency.py` y contrato de comandos
+  actualizados.
+- Version `11.129.0`.
+
+## [11.128] - 2026-12-23
+
+### Changed
+- **Umbral de mutación `memory_rag` 0.48 → 0.49**: alineado con la medición
+  real ya ratcheteada en `scripts/mutation_baseline.json` (ronda 1: 49.08 %,
+  8067 muertos); `scripts/mutation_scope.py` y `test_mutation_scope.py`
+  actualizados. La meta del 70 % sigue documentada como objetivo de maduración.
+- **Tests asesinos de mutantes** en `test_memory_rag_mutation_killers.py` y
+  `test_semantic_cache_mutation_killers.py` (30 tests): defaults de firmas y
+  ramas de `agent_kpi_tracker/recording.py`, `knowledge_graph.py` y
+  `semantic_cache/core.py` (fail-closed, versión, roles, expiración, sweeper,
+  invalidación). Medición AST scopeada de `knowledge_graph.py`: **52/90 →
+  61/90 (67.8 %)**.
+- Version `11.128.0`.
+
+### Not applied (honest)
+- La campaña AST completa de `memory_rag` (5555 mutantes, 156 archivos) sigue
+  sin ejecutarse: el arranque de pytest por mutante cuesta ~2-4 s en Windows y
+  los intentos con workers paralelos provocaron timeouts que inflarian el
+  score. No se declara alcanzada la meta del 70 %.
+
+## [11.127] - 2026-12-23
+
+### Added
+- **Cobertura de los 34 módulos sin test**: `harness/tests/test_module_coverage_group_a*.py`
+  (10 módulos, 38 tests), `..._group_b_part*.py` (11 módulos, 38 tests) y
+  `..._group_c*.py` (13 módulos, 84 tests); `scripts/module_test_map_baseline.json`
+  queda vacío y el mapa mide **772/772 módulos cubiertos** (160 tests nuevos).
+- **`swarmind test --testmon` opt-in**: `_testmon_available()` detecta el módulo
+  `testmon`; `_default_runner` fija `COVERAGE_CORE=ctrace` para Python 3.14;
+  sin plugin devuelve exit 2 con hint; excluyente con `--changed`;
+  `pytest-testmon>=2.4` añadido a extras dev/test y `uv.lock` (2.4.2,
+  verificado `12 passed` con el plugin real).
+- **RTK 1.4.0 instalado en el PC** vía `winget install rtk-ai.rtk` (verificado
+  `rtk --version` y `rtk gain`); el wrapper interno `swarmind run` sigue sin
+  depender del binario.
+- ADR heredados locales normalizados a `# ADR-` (xfail local de
+  `test_adr_structure` eliminado: 4 passed).
+- Version `11.127.0`.
+
+### Not applied (honest)
+- **Mutación `memory_rag`**: sigue en umbral 0.48. Muestra real de 20 mutantes
+  AST (8 killed = 0.40, 8.66 s/mutante medio con tests mapeados por imports)
+  no alcanza 0.48; la campaña completa de 6056 mutantes es inviable en una
+  corrida (varios tests por mutante y timeouts). No se cambia a 0.70 sin
+  medición que lo respalde.
+
+## [11.126] - 2026-12-23
+
+### Added
+- **Seleccion incremental de tests** `harness/quality/test_selector.py`
+  (`select_tests`, `parse_porcelain`) + `swarmind test --changed`: usa
+  `module_test_map.build_map` (AST) sobre `git status --porcelain`; incluye
+  tests directos e import transitivo, test cambiado a si mismo, fallback a
+  targets si un `.py` de `harness/` no mapea y no ejecuta pytest sin cambios.
+- Spec `docs/specs/smart-test-selection.md`; tests
+  `harness/tests/test_smart_test_selection.py`.
+- Version `11.126.0`.
+
+### Not applied (honest)
+- `pytest-testmon` sigue sin adoptarse (dependencia nueva y tracer en Python
+  3.14); `swarmind test --changed` es la alternativa sin dependencias.
+- La seleccion es por imports AST: imports dinamicos pueden requerir targets
+  explicitos; modulos centrales mapean cientos de tests.
+
+## [11.125] - 2026-12-23
+
+### Added
+- **Compresor de salida shell** `harness/quality/shell_compress.py` (ANSI,
+  CRLF, JSON minificado, dedupe, clip de lineas, presupuesto de lineas/chars con
+  marca `[TRUNCADO: ...]`, invariante `out <= raw`, `saved_pct`, tokens `//4`)
+  + CLI `swarmind run` (exit passthrough, `--json`) + comando `/run`.
+- **CLI `swarmind map`**: expone `harness.context.repomap.build_repomap` con
+  `--root/--budget/--include-tests/--json` y resumen `files/symbols/kept/tokens`;
+  comando `/map`. Medido en repo: `763 tokens`, `3055 chars` (vs 5.5M chars de
+  fuentes no-test) con `budget=800`; fix BOM UTF-8 en `repomap._read_safe`.
+- **MCP frontera**: `ast-grep` (`uvx ... ast-grep-server`, tools verificadas
+  `dump_syntax_tree`, `test_match_code_rule`, `find_code`, `find_code_by_rule`)
+  y `repomix` (`npx -y repomix --mcp --sandbox`, tools read-only) en
+  `mcp_servers.yaml` (29 servers, deshabilitados por defecto) + mapeos
+  `servers_for_task`/`servers_for_skill` (codebase-comprehension/mcp-toolkit).
+- Tests: `test_shell_compress.py` (unit + PBT), `test_frontier_tools_cli.py`,
+  `test_mcp_frontier_servers.py`; contratos de comandos actualizados a 9
+  comandos y registry MCP a 29 servers.
+- Research/specs: `docs/research/frontier-2026-12-23-tools-tokens.md`,
+  `docs/specs/{shell-output-compressor,repomap-cli,mcp-frontier-servers}.md`.
+- Version `11.125.0`.
+
+### Not applied (honest)
+- `pytest-testmon` no se adopta ahora: nueva dependencia y cautela Python 3.14
+  (`COVERAGE_CORE=ctrace`); se evaluara con `module_test_map` como alternativa.
+- No se instala el binario RTK externo: se implementa el compresor interno con
+  sus invariantes (nunca peor, exit passthrough, presupuesto explicito).
+
+## [11.124] - 2026-12-23
+
+### Added
+- **Comando `/memoria`** (`.opencode/commands/memoria.md`): cierra el ciclo MEM
+  search -> feedback (`useful|stale|missing`) -> gaps con
+  `scripts/knowledge_catalog.py`.
+- Contrato ejecutable `harness/tests/test_opencode_commands_contract.py`:
+  frontmatter oficial, `$ARGUMENTS`, placeholders soportados, paths existentes,
+  tamano/ortogonalidad (Go CLR/ORT/STD/AUT), detalles por comando y docs al dia.
+- PBT en `harness/tests/test_bounded_recursion.py` (limites de recursion,
+  early-stop, `record` no negativo, `max_depth=0`).
+- Entradas oficiales OpenCode (commands/rules/tui) en la memoria global e
+  ingesta/feedback registrados (`knowledge_catalog.py`: 112 entradas, usage 11).
+
+### Changed
+- `/frontera`, `/dispatch`, `/ver` cablean `scripts/plan.py`,
+  `scripts/feature_check.py` y `scripts/knowledge_catalog.py`.
+- `/patch-free` elimina el placeholder invalido `$MODEL`; `/mcp` corrige a
+  `mcp.timeout` V2 >= 90000 ms.
+- `.opencode/README.md` reescrito (26 agentes, 50 skills, 7 comandos, RuscaDB);
+  guias y specs corregidas (50 skills, 26 agentes, `fail_under = 80`,
+  recursion parcial implementada); `project_config.yaml` `skill_count` 42 -> 50.
+- **Principios universales v4.2.0**: nuevo contrato Go `LBM` (*Less can be
+  more*: la minima que cumple) en N1, taxonomia `ARC` y `base_principles*.md`
+  (52 codigos; presupuesto N1 <=4500 chars respetado); tests de principios y
+  spec `principles-go-adaptation.md` actualizados.
+- Version `11.124.0`.
+
+### Not applied (honest)
+- No se crea skill/comando Go nuevo (duplicaria `base_principles` N1).
+- `/memoria` no persiste feedback por si solo: lo ejecuta el agente al usar
+  una entrada (regla MEM).
+
+## [11.123] - 2026-12-22
+
+### Changed
+- **F3 = 0**: los 44 módulos de test >500LC divididos en `test_*_part2/part3.py` ≤500LC (sin duplicar ni renombrar tests referenciados por seeds).
+- **F5 = 0**: las 84 funciones >30LC restantes (7 en `run.py`/`run_flows.py`/`run_support.py`, 77 en `harness/tests/`) y el resto de paquetes (304 en 25 paquetes/raíz, 200 en orchestrator, 195 en memory_rag, 97 en scripts+4 subpaquetes) refactorizadas a ≤30LC con helpers privados; `scripts/architecture_baseline.json` = `0 F3 / 0 F5`.
+- `harness/security/zero_trust_support.py` sin ciclo de imports; helpers de `aifactory`/`run_commands` movidos a `lazy_loader.py`/`command_runner.py`; NAM corregido (`multi_provider_helpers.py`, `agent_files_helpers.py`).
+- `test_ollama_client.py` conserva `test_chat_forwards_options_when_provided` (seed SWE-bench); `local_executor.py`/`ollama_client.py` preservan literales de seeds.
+- Versión `11.123.0`.
+
+### Not applied (honest)
+- `memory_rag` mantiene umbral de mutación 0.48 (meta 70% no alcanzada; 6056 mutantes AST; campaña completa no ejecutada).
+
+## [11.122] - 2026-12-22
+
+### Changed
+- **SP-18 lote 5**: 20 módulos core >500LC restantes divididos en fachadas + submódulos <=450LC (F3 64→44; los 44 restantes son módulos de test >500LC); renombrado snake_case sin `_` inicial.
+- **Mypy**: eliminados los 20 `# mypy: ignore-errors` y tipados los submódulos nuevos sin re-introducirlos; `mypy-ratchet` verde (1303 errores <= baseline 1447).
+- `harness/model_router/ollama_client.py` y `local_executor.py` conservan literales referenciados por seeds SWE-bench (`DEFAULT_KEEP_ALIVE`, `_is_degenerate_output`, guard VRAM Unsloth); `run_flows.py` sin RUF001.
+- Versión `11.122.0`.
+
+### Not applied (honest)
+- Quedan 44 módulos de test >500LC y 871 funciones >30LC (F5) de deuda legacy; `memory_rag` mantiene umbral de mutación 0.48 (meta 70% no alcanzada; 6056 mutantes AST).
+
+## [11.121] - 2026-12-22
+
+### Changed
+- **SP-18 lote 3 (módulos >900LC)**: `ruscadb_store.py` (2686→182LC +
+  9 submódulos ≤411LC), `sandbox_executor.py` (1196→450LC + 4 ≤340LC),
+  `ruscadb.py` (1161→143LC + 6 ≤394LC), `local_models.py` (1049→187LC +
+  4 ≤440LC) y `routing_mutation.py` (909→217LC + 6 ≤241LC); fachadas con
+  re-export de API y contract tests nuevos (`test_ruscadb_facade.py`,
+  `test_routing_mutation_facade.py`).
+- **SP-18 lote 4**: 33 funciones >100LC restantes reducidas a ≤30LC;
+  0 funciones no-test >100LC.
+- **SP-13 cierre**: 71 `except` silenciosos (56 archivos) pasan a
+  `logger.warning/debug` conservando flujo; `scripts/silent_except_baseline.json`
+  queda en `{break:0, continue:0, pass:0, return_none:0}`.
+- Ratchet arquitectura: F3 69→64, F5 915→871
+  (`scripts/architecture_baseline.json`).
+- IST 2026 verificado a texto completo (PDF 18 páginas, 550 proyectos,
+  942 bugs, 12 root causes, 25 fix patterns, +196 anti-patrones).
+- Versión `11.121.0`.
+
+### Not applied (honest)
+- `memory_rag` mantiene umbral de mutación 0.48: la población AST mide
+  6056 mutantes en 132 archivos y la campaña completa no se ejecutó; no se
+  declara la meta del 70%.
+- Quedan 64 módulos >500LC y 871 funciones >30LC de deuda legacy (F3/F5).
+- 20 mixins mecánicos extraídos de código legacy llevan
+  `# mypy: ignore-errors` para no empeorar el ratchet de tipos.
+
+## [11.120] - 2026-12-22
+
+### Changed
+- **SP-18 strangler lote 2**: `harness/qa/detector.py:scan` (132→≤30LC) y
+  `harness/orchestrator/worktable/core.py:debate` (125→≤30LC) extraen
+  helpers por responsabilidad manteniendo la API pública intacta.
+- Baseline `scripts/architecture_baseline.json`: F3 69, F5 917→915.
+- Contract tests nuevos en `harness/tests/test_strangler_contracts.py`
+  (`TestFachadaDetector`, `TestFachadaWorktable`; 16 casos en total).
+- Versión `11.120.0`.
+
+### Not applied (honest)
+- SP-18 sigue parcial: los 5 módulos >900LC (`ruscadb_store.py`,
+  `sandbox_executor.py`, `ruscadb.py`, `local_models.py`,
+  `routing_mutation.py`) y las funciones >100LC restantes quedan para lotes
+  siguientes. Los 71 `except` silenciosos siguen en baseline.
+
+## [11.119] - 2026-12-22
+
+### Changed
+- **SP-18 strangler lote 1**: `harness/qa/orchestrator.py` (`execute`
+  174→≤30LC, `_ejecutar_capa`, `_calcular_calidad_global`),
+  `harness/memory_rag/optimization_pipeline/core.py` (`optimize` 172→≤30LC,
+  `__init__`, `record_response`, `get_stats`) y
+  `harness/validation/pbt_stage.py` (`_infer_pbt_hypotheses` movida a
+  `harness/validation/pbt_templates.py` con import perezoso; `run_pbt_stage`
+  106→≤30LC). API pública intacta; módulos ≤500LC.
+- Baseline `scripts/architecture_baseline.json`: F3 70→69 y F5 929→917
+  (ratchet decrease-only).
+- Tests nuevos: `harness/tests/test_strangler_contracts.py` (11 contract
+  tests de firmas, retornos, validaciones y paridad de plantillas).
+- Versión `11.119.0`.
+
+### Not applied (honest)
+- SP-18 no cierra: los 5 módulos >900LC (`ruscadb_store.py` 2686,
+  `sandbox_executor.py` 1196, `ruscadb.py` 1161, `local_models.py` 1049,
+  `routing_mutation.py` 909) y las funciones >100LC restantes quedan para
+  lotes siguientes. Los 71 `except` silenciosos siguen en baseline.
+
+## [11.118] - 2026-12-22
+
+### Added
+- **SP-17 mutación long-standing con caché (Windows nativo)**:
+  `harness/quality/mutation_generator.py` (mutantes AST deterministas con id
+  estable y hash del fragmento), `harness/quality/mutation_population.py`
+  (población JSON versionada, estados `killed`/`survived`/`stale`,
+  invalidación por id o hash de tests, `stale` fuera del score),
+  `harness/quality/mutation_runner.py` (subproceso con `sitecustomize.py` y
+  `MetaPathFinder`, sin `os.fork`), `harness/quality/mutation_campaign.py` y
+  `scripts/mutation_population.py` (`--packages`, `--all-core`,
+  `--population`, `--max-workers`, `--timeout`, `--gate`, `--json`).
+- Población versionada `scripts/mutation_population.json` (77 mutantes de
+  `harness/kernel`): campaña real en Windows 73 killed / 4 survived
+  (94.81%, umbral 90%); segunda corrida `reused=77 new=0 stale=0` en 12.8 s
+  (vs 80.5 s inicial).
+- **SP-19 salud con `unknown` explícito (sin datos != fallo)**:
+  `HealthVerdict` incluye `unknown`, `gate_status` por gate
+  (`pass`/`fail`/`unknown`), `token_hit_rate`/`token_gate_ok` y conteos de
+  drift pasan a `None` sin medidor, `SCHEMA_VERSION=2`; JSON/Markdown
+  muestran `unknown`; CLI con exit 0 para `unknown` y exit 1 solo para
+  `unhealthy`.
+- Tests nuevos: `harness/tests/test_mutation_population.py` (31 casos:
+  generador, población, refresco/caché, reporte, campaña, runner, CLI) y
+  `TestUnknownState` en `test_harness_health.py` (AC-HLT1..4).
+- Verificación de la referencia IST 2026 (`10.1016/j.infsof.2026.108264`):
+  `[VERIFIED]` parcial por metadatos/autores/resumen indexado (12 root causes,
+  25 fix patterns, Unhandled Exception 50.64%).
+
+### Changed
+- Tests de `test_harness_health.py` actualizados solo por cambio de contrato:
+  sin medidores el veredicto es `unknown` (antes `degraded` por
+  `token_hit_rate=0.0`), `skills_total` es `None` sin drift y
+  `test_degraded_devuelve_exit_0` pasa a
+  `test_sin_telemetria_da_unknown_exit_0`; `test_none_safe` verifica
+  `gate_status`.
+- `scripts/harness_health.py` y `.github/workflows/skills-quality.yml`
+  documentan exit 0 para `unknown`.
+- Versión `11.118.0`.
+
+### Not applied (honest)
+- SP-18 (strangler de módulos >900LC) y limpieza de los 71 `except`
+  silenciosos quedan para 11.119. `harness/domain` no tiene fuentes mutables
+  propias (solo Protocols), por lo que su umbral 75% queda declarado sin
+  campaña; `harness/memory_rag` mantiene 0.48 (baseline real 48.4%) y no el
+  70% del spec (sigue como meta). El PDF completo del estudio IST 2026 sigue
+  sin leerse (403/PDF no soportado); solo se usó el resumen indexado.
+
+## [11.117] - 2026-12-22
+
+### Added
+- **SP-15 ratchet mypy por paquete**: `harness/quality/mypy_ratchet.py`,
+  `harness/quality/ratchet.py`, `scripts/check_mypy_ratchet.py` y baseline
+  `scripts/mypy_baseline.json` (mypy 2.3.1, 27 paquetes, 1447 errores;
+  reproducible en dos corridas). Flags fijos y gate `mypy-ratchet` en
+  `xtask`; CI `type-check` ejecuta `--gate` sin `|| true`.
+- **SP-16 fase 2 ratchet de cobertura**: `harness/quality/coverage_ratchet.py`,
+  `scripts/check_coverage_ratchet.py` y baseline
+  `scripts/coverage_baseline.json` (32 paquetes, 87.14% global medido tras
+  los tests nuevos; 86.38% en HEAD).
+  CI `coverage` genera `coverage.json`, ejecuta el ratchet por paquete y
+  publica XML+JSON como artifact.
+- **SP-20 ratchets de calidad**: `harness/quality/review_ratchet.py` +
+  `scripts/check_review_rules_ratchet.py` con baseline por `rule_id`
+  (`scripts/review_rules_baseline.json`, 246 hallazgos); `cli_audit`
+  `--gate/--write-baseline/--baseline` con baseline de WARN
+  (`scripts/cli_audit_baseline.json`, 110 WARN / 0 ERROR); gates
+  `review-rules` y `cli-contract`. `harness/quality/audit_patterns.py`
+  excluye comentarios de `quality_audit` con tests unitarios + PBT.
+- **SP-21 mapa módulo→tests por AST**: `harness/quality/module_test_map.py`,
+  `scripts/module_test_map.py`, baseline de 34 módulos sin cobertura y gate
+  `module-test-map`; primer lote de 5 módulos con tests feliz/error
+  (`harness/tests/test_module_coverage_batch1.py`).
+- **SP-22 duraciones de suite**: `--durations=25 --durations-min=0.5` en CI
+  `test`/`coverage`/`regression` y artifact `pytest-durations.log`; medición
+  local documentada (383.34 s con coverage; sin xdist por estado compartido).
+- Tests nuevos: `test_ratchets.py`, `test_module_test_map.py`,
+  `test_quality_audit_patterns.py`, `test_module_coverage_batch1.py` y casos
+  SP-20 en `test_cli_contract.py` (incluyen PBT).
+
+### Changed
+- Gates de `xtask`: 17 → 21 (`mypy-ratchet`, `review-rules`, `cli-contract`,
+  `module-test-map`); `test-xtask` sin conteos fijos.
+- Versión `11.117.0`.
+
+### Not applied (honest)
+- SP-17 (mutación long-standing/caché y campaña real Windows), SP-18
+  (strangler >900LC), SP-19 (`unknown` en `harness_health`) y verificación
+  de la referencia IST 2026 quedan para los ciclos 11.118–11.119. Los 71
+  handlers silenciosos históricos siguen en baseline; no se corrigieron en
+  este ciclo. `pytest-xdist` no se activó (estado compartido no aislado).
+  El ratchet de cobertura corre en CI (job `coverage`), no en `xtask`.
+
+## [11.116] - 2026-12-22
+
+### Added
+- **SP-13 ratchet de excepciones silenciosas** (`harness/quality/silent_except.py`,
+  `scripts/check_silent_except.py`, `scripts/silent_except_baseline.json`):
+  escáner AST de handlers cuyo cuerpo solo hace `pass`/`continue`/`break`/
+  `return None`; baseline versionado de 71 hallazgos (59 en `harness/` no-test
+  + 12 en `scripts/`) y gate `except-ratchet` (kind `ratchet`, fast) en
+  `scripts/xtask.py` — la política pasa de 15 a 16 gates (incluye `tests`).
+  Tests en `harness/tests/test_silent_except.py` (10, incluye PBT).
+- **SP-14 helpers de entorno canónicos** (`harness/common.py`): `env_int`/
+  `env_float` con warning contextual (`source`/`log`); migrados los 5
+  módulos consumidores (`backend_config`, `request_governor`, `library_drift`,
+  `local_first`, `harness_health`) mediante `functools.partial`, eliminando
+  9 copias privadas `_env_int`/`_env_float`. Tests en
+  `harness/tests/test_common_env.py` (incluye PBT).
+- **Retrospectiva completa**: `docs/research/frontier-2026-12-22-retrospectiva-optimizacion.md`
+  con inventario medido (86.93% de cobertura real, 8455 passed; mypy 1447
+  errores no-test; F3=70/F5=929; 243 hallazgos `review_rules`; 110 WARN CLI)
+  y `docs/specs/retrospective-improvement-suite.md` con SP-13…SP-22.
+
+### Changed
+- **SP-16 parcial** (`pyproject.toml`): `fail_under` de cobertura 62 → 80,
+  alineado con CI T2 (`--cov-fail-under=80`) y comentario fechado con la
+  medición real 86.93% (39 695 / 45 661 sentencias, 8455 passed). El ratchet
+  por paquete queda especificado (SP-16).
+- Versión `11.116.0`.
+
+### Not applied (honest)
+- SP-15 (ratchet mypy por paquete), SP-17 (mutación long-standing), SP-18
+  (strangler de módulos >900LC), SP-19 (`unknown` en `harness_health`),
+  SP-20 (ratchets `review_rules`/`cli_audit`), SP-21 (mapa módulo→test por
+  imports), SP-22 (presupuesto de tiempo de suite) quedan especificados con
+  ACs testeables para ciclos siguientes. No se ejecutó mutación completa en
+  Windows (mutmut 3.x requiere fork).
+
+## [11.115] - 2026-12-22
+
+### Added
+- **Política CPL «compilar solo al final»** en `AGENTS.md` (canon + global):
+  escribir código y tests en su totalidad y compilar una sola vez al cerrar
+  la unidad de trabajo; prohibido compilar por archivo/paso; fase de
+  corrección = un error a la vez con `cargo check`. Research:
+  `docs/research/frontier-2026-12-22-compile-last-agents.md`; spec:
+  `docs/specs/compile-last-policy.md`. Propagado a los repos Rust con
+  doctrina propia (Baseline, CQE, Misellium, RuscaDB) y a
+  `de_0_a_Alfa/Libro_de_0_a_Alfa/rust-examples`.
+
+## [11.114] - 2026-12-18
+
+### Added
+- **SP-02 locked bench** (`harness/evals/locked_bench.py`): `run_bench` con
+  `BenchTask`, trials, IC95% de Wilson, 50 tareas demo deterministas,
+  carga JSONL y `verify_report`; ejecutor inyectado.
+- **SP-03 iso-presupuesto** (`harness/evals/iso_budget.py`): `BudgetMeter`
+  que bloquea sobregasto sin mutar consumo y `compare_iso` solo válido si
+  ambos brazos respetan el mismo presupuesto.
+- **SP-04 capacidades** (`harness/orchestrator/capability_sandbox.py`):
+  allowlist de lectura/escritura con containment, ejecución sin shell meta,
+  red/env explícitas, `enforce` con `PermissionError` y journal de auditoría
+  (política en proceso; sandbox de SO queda como adaptador).
+- **SP-05 ablación** (`harness/evals/ablation.py`): `HarnessProfile`,
+  `LITE_PROFILE` (`swarmind-lite`), matriz de ablación, `run_ablation` y
+  `marginal_loss_pp`.
+- **SP-06 handoff longrun** (`harness/orchestrator/longrun_handoff.py`):
+  estado de ítems con evidencia, digest sha256, validación, `advance_handoff`,
+  round-trip JSON y `compact_handoff` acotado.
+- **SP-07 evaluador separado** (`harness/evals/independent_evaluator.py`):
+  claims verificados contra evidencia (`equals/contains/nonzero/present/
+  digest`); `self_report` nunca se evalúa.
+- **SP-08 routing medido** (`harness/observability/usage_meter.py`):
+  consumo real por modelo, ratio real/estimado y `route` por media medida
+  con presupuesto de tokens.
+- **SP-10 skill lift IC95%** (`harness/evals/skill_lift_ci.py`):
+  `analyze_pairs` con varianza pareada (n10/n01) y veredicto por IC.
+- **SP-11 memoria ACE sleep-time** (`harness/evolve_loop/sleep_time.py`):
+  consolidación offline con dedupe Jaccard, poda por utilidad/edad,
+  presupuesto de entradas/caracteres y bloque de playbook.
+- **SP-12 supply chain** (`harness/security/supply_chain.py` +
+  `scripts/supply_chain.py`): SBOM determinista (pyproject + `uv.lock`),
+  manifiesto sha256 en streaming, verificación de integridad/rutas y
+  detección de binarios nativos; CLI `--sbom/--manifest/--verify/
+  --check-binaries`. Hallazgo real sobre el repo: `--check-binaries` reporta
+  los 2 binarios RuscaDB versionados (`ruscadb_ffi.dll`, `libruscadb_ffi.so`).
+- Spec `docs/specs/harness-evidence-suite.md` con ACs de SP-02…SP-12.
+
+### Changed
+- Research `frontier-2026-12-18-harness-evidence.md`: tabla de gap
+  actualizada (10 specs implementadas a nivel de librería/adaptador).
+
+## [11.113] - 2026-12-18
+
+### Added
+- **Harness Card (SP-01)**: `harness/observability/harness_card.py` +
+  `scripts/harness_card.py`. `HARNESS.json` por run con `schema_version`,
+  `card_id` (sha256 determinista), commit, versión, modelo, **8 componentes en
+  3 bandas** (Cognitive/Control/Assurance), `skills_digest`, límites de modelo,
+  servidores MCP y **journal de mutaciones** (antes/después) que no altera el
+  `card_id`. `verify_card` valida schema; CLI `--out`/`--verify`.
+- **Gate de consistencia docs ↔ repo (SP-09)**: `scripts/check_docs_consistency.py`
+  compara agentes/skills/Python reales con `README.md` y bloquea claims legacy
+  en `harness/README.md` (LanceDB, 21 agentes, 19 skills, Python 3.10).
+  Nuevo gate `docs-consistency` en `xtask` (15 gates + tests).
+- Specs `docs/specs/harness-card.md` y `docs/specs/docs-ssot-drift.md`; research
+  `docs/research/frontier-2026-12-18-harness-evidence.md` (8 arXiv y 2 URLs de
+  Anthropic verificadas, 5 hipótesis, estado de SP-01…SP-12).
+- Tests: `test_harness_card.py` (8) y `test_docs_consistency.py` (5) con
+  mutantes (sin conteo, sin componente, sin journal).
+
+### Fixed
+- **`harness/README.md`**: 690 líneas con 21 agentes / 19 skills / Python 3.10 /
+  «LanceDB obligatorio» → 70 líneas veraces (26/50, Python 3.12+, RuscaDB
+  único backend), apuntando al README raíz y `docs/` como SSOT.
+
+## [11.112.1] - 2026-12-09
+
+### Fixed
+- Salida UTF-8 de la fachada `swarmind` (pipe/redirección en Windows).
+- Medición corregida del ahorro del brief: 80,6 % sin diff, 40,6 % con diff
+  real de 3,5 KB.
+
+## [11.112] - 2026-12-09
+
+### Added
+- **Fachada CLI `swarmind`** (`scripts/swarmind.py`) con subcomandos
+  ortogonales que delegan en lo existente: `plan`, `brief`, `evidence`,
+  `audit`, `review`, `doctor`, `test`; sin prompts interactivos, `--json` donde
+  aplica y exit 0/1/2.
+- **Paquete de contexto** `harness/quality/context_brief.py`: título,
+  criterios de aceptación, diffstat, riesgos y extracto con presupuesto de
+  caracteres; reporta `input_chars`, `output_chars` y `saved_pct`. Truncado
+  explícito y presupuesto mínimo de 200.
+- Spec `docs/specs/swarmind-cli.md` y research
+  `docs/research/frontier-2026-12-09-cli-tokens.md` (Go, cli-for-agent,
+  context engineering, Agentless; 5 hipótesis).
+- `harness/tests/test_swarmind_cli.py`: 17 tests con PBT y 3 mutantes.
+- Paso 0 del skill `frontier-engineering` cita `swarmind brief` para contexto
+  acotado.
+
+### Measured
+- `swarmind brief` sobre una spec real sin diff: **80,6 %** de caracteres
+  ahorrados; con un diff real de 3,5 KB (spec + diff = 6 694 chars → 3 976):
+  **40,6 %** (el ahorro crece con el tamaño del diff).
+- `swarmind doctor` compone verify + wire + canary en un comando.
+
+## [11.111] - 2026-12-09
+
+### Added
+- **Contrato de CLI para agentes** (`cli-for-agent` del ecosistema de Cursor):
+  `harness/quality/cli_contract.py` audita los scripts con reglas deterministas
+  — `input`/`getpass` sin `--non-interactive` (ERROR), destructivo sin
+  `--dry-run`, sin `--json`, sin `Uso:`/`Exit:` y sin errores accionables
+  (WARN) — y `scripts/cli_audit.py --paths scripts [--strict] [--json]`.
+- Spec `docs/specs/cli-contract.md` y research
+  `docs/research/frontier-2026-12-09-poteto-methods.md` (repos de Lauren Tan,
+  comparación con Reflexion, ExpeL, Voyager y Agentless; 5 hipótesis).
+- `harness/tests/test_cli_contract.py`: 11 tests con PBT y 2 mutantes.
+- Medición del repo: **110 WARN, 0 ERROR** en `scripts/` (40 sin `--json`, 37
+  sin error accionable, 22 sin `Exit:`, 9 sin `Uso:`, 2 sin `--dry-run`).
+
+## [11.110] - 2026-12-09
+
+### Added
+- **Cableado del canary**: `harness/quality/canary_store.py` (JSONL
+  append-only con `variant`/`stage`/`success`/`critical` y resumen por etapa) y
+  CLI extendida: `--record success|failure|critical`, `--status` (evalúa el
+  plan desde el almacén) y `--report` (resumen advisory).
+- Paso 3 en el bloque compartido de agentes (`_shared/flujo-swarmind.md`):
+  registrar el outcome de la sesión; propagado a los 26 agentes y sus min.
+- `publish.py` ejecuta `canary.py --report` tras `verify` en modo advisory
+  (un fallo del canary no bloquea la publicación).
+- `harness/tests/test_canary_store.py` (10 tests + 2 mutantes) y contrato de
+  publish actualizado (3er script + advisory).
+
+## [11.109] - 2026-12-08
+
+### Added
+- **Canary de prompts y skills con decisión estadística**:
+  `harness/quality/canary.py` con asignación determinista por SHA-256
+  (`bucket`/`assign`), cota de Wilson (`wilson_bounds`), evaluación por etapa
+  (`HOLD` con muestra insuficiente, `ROLLBACK` con fallo crítico o cota inferior
+  por encima del umbral, `PROMOTE` con cota superior por debajo) y plan de
+  etapas (`5→20→50→100`) que se detiene en la primera que no promueve.
+- CLI `scripts/canary.py` (`--samples`, `--failures`, `--max-fail-rate`,
+  `--bucket`, `--json`; exit 0/1/3/2).
+- Spec `docs/specs/canary-rollout.md` y research
+  `docs/research/frontier-2026-12-08-canary.md` (Google SRE canarying, Wilson,
+  Evan Miller).
+- `harness/tests/test_canary.py`: 18 tests con PBT y 3 mutantes (cota, fallo
+  crítico, bucket constante).
+
+## [11.108] - 2026-12-08
+
+### Added
+- **Cableado universal de agentes al flujo SWARMIND**: `scripts/wire_agents.py`
+  inyecta un bloque único (`.opencode/agents/_shared/flujo-swarmind.md`) en los
+  **26 agentes base**, entre marcadores, de forma idempotente y verificable con
+  `--check`. Los `.agent.min.md` se regeneran con el bloque.
+- `harness/tests/test_pstack_wiring.py` ampliado: valida todos los agentes,
+  marcadores, tamaño ≤6 líneas, `wire_agents --check` y ausencia de rutas.
+
+### Changed
+- `coordinator.md` compactado (≤70 líneas) para alojar el bloque sin romper su
+  presupuesto; la política sigue en `coordinator_policy.yaml`.
+- Regeneración de `.agent.min.md` (26): converge el drift previo de
+  `alpha-miner`, `guardian`, `scientist` y `security-engineer` (los base son la
+  SSOT).
+
+### Docs
+- Spec `pstack-agent-skills-flow.md` AC-PW2/AC-PW5 actualizadas a cobertura
+  total (26/26) y gate `--check`.
+
+## [11.107] - 2026-12-08
+
+### Added
+- **Taxonomía de causa en el Failure Registry** (system design, lección 3):
+  `CauseClass` (`hardware`, `software`, `people`, `ai-code`) en
+  `FailureRecord`/`FailureRegistry.record`, retrocompatible (sin campo →
+  `software`) y validada con WHAT/WHY/WHERE.
+- Spec `docs/specs/failure-cause-taxonomy.md` y research
+  `docs/research/frontier-2026-12-08-system-design.md` (9 lecciones auditadas
+  contra el harness: 7/9 ya cubiertas, gap real = causa de sistema).
+- `harness/tests/test_failure_cause_class.py` (6 tests + mutantes).
+
+## [11.106] - 2026-12-08
+
+### Added
+- **Cableado de agentes y skills al flujo pstack**:
+  - `frontier-engineering/SKILL.md`: **Paso 0** — `scripts/plan.py` (playbook),
+    `scripts/feature_check.py` (evidencia) y `scripts/review_rules.py --diff`
+    (correcciones), con cita del principio que cambió una decisión.
+  - `agent-rigor/SKILL.md`: los tres comandos como gate determinista pre-merge.
+  - Agentes `coordinator`, `builder`, `reviewer`, `guardian` y `qa-engineer`:
+    sección `## Flujo pstack` (3 pasos, ≤6 líneas) en el prompt base y en su
+    `.agent.min.md`.
+- Spec `docs/specs/pstack-agent-skills-flow.md` (AC-PW1..PW6) y research
+  `docs/research/frontier-2026-12-08-pstack-wiring.md` (4 hipótesis, fuentes
+  verificadas).
+- `harness/tests/test_pstack_wiring.py`: 15 tests (marcadores, bloque corto,
+  ausencia de rutas personales, conteo de skills, mutación).
+
+### Changed
+- `SKILL.spec.json` de `agent-rigor` y `frontier-engineering` regenerado;
+  `skills_registry.yaml` re-hasheado (2 digests).
+
+### Docs
+- Sin skills nuevos: la cuenta 50/26 se mantiene (IDP).
+
+## [11.105] - 2026-12-08
+
+### Added
+- **Integración pstack completa** (Lauren Tan; plugin Cursor, port Claude Code,
+  super-board de Eric Tech):
+  - `harness/quality/principles.py`: los **24 principios con nombre**
+    (`prove-it-works`, `explain-the-number`, `laziness-protocol`…) mapeados a
+    códigos N1 existentes; 24/24 sin huérfanos.
+  - `harness/quality/playbooks.py`: **router por intención** con 7 playbooks
+    (investigation, bug-fix, perf, feature, refactor, prototype, shipping),
+    pasos, evidencia exigida y principios que los gobiernan.
+  - CLI `scripts/plan.py "<tarea>"` (`--json`, `--principles`) para emitir el
+    plan verificable sin invocar un modelo.
+- Anexo de research en `frontier-2026-12-08-slop-quality.md` (pstack, video de
+  Eric Tech, canal, mapa 24 principios, estándar de escritura de super-board).
+- `harness/tests/test_pstack_integration.py`: 18 tests (mapeo, router, render,
+  CLI, PBT).
+
+### Changed
+- `docs/specs/quality-pyramid.md` §9: AC-QP9..QP12 y propiedades P4/P5.
+- `load_feature_map` dividido en `_read_map` + `_parse_feature` (límite F5).
+
+## [11.104] - 2026-12-08
+
+### Added
+- **Pirámide de confianza aplicada** (charla *All Code Is Slop*, Lauren Tan):
+  - `harness/quality/review_rules.py`: 6 correcciones recurrentes de review
+    convertidas en checks deterministas con diagnóstico `WHAT/WHY/WHERE/FIX`
+    (except silencioso, print en harness, `sys.path` manual, TODO sin dueño,
+    mutable default, bloque de comentarios >3 líneas).
+  - `harness/quality/feature_map.py`: mapa de features ejecutable + evidencia
+    estructurada (exit, `sha256(stdout)`, duración) con runner inyectable.
+  - CLIs `scripts/review_rules.py` (`--paths`, `--diff`, `--json`) y
+    `scripts/feature_check.py` (`--feature`, `--map`, `--out`).
+- Spec `docs/specs/quality-pyramid.md` (AC-QP1..QP8 + PBT) y research
+  `docs/research/frontier-2026-12-08-slop-quality.md` (charla + 5 fuentes
+  verificadas, 5 hipótesis).
+- `harness/tests/test_quality_pyramid.py`: 24 tests con mutantes (id de regla,
+  año en el render, ids duplicados).
+
+### Changed
+- Hook local de pre-commit (`.githooks/pre-commit`, generado y gitignored):
+  paso **advisory** de `review_rules --diff` sobre el diff staged (no bloquea
+  mientras exista deuda legacy). El CLI es la superficie portable; en otras
+  instalaciones se invoca a mano o desde su propio hook.
+
+### Docs
+- Medición del escaneo global: 242 hallazgos (RR002 113, RR006 81, RR001 34,
+  RR003 9, RR004 4, RR005 1) → el gate global queda pendiente de reducir deuda.
+
+## [11.103] - 2026-11-30
+
+### Added
+- **Cuatro principios universales nuevos (N1, v4.1.0)**, adaptados de la
+  filosofía de ingeniería de Go y atados a gates existentes:
+  - `CLR` — claridad > astucia; optimiza para el lector.
+  - `ORT` — ortogonalidad: una pieza, una responsabilidad, interfaces pequeñas.
+  - `STD` — stdlib y tecnología aburrida primero; cada dependencia se justifica
+    (contrapeso a `UPG`).
+  - `AUT` — automatiza lo mecánico: formato/lint/migraciones deterministas, no
+    se debaten en review.
+- Spec `docs/specs/principles-go-adaptation.md` (mapeo GO1..GO10 → códigos,
+  ACs y no-objetivos) y research
+  `docs/research/frontier-2026-11-30-go-principles.md` (5 fuentes verificadas,
+  5 hipótesis).
+- `harness/tests/test_principles_go.py`: códigos + palabras clave + biyección
+  de taxonomía + presupuesto N1 + mutantes.
+
+### Changed
+- N1 pasa de 47 a **51 códigos** (4 138 → 4 475 caracteres, +8,1 %) y la
+  versión de los tres archivos de principios a **4.1.0**.
+- Taxonomía de adherencia: `CLR`/`ORT`/`STD` en `ARC`, `AUT` en `PRC`; la
+  biyección N1↔taxonomía se mantiene exacta.
+
+### Docs
+- `docs/specs/principles-v4-fdd-merge.md` anotada como histórica (el N1 ya no
+  tiene 47 códigos).
+
+## [11.102] - 2026-11-30
+
+### Added
+- **RuscaDB como único backend de memoria**: `vector_store_factory` retira
+  LanceDB (`RETIRED_BACKENDS` → `ValueError` con instrucción de migración),
+  `MemoryBackend` ya no expone `LANCEDB` (un config viejo se mapea a RuscaDB con
+  warning) y `bootstrap_memory` crea `<root>/data` con `ruscadb_path` en el
+  config.
+- **Write gate opt-in (OWASP ASI06)**: `MemoryGuard(schemas, allow_unknown=True)`,
+  `load_schemas()` y `guard_from_env()` (`SWARMIND_MEMORY_GUARD`,
+  `SWARMIND_MEMORY_SCHEMAS`). El store inyecta el guard y las entradas inválidas
+  quedan en cuarentena (`trust_tier=quarantined`), que el retrieval no sirve.
+- **Cifrado aplicable**: `RuscaDBStore.open_encrypted_store` es `classmethod`,
+  reutiliza la inicialización completa (`_init_paths/_init_governance/
+  _init_tuning/_init_pool/_init_telemetry`) y acepta `blob_path`/`pool_capacity`.
+- **Health-check de versión**: `check_version_parity` compara `pyproject.toml`
+  con `.swarmind/install.json` de la instalación global (opencode carga esa
+  copia) y `--dry-run` se acepta sin escribir nada.
+- Specs `docs/specs/memory-runtime-hardening.md` y
+  `docs/specs/runtimedb-ruscadb-only.md`; research
+  `docs/research/frontier-2026-11-30-memory-runtime.md`; 20 tests nuevos en
+  `test_memory_runtime_hardening.py`.
+- Upstream (repo RuscaDB): `SPEC-0211` (prepared statements en el C-ABI) y
+  `SPEC-0212` (camino de escritura por lotes O(n²)→O(n)), con tests rojos
+  `#[ignore]` trazados.
+
+### Changed
+- `TaskManager` usa SQLite (`tasks_board.sqlite`) siempre: LanceDB salió del
+  tablero de tareas.
+- `verify_swarmind_setup` exige colecciones RuscaDB: un directorio `.lance`
+  legacy ya no cuenta como memoria central.
+- `doc_ingester` ya no exige el paquete `lancedb` para ingerir documentos.
+- `pyproject`: extra `lancedb` renombrada a `legacy-lance` (solo tests de
+  importación); el runtime no la instala.
+
+### Fixed
+- **KNN devolvía `[]` con embeddings reales**: `search` serializaba el vector
+  con `json.dumps` (`1e-05`) y el parser RQL rechazaba el literal; ahora
+  `_vector_literal` usa notación posicional (`np.format_float_positional`).
+- **Memoria dividida en silencio**: sin `RUSCADB_PATH` el store abría
+  `<repo>/harness/db/ruscadb.db` aunque el config declarara la memoria central;
+  ahora `ruscadb_path` se resuelve desde `.swarmind_config.json`.
+- **`open_encrypted_store` roto**: `AttributeError: _index_governance` al crear
+  colecciones sobre el handle cifrado.
+
+### Security
+- Cifrado nativo verificado end-to-end (insert/search con passphrase correcta;
+  passphrase errónea rechazada por el AEAD).
+- Cuarentena de memoria envenenada: campos fuera de schema o contenido con
+  forma de instrucción no se sirven por defecto (ASI06).
+
+### Performance
+- Búsqueda KNN medida en la memoria local: 1.0 ms p50 (RuscaDB) frente a
+  11.5 ms p50 (LanceDB persistente) con 1 000×384.
+- Inserción masiva medida: RuscaDB 216 s vs LanceDB 0.11 s para 1 000 filas
+  (crece de forma superlineal). Documentado como `SPEC-0212` en RuscaDB con AC
+  de linealidad `t(2N)/t(N) ≤ 2.5`.
+
+## [11.101] - 2026-11-19
+
+### Added
+- **Paquete de revisión ciega (EGM) con gates deterministas**:
+  `harness/validation/blind_review.py` convierte `spec + diff` en un prompt
+  reproducible para que otro agente revise **sin** la conversación del autor
+  (quien revisa con el contexto hereda los mismos puntos ciegos). Los cinco
+  gates corren antes de cualquier modelo: criterios de aceptación presentes,
+  cero secretos, cero rutas personales, diff dentro de presupuesto y alcance de
+  archivos.
+- `redact()`: redacta secretos (PEM, GitHub, OpenAI, AWS, Slack, asignaciones
+  entrecomilladas) y rutas personales; idempotente (P1). Los nombres de ejemplo
+  (`alice`, `example`, `<x>`) se redactan pero no bloquean. La sanitización vive
+  en `harness/validation/prompt_sanitizer.py` (reutilizable por cualquier ruta
+  que componga prompts).
+- CLI `scripts/blind_review.py --spec <spec> --diff <archivo>|--git-diff`:
+  imprime el paquete y devuelve exit 0 (aprobado) o 1 (bloqueado).
+- Spec `docs/specs/blind-review-packet.md` (AC-BR1…AC-BR8 + propiedades),
+  research `docs/research/frontier-2026-11-19-harness-policies.md` y 37 tests
+  (`harness/tests/test_blind_review.py`) con PBT de idempotencia, monotonía y
+  cota de truncado.
+
+### Fixed
+- **Extracción de criterios sin duplicados ni ruido**: el regex solo aceptaba
+  ids `AC-<dígitos>` (perdía `AC-BR2`) y contaba cada mención en prosa como un
+  criterio nuevo; ahora exige línea estructural (viñeta, fila o id al inicio) y
+  una clave por línea.
+
+### Security
+- Un diff con secretos o rutas personales no se envía a ningún revisor: el
+  paquete queda bloqueado y el contenido se redacta a `<redacted:tipo>` /
+  `<user>`. El truncado es explícito (`[TRUNCADO: N caracteres omitidos]`),
+  nunca silencioso.
+
+### Docs
+- `AGENTS.md`: política de revisión ciega y coste del fan-out (~7× tokens en
+  equipos de agentes) como justificación obligatoria por tarea.
+
+## [11.100] - 2026-11-17
+
+### Fixed
+- **`graph_stats()` calculaba PageRank sobre un grafo vacío**: leía
+  `metadata["edges"]` (que no existe; las aristas viven en `record["edges"]`)
+  y tragaba cualquier excepción con `except Exception`. Ahora lee `edges.out`
+  reales vía `_rid_map` + `get_record`, devuelve `{}` cuando la colección no
+  tiene aristas (antes inventaba rankings uniformes) y solo degrada ante
+  `RuscadbError`, con warning.
+- **PageRank no conservaba la masa**: los nodos sin salida la perdían en cada
+  iteración (cadena `a→b→c`: suma 0,27). Se redistribuye la masa *dangling*
+  como en la formulación estándar; el ranking suma 1.
+- **`connected_components` trataba el grafo como dirigido** aunque su contrato
+  dice no dirigido: `c→d` devolvía dos componentes. Ahora une en ambos sentidos.
+- `HybridRetriever._sparse_retrieve` ya no se traga la excepción: registra
+  warning y cae al `FTSSearch` inyectado.
+
+### Added
+- `HybridRetriever.retrieve(rerank=True)` y `aretrieve(rerank=True)`: stage 2
+  MaxSim sobre el top-50 fusionado (spec ColBERT, sin ONNX ni dependencias
+  nuevas). `RuscaDBStore.graph_stats()` acepta `limit` (tope 10 000) y avisa si
+  el análisis es parcial.
+- `harness/tests/test_graph_algorithms.py`: oráculos a mano para PageRank,
+  betweenness (Brandes), shortest path y componentes.
+
+### Performance
+- `graph_stats` en 300 nodos: **15,4 ms** (0,05 ms/nodo de FFI), medido con el
+  motor real. El coste es el escaneo de `get_record`; el cálculo es Python puro.
+
+## [11.99] - 2026-11-16
+
+### Added
+- **Caché de resultados cableada de verdad**: `search()` y
+  `full_text_search()` leen por `_cached_rows()`, que preserva la semántica
+  `RuscadbError → []` (antes `cached_execute()` tenía 0 llamadas de producción).
+  `QueryResultCache.stats()` expone `hits`/`misses`/`expired`.
+- `harness/observability/latency.py`: `LatencyWindow`, ventana acotada
+  (default 256 muestras) y thread-safe con `count/mean/p50/p95/p99/max` por
+  nearest-rank. `RuscaDBStore.latency_stats()` publica percentiles en ms para
+  `insert`, `search` y `full_text_search`.
+
+### Changed
+- Metadata se serializa como JSON compacto (`separators=(",", ":")`) en los
+  cuatro puntos de escritura del store (insert, update, blob, semantic cache).
+- `update_records`, `attach_blob` y `delete_collection` invalidan la caché de
+  su colección: un hit ya no puede servir metadata vieja.
+
+### Performance
+- Metadata por fila: −19.2 % en documentos mínimos, −8.3 % en skill típico,
+  −4.9 % en memoria con texto largo (medido con `json.dumps` sobre 4 formas).
+- Cache hit: la consulta no vuelve a cruzar la FFI del motor; ahorro = coste de
+  la consulta KNN/FTS evitada (no se declara un % sin workload repetitivo real).
+
+### Tests
+- `test_query_cache.py` (hit, miss, TTL→`expired`, invalidación por colección),
+  `test_latency.py` (percentiles nearest-rank, ventana acotada, muestras
+  inválidas, capacidad) y 3 casos en `test_ruscadb_store.py` (metadata compacta
+  persistida, miss→hit→invalidación, `latency_stats`).
+
+## [11.98] - 2026-11-12
+
+### Fixed
+- **RuscaDB perdía filas en silencio**: el buffer pool estaba fijado en 8
+  marcos y, al insertar fila a fila, el motor devolvía
+  `buffer pool lleno: capacidad 8`; medido 231/300 filas persistidas (23 % de
+  pérdida). El pool ahora es configurable (`MemoryConfig.ruscadb_pool_capacity`,
+  env `RUSCADB_POOL_CAPACITY`, default 64) y con ≥32 se persisten 300/300 y
+  1000/1000.
+- `RuscaDBStore.insert()` añadía el id lógico **antes** de insertar, por lo que
+  devolvía ids de filas no persistidas. Ahora el id se añade solo tras el
+  éxito; si alguna fila falla, se agrega el conteo y se lanza
+  `RuscadbError(RC_DOMAIN_ERROR)` con WHAT/WHY/WHERE. `knowledge_catalog` captura
+  el error por entrada en lugar de abortar el ingest completo.
+
+### Changed
+- `list_collections()` usa caché (O(1) por insert): no llama `list_tables` si
+  ya conoce las colecciones; `refresh=True` fuerza la consulta FFI.
+- `TokenBudgetRouter` precomputa en `__init__` tokens de documentos, IDF, TF por
+  documento, normas y PageRank; `rank()` solo tokeniza la query.
+- `_pagerank()` usa adyacencia inversa: O(iter·(n+e)) en vez de O(iter·n·e).
+- `build_skill_graph()` lee como máximo una vez `SKILL.md` y una vez
+  `SKILL.min.md` por skill (antes 3 lecturas).
+- `/frontera` y la sección "Ciclo Frontera" de `AGENTS.md` pasan a formato terse
+  con tabla de fases; la skill `frontier-engineering` queda como SSOT.
+
+### Performance
+- Router real (50 skills, 200 queries): `p50` 19.703 ms → **0.103 ms**
+  (−99,5 %), `total` 4 081.6 ms → **20.9 ms**.
+- Inserción con pool corregido: 300/300 filas (antes 231/300). El batching se
+  descartó con medición: 3.177 s fila a fila vs 3.425 s en lote (0.93x).
+
+### Added
+- Research `docs/research/frontier-2026-11-12-runtime-go-ruscadb.md` (H1/H2/H3,
+  gap analysis, fuentes y lo no aplicado) y spec
+  `docs/specs/runtime-optimization-go-2026-11.md` (AC-1…AC-10).
+- Tests de regresión: 300 inserts sin pérdida, fallo explícito sin ids fantasma,
+  validación de pool, caché de catálogo, equivalencia de PageRank/`rank` con
+  oráculo congelado y lectura única por archivo de skill.
+
+## [11.97] - 2026-11-12
+
+### Added
+- **Capa de entrega FDD/DDD en los principios v4.0.0** (ADR-0106): seis
+  códigos N1 nuevos —`DOM` (mapa de dominio), `FIC` (ficha por feature con
+  nombre de resultado y corte vertical), `HIT` (hitos
+  diseñado→implementado→verificado→integrado; *integrado* solo lo marca una
+  persona), `FRC` (fricción proporcional), `OWN` (propiedad de archivos y un
+  solo coordinador por ola) y `DEC` (decisiones cerradas).
+- `harness/context/principles_guard.py`: guard único para extraer códigos N1,
+  detectar duplicados en **O(n)** con `Counter`, mapear la taxonomía y calcular
+  su deriva; incluye el mapa de alias de los códigos degradados.
+- `docs/fdd/`: README de la capa de entrega, plantilla de mapa de dominio y
+  plantilla de ficha con los cuatro hitos, dueños, evidencia y próximo paso.
+- Matriz de selección «-DD» en N2: FDD, DDD, SDD, CDD, TDD, BDD, ATDD y RDD
+  se eligen por requisito y riesgo, no por preferencia del agente.
+- Research `docs/research/frontier-2026-11-12-fdd-principles.md` (H1/H2/H3,
+  gap analysis y amenazas a la validez), spec
+  `docs/specs/principles-v4-fdd-merge.md` (AC-01…AC-12) y 15 tests nuevos en
+  `harness/tests/test_principles_fdd.py` (unitarios + property-based +
+  evidencia de escala por conteo de hashes).
+
+### Changed
+- **N1 más corto y más capaz**: 45 → 47 códigos y 5 262 → 4 139 caracteres
+  (−21,3 %), porque las reglas pasan a ser índices atómicos y el detalle vive
+  en N2/N3 (DRFR: densidad > detalle).
+- Las tres copias (`base_principles.md`, `.min.md`, `_full.md`) declaran
+  versión **4.0.0**; `_full.md` incorpora el checklist N3 de FDD (ficha,
+  hitos, dominio, decisiones, ownership, antípatrones).
+- `WFP`, `MCL`, `MKS` y `RPA` dejan de ser N1 (eran modo GUIDE según la propia
+  taxonomía) y pasan a N2 con alias explícito; siguen siendo códigos citables.
+
+### Fixed
+- **Taxonomía biyectiva**: se añaden `EDV` y `RSV`, se elimina el fantasma
+  `DOR` (era N2) y desaparece la categoría `SYS` vacía; 47 códigos N1 ↔ 47
+  entradas de taxonomía, verificadas por test.
+- **Duplicados N1 en O(n)**: `_assert_no_duplicate_codes` ya no usa
+  `codes.count(code)` por código (O(n²)); delega en `principles_guard`.
+- `_normalize_taxonomy_token` y `_TAXONOMY_ROW_RE` duplicados en la suite
+  ADR-0098 se sustituyen por el guard compartido (DRY, 0 código muerto).
+
+### Verification
+- `pytest harness/tests/test_principles_{fdd,integrity,adr0098,full_drift}.py`:
+  **48 passed**.
+- `xtask check`: **15/15 gates PASS** (ver evidencia en el cierre del ciclo).
+- `validate_skills --strict` y `generate_skill_specs --check` sin drift;
+  `pyproject.toml` y `uv.lock` alineados en 11.97.0.
+
+## [11.96] - 2026-11-12
+
+### Changed
+- **Migración del frontmatter de skills a `metadata` (expand/contract)**:
+  `domain`, `version` y `project_agnostic` pasan del nivel superior al mapa
+  `metadata` (string→string, spec Agent Skills) en las **50 skills** (88
+  archivos `SKILL.md`/`SKILL.min.md`). Se preservan `inherit`, `variables`,
+  `invocation`, `calls` y el body byte a byte; el migrador
+  `scripts/migrate_skills_metadata.py` es determinista e **idempotente**
+  (segunda pasada = 0 cambios).
+- **Parsers dual-read**: `validate_skills.py`, `audit_skills_agents.py` y
+  `generate_skill_specs.py` leen `metadata.*` y caen al top-level legacy para
+  skills de terceros; los validadores aceptan ambos layouts.
+- `skills_registry.yaml` (50 digests) y los 50 `SKILL.spec.json` regenerados
+  sin drift.
+
+### Added
+- `harness/context/skills_metadata.py` (helpers `O(F)` por archivo, sin
+  `O(n²)`) + CLI `scripts/migrate_skills_metadata.py` (`--write`, `--json`).
+- Spec `docs/specs/skills-metadata-migration.md` y research
+  `docs/research/frontier-2026-11-12-skills-metadata-migration.md` (H2
+  expand/contract; fuentes semver, Parallel Change, JSON Schema y FR-0009).
+- 11 tests (unit + property-based) en
+  `harness/tests/test_skills_metadata_migration.py`.
+
 ## [11.95] - 2026-11-12
 
 ### Added

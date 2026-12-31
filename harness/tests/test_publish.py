@@ -81,7 +81,21 @@ class TestMain:
 
         monkeypatch.setattr(publish, "_run", _run)
         assert publish.main([]) == 0
-        assert scripts == ["sync_opencode_global.py", "verify_global_sync.py"]
+        assert scripts == [
+            "sync_opencode_global.py",
+            "verify_global_sync.py",
+            "canary.py",
+        ]
+
+    def test_canary_failure_is_advisory(self, monkeypatch):
+        """Un fallo del report de canary no bloquea la publicación."""
+        self._fake_git(monkeypatch)
+
+        def _run(script: str, *_args: str) -> _Result:
+            return _Result(1 if script == "canary.py" else 0)
+
+        monkeypatch.setattr(publish, "_run", _run)
+        assert publish.main([]) == 0
 
     def test_drift_after_sync_returns_1(self, monkeypatch, capsys):
         """Si la verificación post-sync detecta drift, falla."""

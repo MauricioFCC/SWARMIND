@@ -6,6 +6,9 @@ para que ``LanceVectorStore`` (en ``core.py``) conserve la misma API publica
 y privada sin cambios de logica ni de firmas.
 
 Imports relativos: ``..`` apunta a ``harness.memory_rag`` (modulos hermanos).
+
+Submodulo de memoria en ``backends_memory.py``; se re-exporta
+``_MemoryBackendMixin`` para conservar imports historicos.
 """
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime  # noqa: F401
 from itertools import starmap
 from typing import Any
 
@@ -21,8 +24,11 @@ import numpy as np
 
 from ..lance_migration import generate_sample_row, serialize_for_schema
 from ..lance_schemas import DEFAULT_COLLECTIONS
+from .backends_memory import _MemoryBackendMixin
 from .exceptions import CollectionNotFoundError, VectorStoreError
-from .models import _Collection, _StoredItem
+from .models import _Collection, _StoredItem  # noqa: F401
+
+__all__ = ["_LanceDBBackendMixin", "_MemoryBackendMixin"]
 
 logger = logging.getLogger("harness.memory_rag.lance_vector_store")
 
@@ -32,16 +38,131 @@ _FILTER_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _UNSAFE_FILTER_CHARS = ("'", '"', "\\")
 
 
+def _invalid_filter_key_message(key: Any) -> str:
+    """Mensaje accionable para una clave de filtro rechazada.
+
+    Args:
+        key: Clave rechazada.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE/EXPECTED.
+    """
+    return (
+        "Filtro LanceDB invalido (key); "
+        f"WHAT=clave rechazada {key!r}; "
+        "WHY=previene inyeccion de filtros (CWE-943); "
+        "WHERE=_update_records_lancedb; "
+        "EXPECTED=^[A-Za-z0-9_]{1,64}$"
+    )
+
+
+def _invalid_filter_string_message(value: str) -> str:
+    """Mensaje accionable para un string de filtro rechazado.
+
+    Args:
+        value: Valor string rechazado.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE/EXPECTED.
+    """
+    return (
+        "Filtro LanceDB invalido (value); "
+        f"WHAT=string rechazado {value!r}; "
+        "WHY=previene inyeccion de filtros (CWE-943); "
+        "WHERE=_update_records_lancedb; "
+        "EXPECTED=sin ' \" \\\\"
+    )
+
+
+def _invalid_filter_type_message(value: Any) -> str:
+    """Mensaje accionable para un tipo de filtro no soportado.
+
+    Args:
+        value: Valor de tipo rechazado.
+
+    Returns:
+        Mensaje WHAT/WHY/WHERE.
+    """
+    return (
+        "Filtro LanceDB invalido (value); "
+        f"WHAT=tipo no soportado {type(value).__name__}; "
+        "WHY=solo se permiten str/int/float/bool/None; "
+        "WHERE=_update_records_lancedb"
+    )
+
+
+def _decode_result_metadata(results: list[dict[str, Any]]) -> None:
+    """Convierte metadata JSON string a dict in-place en cada resultado.
+
+    Args:
+        results: Resultados crudos de LanceDB.
+    """
+    for r in results:
+        m = r.get("metadata", r)
+        if isinstance(m, str):
+            try:
+                r["metadata"] = json.loads(m)
+            except (json.JSONDecodeError, TypeError):
+                r["metadata"] = {}
+
+
+def _filter_search_results(
+    results: list[dict[str, Any]], filters: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Filtra resultados por campos top-level o de metadata.
+
+    Args:
+        results: Resultados con metadata ya decodificada.
+        filters: Filtros ``campo=valor`` a satisfacer.
+
+    Returns:
+        Resultados que cumplen todos los filtros.
+    """
+    return [
+        r
+        for r in results
+        if all(
+            r.get(k) == v or r.get("metadata", {}).get(k) == v
+            for k, v in filters.items()
+        )
+    ]
+
+
+def _search_result_row(record: dict[str, Any]) -> dict[str, Any]:
+    """Normaliza un resultado de LanceDB al formato publico.
+
+    Args:
+        record: Registro crudo de LanceDB.
+
+    Returns:
+        Dict con id, score, metadata y created_at.
+    """
+    return {
+        "id": record.get("id", ""),
+        "score": record.get("_distance", record.get("score", 0.0)),
+        "metadata": record.get("metadata", {}),
+        "created_at": record.get("created_at", ""),
+    }
+
+
 class _LanceDBBackendMixin:
     """Metodos privados de backend LanceDB para ``LanceVectorStore``."""
 
+    _db: Any
+    _lancedb_available: bool
+
     @staticmethod
-    def _try_import_lancedb():
+    def _try_import_lancedb() -> Any:
         """Safely attempt to import lancedb; return None on failure."""
         try:
-            import lancedb  # type: ignore[import-untyped]
+            import lancedb
             return lancedb
-        except ImportError:
+        except ImportError as exc:
+            logger.debug(
+                "lance_backend: WHAT=lancedb no disponible; WHY=%s; "
+                "WHERE=_try_import_lancedb",
+                exc,
+            )
             return None
 
     def _ensure_lancedb_collections(self) -> None:
@@ -74,7 +195,7 @@ class _LanceDBBackendMixin:
         now: str,
     ) -> list[str]:
         """Inserta vectores en una tabla LanceDB (helper de ``insert``)."""
-        tbl = self._db.open_table(collection)  # type: ignore[union-attr]
+        tbl = self._db.open_table(collection)
         field_names = {field.name for field in tbl.schema}
         self._check_vector_dim(tbl, collection, int(vectors.shape[1]))
         ids: list[str] = []
@@ -91,7 +212,13 @@ class _LanceDBBackendMixin:
         """Falla con mensaje accionable si el embedding no encaja en la tabla."""
         try:
             vector_type = tbl.schema.field("vector").type
-        except (AttributeError, KeyError, TypeError):
+        except (AttributeError, KeyError, TypeError) as exc:
+            logger.debug(
+                "lance_backend: WHAT=no se pudo inferir tipo de vector; WHY=%s; "
+                "WHERE=_check_vector_dim; collection=%s",
+                exc,
+                collection,
+            )
             return
         expected = getattr(vector_type, "list_size", None)
         if expected and int(expected) != int(dim):
@@ -163,30 +290,13 @@ class _LanceDBBackendMixin:
             ValueError: Si la clave o el valor no son seguros.
         """
         if not isinstance(key, str) or not _FILTER_KEY_PATTERN.match(key):
-            raise ValueError(
-                "Filtro LanceDB invalido (key); "
-                f"WHAT=clave rechazada {key!r}; "
-                "WHY=previene inyeccion de filtros (CWE-943); "
-                "WHERE=_update_records_lancedb; "
-                "EXPECTED=^[A-Za-z0-9_]{1,64}$"
-            )
+            raise ValueError(_invalid_filter_key_message(key))
         if isinstance(value, str):
             if not cls._is_safe_filter_value(value):
-                raise ValueError(
-                    "Filtro LanceDB invalido (value); "
-                    f"WHAT=string rechazado {value!r}; "
-                    "WHY=previene inyeccion de filtros (CWE-943); "
-                    "WHERE=_update_records_lancedb; "
-                    "EXPECTED=sin ' \" \\\\"
-                )
+                raise ValueError(_invalid_filter_string_message(value))
             return f"{key} = '{value}'"
         if not cls._is_safe_filter_value(value):
-            raise ValueError(
-                "Filtro LanceDB invalido (value); "
-                f"WHAT=tipo no soportado {type(value).__name__}; "
-                "WHY=solo se permiten str/int/float/bool/None; "
-                "WHERE=_update_records_lancedb"
-            )
+            raise ValueError(_invalid_filter_type_message(value))
         return f"{key} = {value}"
 
     def _update_records_lancedb(
@@ -284,6 +394,25 @@ class _LanceDBBackendMixin:
                 record_id, collection, exc,
             )
 
+    def _open_search_table(self, collection: str) -> Any:
+        """Abre la tabla de busqueda o lanza ``CollectionNotFoundError``.
+
+        Args:
+            collection: Nombre de la coleccion.
+
+        Returns:
+            Tabla LanceDB abierta.
+
+        Raises:
+            CollectionNotFoundError: Si la coleccion no existe.
+        """
+        try:
+            return self._db.open_table(collection)
+        except Exception as exc:
+            raise CollectionNotFoundError(
+                f"Collection '{collection}' not found in LanceDB: {exc}"
+            ) from exc
+
     def _search_lancedb(
         self,
         collection: str,
@@ -292,48 +421,13 @@ class _LanceDBBackendMixin:
         filters: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         """Busqueda por similitud en LanceDB (helper de ``search``)."""
-        try:
-            tbl = self._db.open_table(collection)
-        except Exception as exc:
-            raise CollectionNotFoundError(
-                f"Collection '{collection}' not found in LanceDB: {exc}"
-            ) from exc
-
+        tbl = self._open_search_table(collection)
         query_list = query_vector.tolist()
         results = tbl.search(query_list).limit(top_k).to_list()
-
-        # Convert metadata from JSON string to dict for filtering
-        for r in results:
-            m = r.get("metadata", r)
-            if isinstance(m, str):
-                try:
-                    r["metadata"] = json.loads(m)
-                except (json.JSONDecodeError, TypeError):
-                    r["metadata"] = {}
-
-        # Apply post-filtering for metadata fields if LanceDB doesn't natively support them
+        _decode_result_metadata(results)
         if filters:
-            results = [
-                r
-                for r in results
-                if all(
-                    r.get(k) == v or r.get("metadata", {}).get(k) == v
-                    for k, v in filters.items()
-                )
-            ][:top_k]
-
-        out: list[dict[str, Any]] = []
-        for r in results:
-            meta = r.get("metadata", {})
-            out.append(
-                {
-                    "id": r.get("id", ""),
-                    "score": r.get("_distance", r.get("score", 0.0)),
-                    "metadata": meta,
-                    "created_at": r.get("created_at", ""),
-                }
-            )
-        return out
+            results = _filter_search_results(results, filters)[:top_k]
+        return [_search_result_row(r) for r in results]
 
     def _stats_lancedb(self, name: str) -> dict[str, Any]:
         """Estadisticas de una tabla LanceDB (helper de ``get_collection_stats``)."""
@@ -362,153 +456,4 @@ class _LanceDBBackendMixin:
             "item_count": item_count,
             "schema": schema,
             "last_updated": last_up,
-        }
-
-
-class _MemoryBackendMixin:
-    """Metodos privados de backend in-memory para ``LanceVectorStore``."""
-
-    def _insert_memory(
-        self,
-        collection: str,
-        vectors: np.ndarray,
-        metadata: list[dict[str, Any]],
-        now: str,
-    ) -> list[str]:
-        """Inserta vectores en el store in-memory (helper de ``insert``)."""
-        col = self._get_or_create_mem_collection(collection)
-        ids: list[str] = []
-        for i in range(vectors.shape[0]):
-            rid = str(uuid.uuid4())
-            ids.append(rid)
-            col.items[rid] = _StoredItem(
-                id=rid,
-                vector=vectors[i],
-                metadata=metadata[i],
-                created_at=now,
-            )
-        col.last_updated = now
-
-        self._embedding_dim = max(self._embedding_dim, vectors.shape[1])
-
-        return ids
-
-    def _get_or_create_mem_collection(self, name: str) -> _Collection:
-        """Ensure in-memory collection exists; create on demand."""
-        if name not in self._mem_collections:
-            self._mem_collections[name] = _Collection(
-                name=name,
-                schema_def={},
-                last_updated=datetime.now(UTC).isoformat(),
-            )
-        return self._mem_collections[name]
-
-    def _update_records_memory(
-        self,
-        collection: str,
-        filters: dict[str, Any],
-        updates: dict[str, Any],
-    ) -> int:
-        """Actualiza registros in-memory (helper de ``update_records``)."""
-        if collection not in self._mem_collections:
-            raise CollectionNotFoundError(
-                f"Collection '{collection}' not found in memory store."
-            )
-
-        col = self._mem_collections[collection]
-        count = 0
-        now = datetime.now(UTC).isoformat()
-
-        for item in col.items.values():
-            match = all(
-                item.metadata.get(k) == v for k, v in filters.items()
-            )
-            if match:
-                item.metadata.update(updates)
-                item.metadata["updated_at"] = now
-                count += 1
-
-        if count > 0:
-            col.last_updated = now
-
-        return count
-
-    def _search_memory(
-        self,
-        collection: str,
-        query_vector: np.ndarray,
-        top_k: int,
-        filters: dict[str, Any] | None,
-    ) -> list[dict[str, Any]]:
-        """Busqueda por similitud in-memory (helper de ``search``)."""
-        if collection not in self._mem_collections:
-            raise CollectionNotFoundError(
-                f"Collection '{collection}' not found in memory store."
-            )
-
-        col = self._mem_collections[collection]
-        if not col.items:
-            return []
-
-        # Pre-filter items
-        candidates = list(col.items.values())
-        if filters:
-            filtered: list[_StoredItem] = []
-            for item in candidates:
-                match = all(
-                    item.metadata.get(k) == v for k, v in filters.items()
-                )
-                if match:
-                    filtered.append(item)
-            candidates = filtered
-
-        if not candidates:
-            return []
-
-        # Compute cosine similarity (GPU acelerada si batch > 10k)
-        vectors = np.array(
-            [c.vector for c in candidates if c.vector is not None]
-        )
-        if vectors.size == 0:
-            return []
-
-        if vectors.shape[0] >= 10000:
-            # GPU-accelerated search for large batches
-            from harness.gpu_optimize import gpu_similarity_search
-            results = gpu_similarity_search(
-                query_vector, vectors, top_k=top_k
-            )
-            top_indices = np.array([r[0] for r in results])
-            sims = np.array([r[1] for r in results])
-        else:
-            # CPU path for small batches (faster for <10k)
-            q_norm = query_vector / (np.linalg.norm(query_vector) + 1e-12)
-            sims = vectors @ q_norm
-            top_indices = np.argsort(sims)[-top_k:][::-1]
-
-        results: list[dict[str, Any]] = []
-        for idx in top_indices:
-            item = candidates[idx]
-            results.append(
-                {
-                    "id": item.id,
-                    "score": float(sims[idx]),
-                    "metadata": item.metadata,
-                    "created_at": item.created_at,
-                }
-            )
-        return results
-
-    def _stats_memory(self, name: str) -> dict[str, Any]:
-        """Estadisticas de una coleccion in-memory (helper de ``get_collection_stats``)."""
-        if name not in self._mem_collections:
-            raise CollectionNotFoundError(
-                f"Collection '{name}' not found in memory store."
-            )
-        col = self._mem_collections[name]
-        return {
-            "name": name,
-            "item_count": len(col.items),
-            "schema": col.schema_def,
-            "last_updated": col.last_updated,
         }

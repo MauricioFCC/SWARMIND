@@ -9,10 +9,8 @@ from .spec import RunView
 
 
 def probe(
-    executor: Callable[[str, Any], Any],
-    task_id: str,
-    harness_id: str,
-    harness: Any,
+    executor: Callable[[str, Any], Any], task_id: str,
+    harness_id: str, harness: Any,
 ) -> RunView:
     """Run a harness on a task via an executor and return a RunView.
 

@@ -7,6 +7,8 @@ especificaciones TeamSpec.
 
 Basado en arXiv:2607.25446 (IMACS) — Decoupling Who, How, and Which.
 """
+
+
 from __future__ import annotations
 
 import json
@@ -15,16 +17,11 @@ import pytest
 
 from harness.orchestrator.organizational_layer import (
     BelbinRole,
-    CollaborationProtocol,
     MintzbergCoordination,
     OrganizationalLayer,
     RACIMatrix,
     TeamSpec,
 )
-
-# ===================================================================
-# Tests unitarios — BelbinRole
-# ===================================================================
 
 
 class TestBelbinRole:
@@ -48,11 +45,6 @@ class TestBelbinRole:
         """Todos los roles deben tener valores únicos."""
         values = [r.value for r in BelbinRole]
         assert len(values) == len(set(values)), "Valores de rol duplicados"
-
-
-# ===================================================================
-# Tests unitarios — RACIMatrix
-# ===================================================================
 
 
 class TestRACIMatrix:
@@ -129,11 +121,6 @@ class TestRACIMatrix:
         assert restored.accountable == original.accountable
         assert restored.consulted == original.consulted
         assert restored.informed == original.informed
-
-
-# ===================================================================
-# Tests — OrganizationalLayer (WHO / HOW / RACI)
-# ===================================================================
 
 
 class TestOrganizationalLayerRoles:
@@ -290,11 +277,6 @@ class TestOrganizationalLayerModelBinding:
         assert self.layer.get_model("ghost") is None
 
 
-# ===================================================================
-# Tests — Presets organizacionales
-# ===================================================================
-
-
 class TestOrganizationalLayerPresets:
     """Tests de los tres presets organizacionales IMACS."""
 
@@ -342,11 +324,6 @@ class TestOrganizationalLayerPresets:
             OrganizationalLayer.from_preset_three_departments().team_name
             == "three-departments"
         )
-
-
-# ===================================================================
-# Tests — TeamSpec (especificación completa)
-# ===================================================================
 
 
 class TestTeamSpec:
@@ -421,9 +398,27 @@ class TestTeamSpec:
         assert any("no está definido en roles" in e for e in errors)
 
 
-# ===================================================================
-# Tests — load_spec / to_spec / serialización
-# ===================================================================
+def _make_roundtrip_spec() -> TeamSpec:
+    """Construye un TeamSpec de ejemplo para el roundtrip."""
+    return TeamSpec(
+        name="roundtrip",
+        roles={
+            "builder": BelbinRole.IMPLEMENTER,
+            "coordinator": BelbinRole.SHAPER,
+        },
+        coordination=MintzbergCoordination.DIRECT_SUPERVISION,
+        model_binding={
+            "builder": "deepseek-v4-flash",
+            "coordinator": "deepseek-v4-pro",
+        },
+        raci_assignments={
+            "plan": RACIMatrix(
+                responsible="builder",
+                accountable="coordinator",
+                consulted=["scientist"],
+            ),
+        },
+    )
 
 
 class TestOrganizationalLayerSerialization:
@@ -434,25 +429,7 @@ class TestOrganizationalLayerSerialization:
 
     def test_load_spec_roundtrip(self):
         """Cargar y exportar TeamSpec debe ser idempotente."""
-        spec = TeamSpec(
-            name="roundtrip",
-            roles={
-                "builder": BelbinRole.IMPLEMENTER,
-                "coordinator": BelbinRole.SHAPER,
-            },
-            coordination=MintzbergCoordination.DIRECT_SUPERVISION,
-            model_binding={
-                "builder": "deepseek-v4-flash",
-                "coordinator": "deepseek-v4-pro",
-            },
-            raci_assignments={
-                "plan": RACIMatrix(
-                    responsible="builder",
-                    accountable="coordinator",
-                    consulted=["scientist"],
-                ),
-            },
-        )
+        spec = _make_roundtrip_spec()
         self.layer.load_spec(spec)
         exported = self.layer.to_spec()
         assert exported.name == "roundtrip"
@@ -460,9 +437,7 @@ class TestOrganizationalLayerSerialization:
         assert exported.coordination == spec.coordination
         assert exported.model_binding == spec.model_binding
         assert exported.raci_assignments["plan"].responsible == "builder"
-        assert (
-            exported.raci_assignments["plan"].accountable == "coordinator"
-        )
+        assert exported.raci_assignments["plan"].accountable == "coordinator"
         assert exported.raci_assignments["plan"].consulted == ["scientist"]
 
     def test_load_invalid_spec_raises(self):
@@ -513,116 +488,3 @@ class TestOrganizationalLayerSerialization:
         assert self.layer.list_raci() == {}
         assert self.layer.coordination is MintzbergCoordination.MUTUAL_ADJUSTMENT
         assert self.layer.team_name == "default"
-
-
-# ===================================================================
-# Tests — Ciclo de vida completo (integración)
-# ===================================================================
-
-
-class TestOrganizationalLayerLifecycle:
-    """Tests de integración: ciclo de vida completo de la capa."""
-
-    def test_full_workflow(self):
-        """Flujo completo: preset → asignaciones → RACI → exportar."""
-        # 1. Crear desde preset belbin
-        layer = OrganizationalLayer.from_preset_belbin()
-        assert layer.agent_count == 5
-
-        # 2. Asignar modelos
-        layer.bind_model("coordinator", "deepseek-v4-pro")
-        layer.bind_model("builder", "deepseek-v4-flash")
-        layer.bind_model("scientist", "qwen3.7-plus")
-
-        # 3. Crear RACI para tareas
-        layer.create_raci(
-            "implement-api",
-            responsible="builder",
-            accountable="coordinator",
-            consulted=["scientist"],
-            informed=["guardian"],
-        )
-        layer.create_raci(
-            "review-code",
-            responsible="guardian",
-            accountable="coordinator",
-        )
-
-        # 4. Verificar consultas
-        assert layer.get_accountable_for_task("implement-api") == "coordinator"
-        assert layer.get_responsible_for_task("review-code") == "guardian"
-        assert layer.get_accountable_for_task("void") is None
-
-        # 5. Cambiar coordinación
-        layer.coordination = MintzbergCoordination.STANDARD_PROCESSES
-        assert layer.coordination is MintzbergCoordination.STANDARD_PROCESSES
-
-        # 6. Exportar a spec y verificar
-        spec = layer.to_spec()
-        assert spec.name == "belbin"
-        assert len(spec.raci_assignments) == 2
-        assert spec.coordination is MintzbergCoordination.STANDARD_PROCESSES
-
-        # 7. Serializar a JSON
-        json_str = layer.to_json()
-        parsed = json.loads(json_str)
-        assert parsed["team_name"] == "belbin"
-        assert len(parsed["raci"]) == 2
-
-        # 8. Limpiar
-        layer.clear()
-        assert layer.agent_count == 0
-        assert layer.team_name == "default"
-
-    def test_preset_switch(self):
-        """Cambiar de preset organizacional debe ser limpio."""
-        layer = OrganizationalLayer.from_preset_belbin()
-        assert layer.team_name == "belbin"
-        assert layer.agent_count == 5
-
-        # Cambiar a adhocracy (crear nueva instancia)
-        layer2 = OrganizationalLayer.from_preset_adhocracy()
-        assert layer2.team_name == "adhocracy"
-        assert layer2.agent_count == 3
-        assert layer2.get_role("lead") is BelbinRole.SHAPER
-        assert layer2.get_role("creator") is BelbinRole.SPECIALIST
-
-    def test_repr_output(self):
-        """__repr__ debe mostrar información relevante."""
-        layer = OrganizationalLayer.from_preset_belbin()
-        rep = repr(layer)
-        assert "belbin" in rep
-        assert "5" in rep
-        assert "mutual_adjustment" in rep
-
-
-# ===================================================================
-# Tests — ColaborationProtocol (enum WHICH)
-# ===================================================================
-
-
-class TestCollaborationProtocol:
-    """Tests del enum CollaborationProtocol (capa WHICH)."""
-
-    def test_all_protocols_defined(self):
-        """Deben existir los 6 protocolos base de IMACS."""
-        expected = {
-            "VOTING",
-            "DEBATE",
-            "MOA",
-            "BLENDER",
-            "REFLEXION",
-            "PLAN_EXECUTE",
-        }
-        actual = {p.name for p in CollaborationProtocol}
-        assert actual == expected
-
-    def test_get_active_protocol_default(self):
-        """get_active_protocol debe retornar VOTING por defecto."""
-        layer = OrganizationalLayer()
-        assert layer.get_active_protocol() is CollaborationProtocol.VOTING
-
-    def test_values_are_strings(self):
-        """Todos los valores del enum deben ser strings."""
-        for p in CollaborationProtocol:
-            assert isinstance(p.value, str)

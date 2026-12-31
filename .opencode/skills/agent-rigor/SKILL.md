@@ -1,11 +1,12 @@
 ---
 name: agent-rigor
-domain: quality
-version: 1.0.0
-project_agnostic: true
 description: "Usar cuando el usuario exige disciplina de ingeniería pre-merge. gates deterministas, anti-atajos, tests decorativos, verificación con evidencia, mutation score. Alcance: proceso de verificación; para mejora continua ver evolve. | UPG·NAM·FRS (reglas en base_principles.md)"
 license: MIT
 compatibility: 'Python 3.12+; pytest; ruff; vulture'
+metadata:
+  domain: "quality"
+  version: "1.0.0"
+  project_agnostic: "true"
 ---
 
 # Agent Rigor — Disciplina de Ingeniería para Agentes
@@ -26,6 +27,7 @@ Skill de disciplina de ingeniería: commit/test/lint como gate pre-merge, anti-a
 
 - **!rigor-premerge**: ejecuta la batería pre-merge (lint + tests del módulo + ruff + vulture) y reporta pass rate con evidencia.
 - **!rigor-decorativos**: detecta tests decorativos (100% line con <60% branch, asserts débiles, sin oráculo) y los marca para endurecer.
+- **Flujo pstack**: `python scripts/plan.py "<tarea>"` (playbook), `python scripts/feature_check.py` (evidencia) y `git diff | python scripts/review_rules.py --diff` (correcciones recurrentes) forman el gate determinista antes de cualquier juicio.
 
 ## Reglas
 

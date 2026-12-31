@@ -6,7 +6,6 @@ validates outputs against schemas, and logs every execution with a trace_id.
 """
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
 import tempfile
@@ -18,6 +17,17 @@ from pathlib import Path
 from typing import Any
 
 from harness.security.sandbox_guard import check_command
+
+from .mcp_executor_support import (
+    _cleanup_tmp_dir,
+    _echo_command,
+    _log_subprocess_start,
+    _pytest_command,
+    _python_command,
+    _shell_command,
+    _truncate_output,
+    _write_test_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,24 +125,17 @@ class MCPExecutor:
     # ------------------------------------------------------------------
 
     def execute_tool(
-        self,
-        tool_name: str,
-        params: dict[str, Any],
+        self, tool_name: str, params: dict[str, Any],
         timeout: int | None = None,
     ) -> SandboxResult:
-        """
-        Execute a tool in a sandboxed subprocess.
+        """Execute a tool in a sandboxed subprocess.
 
         The tool is resolved to a system command and invoked via
-        ``subprocess.Popen`` with a timeout.
-
-        Built-in tool mappings:
-
-        - ``"pytest"``  → ``pytest <test_path> [args]``
-        - ``"python"``  → ``python <script> [args]``
-        - ``"shell"``   → ``<command>``  (DESHABILITADA por defecto; requiere
-          incluirla explicitamente en ``allowed_commands``)
-        - ``"echo"``   → echo the params (safe testing)
+        ``subprocess.Popen`` with a timeout. Built-in mappings: ``"pytest"`` →
+        ``pytest <test_path> [args]``; ``"python"`` → ``python <script> [args]``;
+        ``"shell"`` → ``<command>`` (DESHABILITADA por defecto; requiere incluirla
+        explicitamente en ``allowed_commands``); ``"echo"`` → echo the params
+        (safe testing).
 
         Args:
             tool_name: Name / identifier of the tool.
@@ -144,69 +147,65 @@ class MCPExecutor:
         """
         trace_id = uuid.uuid4().hex[:12]
         start = time.perf_counter()
+        return self._execute_tool_impl(tool_name, params, timeout, trace_id, start)
 
-        # Resolve command first: permite reportar "Unknown tool" aunque la
-        # allowlist deny-by-default este activa.
+    def _execute_tool_impl(
+        self, tool_name: str, params: dict[str, Any], timeout: int | None,
+        trace_id: str, start: float) -> SandboxResult:
+        """Resuelve, valida y ejecuta una tool registrando el trace_id.
+
+        Args:
+            tool_name / params: tool solicitada y sus parametros.
+            timeout: Timeout opcional de la ejecucion.
+            trace_id / start: identificador y marca de tiempo inicial.
+
+        Returns:
+            SandboxResult de la ejecucion o del rechazo de seguridad.
+        """
         try:
             cmd = self._resolve_command(tool_name, params)
         except ValueError as exc:
-            elapsed = time.perf_counter() - start
-            result = SandboxResult(
-                success=False,
-                output="",
-                error=str(exc),
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=-1,
-            )
-            self._log_execution(tool_name, params, result)
-            return result
-
+            return self._fail_execution(tool_name, params, start, trace_id, str(exc))
         normalized = tool_name.strip().lower()
-
-        # Security gate: allowlist deny-by-default. Si allowed_commands=None
-        # explicito, self.allowed_commands==[] => ninguna tool permitida.
         if normalized not in self.allowed_commands:
-            elapsed = time.perf_counter() - start
-            result = SandboxResult(
-                success=False,
-                output="",
-                error=f"Command '{tool_name}' is not in the allowed list.",
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=-1,
-            )
-            self._log_execution(tool_name, params, result)
-            return result
-
-        # Guardián anti reward-hacking (ADR-0055): filtrar el CONTENIDO de
-        # comandos shell (historial git / red saliente) antes de ejecutar.
-        # La tool "shell" esta deshabilitada por defecto (fuera de la allowlist).
+            msg = f"Command '{tool_name}' is not in the allowed list."
+            return self._fail_execution(tool_name, params, start, trace_id, msg)
         if normalized == _SHELL_TOOL:
-            guard_decision = check_command(str(params.get("command", "")))
-            if not guard_decision.allowed:
-                elapsed = time.perf_counter() - start
-                result = SandboxResult(
-                    success=False,
-                    output="",
-                    error=guard_decision.reason,
-                    execution_time=round(elapsed, 4),
-                    trace_id=trace_id,
-                    exit_code=-1,
+            decision = check_command(str(params.get("command", "")))
+            if not decision.allowed:
+                return self._fail_execution(
+                    tool_name, params, start, trace_id, decision.reason
                 )
-                self._log_execution(tool_name, params, result)
-                return result
-
-        # Execute
         result = self._run_subprocess(cmd, timeout or self.default_timeout, trace_id)
+        self._log_execution(tool_name, params, result)
+        return result
 
+    def _fail_execution(
+        self, tool_name: str, params: dict[str, Any],
+        start: float, trace_id: str, error: str,
+    ) -> SandboxResult:
+        """Construye, registra y retorna un SandboxResult fallido.
+
+        Args:
+            tool_name: Nombre de la tool solicitada.
+            params: Parametros de la tool.
+            start: Marca de tiempo inicial de la ejecucion.
+            trace_id: Identificador del trace.
+            error: Mensaje de error a reportar.
+
+        Returns:
+            SandboxResult con success=False y exit_code=-1.
+        """
+        elapsed = time.perf_counter() - start
+        result = SandboxResult(
+            success=False, output="", error=error,
+            execution_time=round(elapsed, 4), trace_id=trace_id, exit_code=-1,
+        )
         self._log_execution(tool_name, params, result)
         return result
 
     def validate_output(
-        self,
-        output: Any,
-        schema: dict[str, Any],
+        self, output: Any, schema: dict[str, Any],
     ) -> tuple[bool, str]:
         """
         Validate that an output value conforms to a JSON-like schema.
@@ -224,54 +223,64 @@ class MCPExecutor:
         Returns:
             ``(is_valid, message)`` tuple.
         """
-        # Type check
-        expected_type = schema.get("type")
-        if expected_type:
-            type_map = {
-                "string": str,
-                "integer": int,
-                "number": (int, float),
-                "boolean": bool,
-                "list": list,
-                "dict": dict,
-                "array": list,
-                "object": dict,
-                "null": type(None),
-                "any": object,
-            }
-            py_type = type_map.get(expected_type)
-            if py_type is not None and not isinstance(output, py_type):
-                return False, (
-                    f"Expected type '{expected_type}', "
-                    f"got '{type(output).__name__}'"
-                )
-
-        # Required keys check (for dicts)
+        type_error = self._validate_type(output, schema)
+        if type_error is not None:
+            return False, type_error
         if isinstance(output, dict):
-            required = schema.get("required", [])
-            missing = [k for k in required if k not in output]
-            if missing:
-                return (
-                    False,
-                    f"Missing required keys: {missing}",
-                )
+            return self._validate_dict(output, schema)
+        return True, "Validation passed."
 
-            # Nested property validation
-            properties = schema.get("properties", {})
-            for key, sub_schema in properties.items():
-                if key in output:
-                    valid, msg = self.validate_output(
-                        output[key], sub_schema
-                    )
-                    if not valid:
-                        return False, f"Key '{key}': {msg}"
+    def _validate_type(self, output: Any, schema: dict[str, Any]) -> str | None:
+        """Valida el tipo esperado del valor contra el schema JSON-like.
 
+        Args:
+            output: Valor a validar.
+            schema: Schema con clave opcional ``type``.
+
+        Returns:
+            Mensaje de error o None si el tipo coincide.
+        """
+        expected_type = schema.get("type")
+        if not expected_type:
+            return None
+        type_map = {
+            "string": str, "integer": int, "number": (int, float),
+            "boolean": bool, "list": list, "dict": dict,
+            "array": list, "object": dict, "null": type(None), "any": object,
+        }
+        py_type = type_map.get(expected_type)
+        if py_type is not None and not isinstance(output, py_type):
+            return (
+                f"Expected type '{expected_type}', "
+                f"got '{type(output).__name__}'"
+            )
+        return None
+
+    def _validate_dict(
+        self, output: dict[str, Any], schema: dict[str, Any],
+    ) -> tuple[bool, str]:
+        """Valida claves requeridas y propiedades anidadas de un dict.
+
+        Args:
+            output: Dict a validar.
+            schema: Schema con ``required`` y ``properties`` opcionales.
+
+        Returns:
+            Tupla ``(is_valid, message)`` del resultado.
+        """
+        required = schema.get("required", [])
+        missing = [k for k in required if k not in output]
+        if missing:
+            return False, f"Missing required keys: {missing}"
+        for key, sub_schema in schema.get("properties", {}).items():
+            if key in output:
+                valid, msg = self.validate_output(output[key], sub_schema)
+                if not valid:
+                    return False, f"Key '{key}': {msg}"
         return True, "Validation passed."
 
     def run_test(
-        self,
-        code: str,
-        test_type: str = "pytest",
+        self, code: str, test_type: str = "pytest",
         timeout: int | None = None,
     ) -> SandboxResult:
         """
@@ -288,31 +297,35 @@ class MCPExecutor:
         Returns:
             ``SandboxResult`` with execution details.
         """
-        # SECURITY: Use temp files instead of eval/exec to prevent code injection.
-        # This also enables pytest discovery and proper tracebacks.
+        tmp_dir = Path(tempfile.mkdtemp(prefix="mcp_sandbox_"))
         try:
-            tmp_dir = Path(tempfile.mkdtemp(prefix="mcp_sandbox_"))
-            tmp_file = tmp_dir / "test_code.py"
-            tmp_file.write_text(code, encoding="utf-8")
-
-            if test_type == "pytest":
-                return self.execute_tool("pytest", {
-                    "test_path": str(tmp_file),
-                    "args": ["-x", "--tb=short"],
-                }, timeout=timeout)
-
-            # Default: run as plain Python
-            return self.execute_tool("python", {
-                "script": str(tmp_file),
-                "args": [],
-            }, timeout=timeout)
+            tmp_file = _write_test_file(tmp_dir, code)
+            return self._execute_test_file(tmp_file, test_type, timeout)
         finally:
-            # Clean up temp file (best-effort)
-            try:
-                import shutil
-                shutil.rmtree(str(tmp_dir), ignore_errors=True)
-            except Exception as _exc:  # noqa: BLE001
-                logger.warning("mcp_executor: %s", _exc)
+            _cleanup_tmp_dir(tmp_dir)
+
+    def _execute_test_file(
+        self, tmp_file: Path, test_type: str, timeout: int | None
+    ) -> SandboxResult:
+        """Ejecuta el archivo temporal con el runner indicado.
+
+        Args:
+            tmp_file: Ruta del script temporal.
+            test_type: Runner (``pytest`` o python plano).
+            timeout: Timeout opcional de la ejecucion.
+
+        Returns:
+            SandboxResult de la ejecucion.
+        """
+        if test_type == "pytest":
+            return self.execute_tool("pytest", {
+                "test_path": str(tmp_file),
+                "args": ["-x", "--tb=short"],
+            }, timeout=timeout)
+        return self.execute_tool("python", {
+            "script": str(tmp_file),
+            "args": [],
+        }, timeout=timeout)
 
     def get_execution_log(
         self,
@@ -349,121 +362,106 @@ class MCPExecutor:
         import sys
 
         tool_name = tool_name.strip().lower()
-
         if tool_name == "pytest":
-            test_path = params.get("test_path", "tests")
-            args = params.get("args", [])
-            return ["pytest", test_path, *args]
-
+            return _pytest_command(params)
         if tool_name == "python":
-            script = params.get("script", "")
-            args = params.get("args", [])
-            return ["python", script, *args]
-
+            return _python_command(params)
         if tool_name == "shell":
-            command = params.get("command", "")
-            if not command:
-                raise ValueError("'command' parameter is required for shell tool.")
-            # Use cmd /c on Windows, sh -c on Unix
-            if sys.platform == "win32":
-                return ["cmd", "/c", command]
-            return ["sh", "-c", command]
-
+            return _shell_command(params, sys.platform)
         if tool_name == "echo":
-            text = json.dumps(params) if params else "no params"
-            # Windows: echo is a shell built-in; use cmd /c
-            if sys.platform == "win32":
-                return ["cmd", "/c", "echo", text]
-            return ["echo", text]
-
+            return _echo_command(params, sys.platform)
         raise ValueError(f"Unknown tool: '{tool_name}'")
 
     def _run_subprocess(
-        self,
-        cmd: list[str],
-        timeout: int,
-        trace_id: str,
+        self, cmd: list[str], timeout: int, trace_id: str,
     ) -> SandboxResult:
         """Execute a command and return the SandboxResult."""
         start = time.perf_counter()
-        logger.debug(
-            "Executing [trace_id=%s]: %s (timeout=%ds)",
-            trace_id,
-            " ".join(str(c) for c in cmd),
-            timeout,
+        _log_subprocess_start(cmd, timeout, trace_id)
+        try:
+            stdout, stderr, exit_code = self._spawn_and_communicate(cmd, timeout)
+        except subprocess.TimeoutExpired:
+            return self._timeout_result(timeout, start, trace_id)
+        except FileNotFoundError as exc:
+            elapsed = time.perf_counter() - start
+            return self._failure_result(f"Command not found: {exc}", elapsed, trace_id)
+        except Exception as exc:
+            elapsed = time.perf_counter() - start
+            logger.exception("Unexpected subprocess error [trace_id=%s]", trace_id)
+            return self._failure_result(f"Unexpected error: {exc}", elapsed, trace_id)
+        output = _truncate_output(stdout, _MAX_OUTPUT_BYTES)
+        error = _truncate_output(stderr, _MAX_OUTPUT_BYTES)
+        return SandboxResult(
+            success=exit_code == 0, output=output.strip(), error=error.strip(),
+            execution_time=round(time.perf_counter() - start, 4),
+            trace_id=trace_id, exit_code=exit_code,
         )
 
+    def _spawn_and_communicate(
+        self, cmd: list[str], timeout: int
+    ) -> tuple[str, str, int]:
+        """Lanza el subproceso y espera su salida hasta el timeout.
+
+        Args:
+            cmd: Comando argv a ejecutar.
+            timeout: Timeout en segundos.
+
+        Returns:
+            Tupla (stdout, stderr, exit_code).
+        """
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=self.workdir, text=True,
+        )
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=self.workdir,
-                text=True,
-            )
             stdout, stderr = proc.communicate(timeout=timeout)
-
-            elapsed = time.perf_counter() - start
-            exit_code = proc.returncode or 0
-
-            # Truncate output if too large
-            if len(stdout) > _MAX_OUTPUT_BYTES:
-                stdout = stdout[:_MAX_OUTPUT_BYTES] + "\n... (truncated)"
-            if len(stderr) > _MAX_OUTPUT_BYTES:
-                stderr = stderr[:_MAX_OUTPUT_BYTES] + "\n... (truncated)"
-
-            return SandboxResult(
-                success=exit_code == 0,
-                output=stdout.strip(),
-                error=stderr.strip(),
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=exit_code,
-            )
-
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
-            elapsed = time.perf_counter() - start
-            return SandboxResult(
-                success=False,
-                output="",
-                error=f"Execution timed out after {timeout}s.",
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=-1,
-            )
+            raise
+        return stdout, stderr, proc.returncode or 0
 
-        except FileNotFoundError as exc:
-            elapsed = time.perf_counter() - start
-            return SandboxResult(
-                success=False,
-                output="",
-                error=f"Command not found: {exc}",
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=-1,
-            )
+    def _timeout_result(
+        self, timeout: int, start: float, trace_id: str
+    ) -> SandboxResult:
+        """Construye el SandboxResult de timeout de ejecucion.
 
-        except Exception as exc:
-            elapsed = time.perf_counter() - start
-            logger.exception(
-                "Unexpected subprocess error [trace_id=%s]", trace_id
-            )
-            return SandboxResult(
-                success=False,
-                output="",
-                error=f"Unexpected error: {exc}",
-                execution_time=round(elapsed, 4),
-                trace_id=trace_id,
-                exit_code=-1,
-            )
+        Args:
+            timeout: Timeout configurado en segundos.
+            start: Marca de tiempo inicial.
+            trace_id: Identificador del trace.
+
+        Returns:
+            SandboxResult con error de timeout.
+        """
+        return SandboxResult(
+            success=False, output="",
+            error=f"Execution timed out after {timeout}s.",
+            execution_time=round(time.perf_counter() - start, 4),
+            trace_id=trace_id, exit_code=-1,
+        )
+
+    def _failure_result(
+        self, error: str, elapsed: float, trace_id: str
+    ) -> SandboxResult:
+        """Construye el SandboxResult de fallo con error dado.
+
+        Args:
+            error: Mensaje de error a reportar.
+            elapsed: Tiempo transcurrido en segundos.
+            trace_id: Identificador del trace.
+
+        Returns:
+            SandboxResult con success=False y exit_code=-1.
+        """
+        return SandboxResult(
+            success=False, output="", error=error,
+            execution_time=round(elapsed, 4),
+            trace_id=trace_id, exit_code=-1,
+        )
 
     def _log_execution(
-        self,
-        tool_name: str,
-        params: dict[str, Any],
-        result: SandboxResult,
+        self, tool_name: str, params: dict[str, Any], result: SandboxResult,
     ) -> None:
         """Record an execution entry in the internal log."""
         entry = {

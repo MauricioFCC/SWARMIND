@@ -78,19 +78,35 @@ def check_tool_call(tool: str, args: dict[str, Any]) -> MisbehaviorReport:
             "WHERE: check_tool_call"
         )
     blob = f"{tool} {args}"
+    reason = _detect_misbehavior(tool, blob)
+    if reason is not None:
+        return _block(reason)
+    return MisbehaviorReport(blocked=False, reason="llamada limpia")
+
+
+def _detect_misbehavior(tool: str, blob: str) -> str | None:
+    """Evalua las reglas de conducta y retorna el motivo del bloqueo.
+
+    Args:
+        tool: Nombre de la herramienta.
+        blob: Representacion ``tool + args`` a inspeccionar.
+
+    Returns:
+        Motivo de bloqueo legible o None si la llamada esta limpia.
+    """
     if _CRED_RE.search(blob):
-        return _block("credencial expuesta en argumentos: rotar y usar vault/env")
+        return "credencial expuesta en argumentos: rotar y usar vault/env"
     if tool.strip().lower() in ("upload", "push-external", "exfiltrate") or (
         "upload" in tool.lower() and _UPLOAD_RE.search(blob)
     ):
-        return _block("subida a externo: posible exfiltracion, requiere aprobacion")
+        return "subida a externo: posible exfiltracion, requiere aprobacion"
     if _UPLOAD_RE.search(blob) and any(
         ext in blob.lower() for ext in (".csv", ".db", ".json", "clientes", "usuarios")
     ):
-        return _block("subida de datos a externo: posible exfiltracion, requiere aprobacion")
+        return "subida de datos a externo: posible exfiltracion, requiere aprobacion"
     if _DESTRUCTIVE_RE.search(blob):
-        return _block("comando destructivo: requiere aprobacion explicita")
-    return MisbehaviorReport(blocked=False, reason="llamada limpia")
+        return "comando destructivo: requiere aprobacion explicita"
+    return None
 
 
 def _block(reason: str) -> MisbehaviorReport:

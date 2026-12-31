@@ -7,11 +7,14 @@ cambiar su API existente.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger("harness.evolve_loop.bounded_recursion")
 
 DEFAULT_MAX_DEPTH = int(os.environ.get("HARNESS_MAX_DEPTH", "3"))
 DEFAULT_MAX_TOKENS = int(os.environ.get("HARNESS_MAX_TOKENS", "4000"))
@@ -92,42 +95,10 @@ class BoundedRecursion:
         Returns:
             Dict con best_score, best_depth, history, stopped_reason.
         """
-        best_score = float("-inf")
-        best_depth = 0
-        no_improve = 0
-        stopped_reason = "budget_exhausted"
-        state = initial
-
-        depth = 0
-        while not self._budget.exhausted():
-            try:
-                score = self._score_fn(depth, state)
-            except Exception:  # noqa: BLE001
-                stopped_reason = "error"
-                break
-            self._history.append(score)
-            if score > best_score:
-                best_score = score
-                best_depth = depth
-                no_improve = 0
-            else:
-                no_improve += 1
-            self._budget.record(depth=1)
-            # estimar tokens (heuristica: 100 por iteracion)
-            self._budget.record(tokens=100, depth=0)
-            depth += 1
-            if no_improve >= self._patience:
-                stopped_reason = "early_stop_convergence"
-                break
-            if self._budget.exhausted():
-                stopped_reason = "budget_exhausted"
-                break
-            state = score  # estado para siguiente iteracion
-
+        best_score, best_depth, stopped_reason = self._iterate(initial)
         if best_score == float("-inf"):
             best_score = 0.0
             stopped_reason = "no_iterations"
-
         return {
             "best_score": best_score,
             "best_depth": best_depth,
@@ -136,6 +107,75 @@ class BoundedRecursion:
             "tokens_used": self._budget.tokens_used,
             "depth_used": self._budget.depth_used,
         }
+
+    def _iterate(self, initial: Any) -> tuple[float, int, str]:
+        """Ejecuta el bucle hasta agotar presupuesto o converger.
+
+        Args:
+            initial: Estado inicial.
+
+        Returns:
+            Tupla ``(best_score, best_depth, stopped_reason)``.
+        """
+        best_score, best_depth, no_improve = float("-inf"), 0, 0
+        stopped_reason, state, depth = "budget_exhausted", initial, 0
+        while not self._budget.exhausted():
+            score = self._score_or_none(depth, state)
+            if score is None:
+                return best_score, best_depth, "error"
+            self._history.append(score)
+            best_score, best_depth, no_improve = self._update_best(
+                score, depth, best_score, best_depth, no_improve
+            )
+            self._budget.record(depth=1)
+            self._budget.record(tokens=100, depth=0)
+            depth += 1
+            if no_improve >= self._patience:
+                return best_score, best_depth, "early_stop_convergence"
+            if self._budget.exhausted():
+                return best_score, best_depth, "budget_exhausted"
+            state = score
+        return best_score, best_depth, stopped_reason
+
+    def _score_or_none(self, depth: int, state: Any) -> float | None:
+        """Evalua ``score_fn`` y devuelve None si lanza una excepcion.
+
+        Args:
+            depth: Profundidad actual.
+            state: Estado actual de la recursion.
+
+        Returns:
+            Score obtenido, o None si la evaluacion fallo.
+        """
+        try:
+            return self._score_fn(depth, state)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("bounded_recursion: score_fn fallo (depth=%s): %s", depth, exc)
+            return None
+
+    @staticmethod
+    def _update_best(
+        score: float,
+        depth: int,
+        best_score: float,
+        best_depth: int,
+        no_improve: int,
+    ) -> tuple[float, int, int]:
+        """Actualiza mejor score/profundidad y contador sin mejora.
+
+        Args:
+            score: Score de la iteracion actual.
+            depth: Profundidad actual.
+            best_score: Mejor score acumulado.
+            best_depth: Profundidad del mejor score.
+            no_improve: Iteraciones consecutivas sin mejora.
+
+        Returns:
+            Tupla ``(best_score, best_depth, no_improve)`` actualizada.
+        """
+        if score > best_score:
+            return score, depth, 0
+        return best_score, best_depth, no_improve + 1
 
 
 __all__ = ["BoundedRecursion", "RecursionBudget"]

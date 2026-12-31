@@ -105,8 +105,7 @@ def _shares_terms(answer: str, docs: list[str]) -> bool:
 
 
 def evaluate_question(
-    question: str,
-    retriever_fn: Callable[[str], list[str]],
+    question: str, retriever_fn: Callable[[str], list[str]],
     model_answer: str = "",
 ) -> QuestionOutcome:
     """Evalua una pregunta y clasifica su fallo.

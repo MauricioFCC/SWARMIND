@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -24,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import lancedb  # type: ignore[import-untyped]
 
 from harness.memory_rag.ruscadb_store import RuscaDBStore
+
+logger = logging.getLogger(__name__)
 
 #: Colecciones volátiles: cache/logs regenerables, no se migran por default
 #: con ``--skip-volatile``.
@@ -92,8 +95,13 @@ def migrate(
                 if col not in ("vector", "metadata", "id"):
                     try:
                         meta[col] = row.get(col)
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug(
+                            "migrate_lance_to_rusca: columna %s de %s omitida: %s",
+                            col,
+                            tname,
+                            exc,
+                        )
             metadata_list.append(meta)
         store.insert(tname, vectors, metadata_list)
         print("migrated " + tname + ": " + str(n) + " rows")

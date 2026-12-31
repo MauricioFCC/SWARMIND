@@ -82,17 +82,29 @@ class MinoritySentinel:
         """Configura los umbrales del sentinel y su meta-clasificador opcional.
 
         Args:
-            override_threshold: Apoyo minimo de la minoria para revertir;
-                debe estar en [0, 1].
-            min_agreement: Acuerdo minimo de la mayoria por debajo del cual
-                es revertible; debe estar en [0, 1].
-            override_fn: Meta-clasificador inyectable
-                ``(majority_answer, all_answers) -> bool``; None usa la
-                heuristica determinista.
+            override_threshold: Apoyo minimo de la minoria para revertir.
+            min_agreement: Acuerdo minimo de la mayoria para ser revertible.
+            override_fn: Meta-clasificador ``(mayoria, votos) -> bool``.
 
         Raises:
-            ValueError: Si algun umbral esta fuera de [0, 1] o ``override_fn``
-                no es invocable (WHAT+WHY+WHERE).
+            ValueError: Si un umbral sale de [0, 1] o ``override_fn`` no es
+                invocable (WHAT+WHY+WHERE).
+        """
+        self._validate_init_args(override_threshold, min_agreement, override_fn)
+        self._override_threshold = override_threshold
+        self._min_agreement = min_agreement
+        self._override_fn = override_fn
+
+    @staticmethod
+    def _validate_init_args(
+        override_threshold: float,
+        min_agreement: float,
+        override_fn: Callable[[str, list[str]], bool] | None,
+    ) -> None:
+        """Valida umbrales en [0, 1] y que ``override_fn`` sea invocable.
+
+        Raises:
+            ValueError: Con WHAT+WHY+WHERE si algun argumento es invalido.
         """
         if not 0.0 <= override_threshold <= 1.0:
             raise ValueError(
@@ -112,9 +124,6 @@ class MinoritySentinel:
                 "WHY: el meta-clasificador debe ser Callable[[str, list], bool]. "
                 "WHERE: MinoritySentinel.__init__"
             )
-        self._override_threshold = override_threshold
-        self._min_agreement = min_agreement
-        self._override_fn = override_fn
 
     @staticmethod
     def agreement(answers: list[str]) -> float:
@@ -157,35 +166,46 @@ class MinoritySentinel:
         candidates = [ans for ans, c in minority.items() if c == top]
         return max(candidates, key=lambda ans: (len(ans), ans))
 
-    def review(
-        self,
-        majority_answer: str,
-        all_answers: list[str],
-        *,
-        override_signal: bool | None = None,
-    ) -> SentinelVerdict:
+    def review(self, majority_answer: str, all_answers: list[str], *,
+               override_signal: bool | None = None) -> SentinelVerdict:
         """Revisa la mayoria y decide si revertirla hacia la minoria.
 
-        Precedencia de la decision: ``override_signal`` explicito (tri-estado)
-        > ``override_fn`` inyectado > heuristica determinista. La heuristica
-        revierte solo si el acuerdo de la mayoria es menor que ``min_agreement``
-        Y la minoria mas fuerte alcanza al menos ``override_threshold``. Nunca
-        revierte si no hay minoria (todas las respuestas coinciden).
-
-        Args:
-            majority_answer: Respuesta mayoritaria que se evalua.
-            all_answers: Respuestas individuales (incluye la mayoria).
-            override_signal: Senal explicita del meta-clasificador. True
-                fuerza la reversion; False la prohibe; None delega en el
-                ``override_fn`` inyectado o en la heuristica.
-
         Returns:
-            SentinelVerdict con respuesta final, bandera de reversion,
-            minoria elegida, razon legible y confianza.
+            SentinelVerdict con reversion, minoria, razon y confianza.
 
         Raises:
-            ValueError: Si ``all_answers`` esta vacio, ``majority_answer``
-                esta vacio o no pertenece a ``all_answers`` (WHAT+WHY+WHERE).
+            ValueError: Si los votos son invalidos (WHAT+WHY+WHERE).
+        """
+        self._validate_review_inputs(majority_answer, all_answers)
+        majority_agreement = self.agreement(all_answers)
+        minority = self._strongest_minority(majority_answer, all_answers)
+        if minority is None:
+            return self._build_verdict(
+                majority_answer, None, False,
+                "sin minoria: todas las respuestas coinciden; mayoria intacta",
+                majority_agreement, majority_agreement,
+            )
+        minority_support = Counter(all_answers)[minority] / len(all_answers)
+        reverted = self._decide(
+            majority_answer, all_answers, majority_agreement,
+            minority_support, override_signal,
+        )
+        reason = self._reason(reverted, majority_agreement, minority_support, override_signal)
+        return self._build_verdict(
+            majority_answer, minority, reverted, reason,
+            majority_agreement, minority_support,
+        )
+
+    @staticmethod
+    def _validate_review_inputs(majority_answer: str, all_answers: list[str]) -> None:
+        """Valida votos no vacios y mayoria presente en ``all_answers``.
+
+        Args:
+            majority_answer: Respuesta mayoritaria a evaluar.
+            all_answers: Respuestas individuales.
+
+        Raises:
+            ValueError: Si algun argumento es invalido (WHAT+WHY+WHERE).
         """
         if not all_answers:
             raise ValueError(
@@ -206,34 +226,18 @@ class MinoritySentinel:
                 "WHERE: MinoritySentinel.review"
             )
 
-        majority_agreement = self.agreement(all_answers)
-        minority = self._strongest_minority(majority_answer, all_answers)
+    def _build_verdict(self, majority_answer: str, minority: str | None,
+                       reverted: bool, reason: str, majority_agreement: float,
+                       minority_support: float) -> SentinelVerdict:
+        """Construye el veredicto y registra la reversion si ocurre.
 
-        if minority is None:
-            return SentinelVerdict(
-                majority_answer=majority_answer,
-                final_answer=majority_answer,
-                reverted=False,
-                reason="sin minoria: todas las respuestas coinciden; mayoria intacta",
-                minority_answer=None,
-                confidence=majority_agreement,
-            )
-
-        minority_support = Counter(all_answers)[minority] / len(all_answers)
-        reverted = self._decide(
-            majority_answer,
-            all_answers,
-            majority_agreement,
-            minority_support,
-            override_signal,
-        )
-        reason = self._reason(reverted, majority_agreement, minority_support, override_signal)
-
+        Returns:
+            SentinelVerdict correspondiente a la decision.
+        """
         if reverted:
             logger.info(
                 "minority_sentinel revierte mayoria: agreement=%.2f minoria=%.2f",
-                majority_agreement,
-                minority_support,
+                majority_agreement, minority_support,
             )
             return SentinelVerdict(
                 majority_answer=majority_answer,
@@ -243,7 +247,6 @@ class MinoritySentinel:
                 minority_answer=minority,
                 confidence=minority_support,
             )
-
         return SentinelVerdict(
             majority_answer=majority_answer,
             final_answer=majority_answer,
@@ -282,23 +285,13 @@ class MinoritySentinel:
             and minority_support >= self._override_threshold
         )
 
-    def _reason(
-        self,
-        reverted: bool,
-        majority_agreement: float,
-        minority_support: float,
-        override_signal: bool | None,
-    ) -> str:
+    def _reason(self, reverted: bool, majority_agreement: float,
+                minority_support: float,
+                override_signal: bool | None) -> str:
         """Compone la razon legible (WHAT+WHY) del veredicto.
 
-        Args:
-            reverted: Resultado de la decision.
-            majority_agreement: Acuerdo del grupo mayoritario.
-            minority_support: Apoyo de la minoria mas fuerte.
-            override_signal: Senal explicita usada (o None).
-
         Returns:
-            Cadena legible con la fuente de decision y los umbrales aplicados.
+            Cadena con la fuente de decision y los umbrales aplicados.
         """
         if override_signal is not None:
             source = "override_signal"

@@ -110,23 +110,34 @@ class _LayerExecutorMixin:
                 output=response if self._config.verbose_trace else None,
                 retries=1 if retry else 0,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en LLM call: {exc}"
-            logger.exception(
-                "[AIFactory] %s | model=%s WHAT=LLM call failed "
-                "WHERE=_execute_llm",
-                error_msg,
-                model,
-            )
-            return LayerTrace(
-                layer_name=f"LLM:{model}",
-                layer_type=LayerType.INTELLIGENCE,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-                retries=1 if retry else 0,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._llm_error_trace(model, retry, exc, start)
+
+    def _llm_error_trace(
+        self, model: str, retry: bool, exc: Exception, start: float
+    ) -> LayerTrace:
+        """Construye la traza de error de la llamada LLM.
+
+        Args:
+            model: Modelo que fallo.
+            retry: True si era un reintento.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en LLM call: {exc}"
+        logger.exception(
+            "[AIFactory] %s | model=%s WHAT=LLM call failed WHERE=_execute_llm",
+            error_msg, model,
+        )
+        return LayerTrace(
+            layer_name=f"LLM:{model}", layer_type=LayerType.INTELLIGENCE,
+            status="error", latency_ms=round(latency, 2),
+            error=error_msg, retries=1 if retry else 0,
+        )
 
     def _execute_rag(self, query: str) -> LayerTrace:
         """Ejecuta la capa de conocimiento (RAG + VectorDB).
@@ -151,22 +162,31 @@ class _LayerExecutorMixin:
                 input=query if self._config.verbose_trace else None,
                 output=output_data,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en RAG retrieval: {exc}"
-            logger.exception(
-                "[AIFactory] %s | query=%s WHAT=RAG retrieval failed "
-                "WHERE=_execute_rag",
-                error_msg,
-                query[:60],
-            )
-            return LayerTrace(
-                layer_name="RAG:VectorDB",
-                layer_type=LayerType.KNOWLEDGE,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._rag_error_trace(query, exc, start)
+
+    def _rag_error_trace(self, query: str, exc: Exception, start: float) -> LayerTrace:
+        """Construye la traza de error de la capa RAG.
+
+        Args:
+            query: Consulta que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en RAG retrieval: {exc}"
+        logger.exception(
+            "[AIFactory] %s | query=%s WHAT=RAG retrieval failed "
+            "WHERE=_execute_rag",
+            error_msg, query[:60],
+        )
+        return LayerTrace(
+            layer_name="RAG:VectorDB", layer_type=LayerType.KNOWLEDGE,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
 
     def _execute_agent(
         self, task: str, context: dict[str, Any]
@@ -191,26 +211,33 @@ class _LayerExecutorMixin:
                 input=task if self._config.verbose_trace else None,
                 output=result if self._config.verbose_trace else None,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en Agent execution: {exc}"
-            logger.exception(
-                "[AIFactory] %s | task=%s WHAT=Agent execution failed "
-                "WHERE=_execute_agent",
-                error_msg,
-                task[:60],
-            )
-            return LayerTrace(
-                layer_name="Agent:ReAct",
-                layer_type=LayerType.EXECUTION,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._agent_error_trace(task, exc, start)
 
-    def _execute_mcp(
-        self, context: str, params: dict[str, Any]
-    ) -> LayerTrace:
+    def _agent_error_trace(self, task: str, exc: Exception, start: float) -> LayerTrace:
+        """Construye la traza de error de la capa de agente.
+
+        Args:
+            task: Tarea que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en Agent execution: {exc}"
+        logger.exception(
+            "[AIFactory] %s | task=%s WHAT=Agent execution failed "
+            "WHERE=_execute_agent",
+            error_msg, task[:60],
+        )
+        return LayerTrace(
+            layer_name="Agent:ReAct", layer_type=LayerType.EXECUTION,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
+
+    def _execute_mcp(self, context: str, params: dict[str, Any]) -> LayerTrace:
         """Ejecuta la capa de integracion (MCP).
 
         Args:
@@ -236,22 +263,32 @@ class _LayerExecutorMixin:
                 input=context if self._config.verbose_trace else None,
                 output=output_str if self._config.verbose_trace else None,
             )
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en MCP call '{tool_name}': {exc}"
-            logger.exception(
-                "[AIFactory] %s | tool=%s WHAT=MCP call failed "
-                "WHERE=_execute_mcp",
-                error_msg,
-                tool_name,
-            )
-            return LayerTrace(
-                layer_name=f"MCP:{tool_name}",
-                layer_type=LayerType.INTEGRATION,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._mcp_error_trace(tool_name, exc, start)
+
+    def _mcp_error_trace(
+        self, tool_name: str, exc: Exception, start: float
+    ) -> LayerTrace:
+        """Construye la traza de error de la llamada MCP.
+
+        Args:
+            tool_name: Herramienta MCP que fallo.
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            LayerTrace con estado error y la latencia medida.
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en MCP call '{tool_name}': {exc}"
+        logger.exception(
+            "[AIFactory] %s | tool=%s WHAT=MCP call failed WHERE=_execute_mcp",
+            error_msg, tool_name,
+        )
+        return LayerTrace(
+            layer_name=f"MCP:{tool_name}", layer_type=LayerType.INTEGRATION,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
 
     def _execute_evals(
         self, input_text: str, output_text: str, layers: list[LayerTrace]
@@ -281,41 +318,126 @@ class _LayerExecutorMixin:
                 ),
             )
             return trace, report
-        except Exception as exc:
-            latency = (time.perf_counter() - start) * 1000
-            error_msg = f"Error en Evals: {exc}"
-            logger.exception(
-                "[AIFactory] %s WHAT=Evals execution failed "
-                "WHERE=_execute_evals",
-                error_msg,
-            )
+        except Exception as exc:  # noqa: BLE001
+            return self._evals_error_trace(exc, start)
+
+    def _evals_error_trace(
+        self, exc: Exception, start: float
+    ) -> tuple[LayerTrace, EvalReport]:
+        """Construye la traza de error y reporte vacio de Evals.
+
+        Args:
+            exc: Excepcion capturada.
+            start: Timestamp de inicio de la capa.
+
+        Returns:
+            Tupla (LayerTrace error, EvalReport vacio).
+        """
+        latency = (time.perf_counter() - start) * 1000
+        error_msg = f"Error en Evals: {exc}"
+        logger.exception(
+            "[AIFactory] %s WHAT=Evals execution failed WHERE=_execute_evals",
+            error_msg,
+        )
+        trace = LayerTrace(
+            layer_name="Evals:Continuous", layer_type=LayerType.EVALS,
+            status="error", latency_ms=round(latency, 2), error=error_msg,
+        )
+        return trace, EvalReport()
+
+    def _run_input_guardrail(
+        self, input_text: str, guardrails_enabled: bool
+    ) -> tuple[LayerTrace, bool]:
+        """Ejecuta el guardrail de entrada o devuelve traza skipped."""
+        if not guardrails_enabled:
             return LayerTrace(
-                layer_name="Evals:Continuous",
+                layer_name="GuardrailInput",
+                layer_type=LayerType.GUARDRAIL_INPUT,
+                status="skipped",
+            ), False
+        self._status = FactoryStatus.GUARDRAIL_BLOCKED
+        trace, blocked = self._execute_guardrail_input(input_text)
+        return trace, blocked
+
+    async def _stream_final_layers(
+        self,
+        input_text: str,
+        active_config: FactoryConfig,
+        llm_trace: LayerTrace,
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite guardrail de salida y evaluacion continua."""
+        if active_config.guardrails_enabled and llm_trace.output:
+            output_trace, _ = self._execute_guardrail_output(llm_trace.output)
+            yield output_trace
+        else:
+            yield LayerTrace(
+                layer_name="GuardrailOutput",
+                layer_type=LayerType.GUARDRAIL_OUTPUT,
+                status="skipped",
+            )
+        if active_config.evals_enabled and llm_trace.output:
+            eval_trace, _ = self._execute_evals(input_text, llm_trace.output, [])
+            yield eval_trace
+        else:
+            yield LayerTrace(
+                layer_name="Evals",
                 layer_type=LayerType.EVALS,
-                status="error",
-                latency_ms=round(latency, 2),
-                error=error_msg,
-            ), EvalReport()
+                status="skipped",
+            )
+
+    async def _stream_post_llm_layers(
+        self,
+        input_text: str,
+        active_config: FactoryConfig,
+        llm_trace: LayerTrace,
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite trazas de RAG, Agent, MCP y capas finales."""
+        self._status = FactoryStatus.RAG_RETRIEVAL
+        yield self._execute_rag(input_text)
+        self._status = FactoryStatus.AGENT_EXECUTION
+        yield self._execute_agent(input_text, {"docs": [], "tools": []})
+        self._status = FactoryStatus.MCP_CALL
+        yield self._execute_mcp(input_text, {})
+        async for trace in self._stream_final_layers(
+            input_text, active_config, llm_trace
+        ):
+            yield trace
+        self._status = FactoryStatus.COMPLETED
+        self._metrics["completed"] += 1
+
+    async def _stream_execution_layers(
+        self, input_text: str, active_config: FactoryConfig
+    ) -> AsyncGenerator[LayerTrace, None]:
+        """Emite trazas de todas las capas en orden de ejecucion."""
+        trace, blocked = self._run_input_guardrail(
+            input_text, active_config.guardrails_enabled
+        )
+        yield trace
+        if blocked:
+            self._status = FactoryStatus.GUARDRAIL_BLOCKED
+            self._metrics["blocked"] += 1
+            return
+        self._status = FactoryStatus.LLM_CALL
+        llm_trace = self._execute_llm(input_text, active_config.default_model)
+        yield llm_trace
+        async for post_trace in self._stream_post_llm_layers(
+            input_text, active_config, llm_trace
+        ):
+            yield post_trace
+
+    def _build_streaming_error_trace(self, exc: Exception) -> LayerTrace:
+        """Construye la traza de error emitida si falla el streaming."""
+        return LayerTrace(
+            layer_name="StreamingError",
+            layer_type=LayerType.ORCHESTRATOR,
+            status="error",
+            error=str(exc),
+        )
 
     async def process_stream(
         self, input_text: str, config: FactoryConfig | None = None
     ) -> AsyncGenerator[LayerTrace, None]:
-        """Ejecuta el pipeline en modo streaming, yield por capa.
-
-        Permite a los consumidores recibir resultados parciales a
-        medida que cada capa se completa, ideal para UI en tiempo real
-        o dashboards de monitoreo.
-
-        Args:
-            input_text: Texto de entrada a procesar.
-            config: Configuracion opcional para esta ejecucion.
-
-        Yields:
-            LayerTrace por cada capa completada, en orden de ejecucion.
-
-        Raises:
-            ValueError: Si input_text esta vacio.
-        """
+        """Ejecuta el pipeline en modo streaming, yield por capa."""
         if not input_text or not input_text.strip():
             error_msg = (
                 "[AIFactory] Input vacio en process_stream: "
@@ -323,90 +445,21 @@ class _LayerExecutorMixin:
             )
             logger.error(error_msg)
             raise ValueError(error_msg)
-
         active_config = config or self._config
         pipeline_id = uuid.uuid4().hex[:12]
         self._status = FactoryStatus.PROCESSING
         self._lock.acquire()
-
         try:
-            # Capa 1: Guardrail Input
-            if active_config.guardrails_enabled:
-                self._status = FactoryStatus.GUARDRAIL_BLOCKED
-                trace, blocked = self._execute_guardrail_input(input_text)
+            async for trace in self._stream_execution_layers(
+                input_text, active_config
+            ):
                 yield trace
-                if blocked:
-                    self._status = FactoryStatus.GUARDRAIL_BLOCKED
-                    self._metrics["blocked"] += 1
-                    return
-            else:
-                yield LayerTrace(
-                    layer_name="GuardrailInput",
-                    layer_type=LayerType.GUARDRAIL_INPUT,
-                    status="skipped",
-                )
-
-            # Capa 2: LLM
-            self._status = FactoryStatus.LLM_CALL
-            llm_trace = self._execute_llm(input_text, active_config.default_model)
-            yield llm_trace
-
-            # Capa 3: RAG
-            self._status = FactoryStatus.RAG_RETRIEVAL
-            rag_trace = self._execute_rag(input_text)
-            yield rag_trace
-
-            # Capa 4: Agent
-            self._status = FactoryStatus.AGENT_EXECUTION
-            agent_trace = self._execute_agent(input_text, {"docs": [], "tools": []})
-            yield agent_trace
-
-            # Capa 5: MCP
-            self._status = FactoryStatus.MCP_CALL
-            mcp_trace = self._execute_mcp(input_text, {})
-            yield mcp_trace
-
-            # Capa 6: Guardrail Output
-            if active_config.guardrails_enabled and llm_trace.output:
-                output_trace, _ = self._execute_guardrail_output(
-                    llm_trace.output
-                )
-                yield output_trace
-            else:
-                yield LayerTrace(
-                    layer_name="GuardrailOutput",
-                    layer_type=LayerType.GUARDRAIL_OUTPUT,
-                    status="skipped",
-                )
-
-            # Capa 7: Evals
-            if active_config.evals_enabled and llm_trace.output:
-                eval_trace, _ = self._execute_evals(
-                    input_text, llm_trace.output, []
-                )
-                yield eval_trace
-            else:
-                yield LayerTrace(
-                    layer_name="Evals",
-                    layer_type=LayerType.EVALS,
-                    status="skipped",
-                )
-
-            self._status = FactoryStatus.COMPLETED
-            self._metrics["completed"] += 1
-
         except Exception as exc:
             logger.exception(
                 "[AIFactory] Error en streaming | id=%s", pipeline_id,
             )
             self._status = FactoryStatus.FAILED
-            yield LayerTrace(
-                layer_name="StreamingError",
-                layer_type=LayerType.ORCHESTRATOR,
-                status="error",
-                error=str(exc),
-            )
-
+            yield self._build_streaming_error_trace(exc)
         finally:
             self._lock.release()
             self._metrics["total_pipelines"] += 1

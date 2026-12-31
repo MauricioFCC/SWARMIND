@@ -103,6 +103,22 @@ class CorrectiveRetriever:
                 items=items, action=_ACTION_NONE,
                 quality_score=quality, corrected_query=query,
             )
+        return self._correct_poor_retrieval(query, top_k, items, quality)
+
+    def _correct_poor_retrieval(
+        self, query: str, top_k: int, items: list[dict[str, Any]], quality: float,
+    ) -> CorrectiveResult:
+        """Aplica reescritura y fallback CRAG cuando la calidad es pobre.
+
+        Args:
+            query: Consulta original.
+            top_k: Maximo de resultados.
+            items: Resultados de la fuente primaria.
+            quality: Calidad de la recuperacion primaria.
+
+        Returns:
+            Resultado corregido por rewrite o fallback.
+        """
         rewritten = self._rewrite_fn(query)
         rewritten_items = self._primary.retrieve(rewritten, top_k=top_k)
         rewritten_quality = self._evaluator(query, rewritten_items)

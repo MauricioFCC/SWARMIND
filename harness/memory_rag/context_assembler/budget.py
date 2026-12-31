@@ -8,6 +8,7 @@ para que quepa dentro del presupuesto.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from harness.common import estimate_tokens, truncate_by_budget
 
@@ -24,78 +25,119 @@ class _TokenBudgetMixin:
         assembly: ContextAssembly,
         max_tokens: int,
     ) -> ContextAssembly:
+        """Trunca el contexto ensamblado para que quepa en ``max_tokens``.
+
+        Args:
+            assembly: Contexto ensamblado a truncar in-place.
+            max_tokens: Presupuesto maximo de tokens.
+
+        Returns:
+            El mismo ``assembly`` truncado con ``total_tokens_used``.
         """
-        Truncate the assembled context so it fits within the token budget.
+        self._truncate_sections(assembly, max_tokens)
+        assembly.conversation_history = self.compact_context(
+            assembly.conversation_history, max_messages=8,
+        )
+        remaining = self._remaining_budget(assembly, max_tokens)
+        assembly.conversation_history = truncate_by_budget(
+            assembly.conversation_history,
+            get_tokens=estimate_tokens,
+            budget=remaining,
+            safety_margin=0.9,
+        )
+        used = self._used_tokens(assembly)
+        self._warn_if_exceeded(used, max_tokens)
+        assembly.metadata["total_tokens_used"] = used
+        return assembly
 
-        Strategy: remove lowest-score documents first, then truncate
-        conversation history from the oldest entry.
+    def _truncate_sections(self, assembly: ContextAssembly, max_tokens: int) -> None:
+        """Trunca docs relevantes y task_context al presupuesto dado.
 
-        Usa ``truncate_by_budget()`` de harness.common (reemplaza los 3 bucles
-        identicos de truncamiento que estaban duplicados aqui).
-
-        Si el budget se excede, se loguea una advertencia.
-        Se aplica un margen de seguridad del 10% (truncar al 90% del budget).
+        Args:
+            assembly: Contexto ensamblado (mutado in-place).
+            max_tokens: Presupuesto maximo de tokens.
         """
-        used = estimate_tokens(assembly.instructions)
-
-        def doc_tokens(doc):
-            return estimate_tokens(str(doc.get("metadata", {})))
-
-        def task_tokens(task):
-            return estimate_tokens(str(task.get("metadata", {})))
-
-        # --- Docs (sorted by score, highest first) ---
         assembly.relevant_docs = truncate_by_budget(
             assembly.relevant_docs,
-            get_tokens=doc_tokens,
+            get_tokens=self._doc_tokens,
             budget=max_tokens,
             safety_margin=0.9,
             sort_key=lambda d: d.get("score", 0.0),
         )
-
-        # --- Task context ---
         assembly.task_context = truncate_by_budget(
             assembly.task_context,
-            get_tokens=task_tokens,
+            get_tokens=self._task_tokens,
             budget=max_tokens - estimate_tokens(assembly.instructions),
             safety_margin=0.9,
         )
 
-        # --- Compact conversation history first ---
-        assembly.conversation_history = self.compact_context(
-            assembly.conversation_history,
-            max_messages=8,
-        )
+    @staticmethod
+    def _doc_tokens(doc: dict[str, Any]) -> int:
+        """Estima tokens de la metadata de un documento.
 
-        # --- Conversation history ---
-        remaining_budget = max_tokens - estimate_tokens(assembly.instructions)
-        for docs in [assembly.relevant_docs]:
-            remaining_budget -= sum(doc_tokens(d) for d in docs)
-        for tasks in [assembly.task_context]:
-            remaining_budget -= sum(task_tokens(t) for t in tasks)
+        Args:
+            doc: Documento con metadata.
 
-        assembly.conversation_history = truncate_by_budget(
-            assembly.conversation_history,
-            get_tokens=estimate_tokens,
-            budget=remaining_budget,
-            safety_margin=0.9,
-        )
+        Returns:
+            Tokens estimados de la metadata serializada.
+        """
+        return estimate_tokens(str(doc.get("metadata", {})))
 
-        # Recalcular total usado
+    @staticmethod
+    def _task_tokens(task: dict[str, Any]) -> int:
+        """Estima tokens de la metadata de una tarea.
+
+        Args:
+            task: Tarea con metadata.
+
+        Returns:
+            Tokens estimados de la metadata serializada.
+        """
+        return estimate_tokens(str(task.get("metadata", {})))
+
+    def _remaining_budget(self, assembly: ContextAssembly, max_tokens: int) -> int:
+        """Presupuesto restante tras instrucciones, docs y tareas.
+
+        Args:
+            assembly: Contexto ensamblado.
+            max_tokens: Presupuesto maximo de tokens.
+
+        Returns:
+            Tokens disponibles para el historial de conversacion.
+        """
+        remaining = max_tokens - estimate_tokens(assembly.instructions)
+        remaining -= sum(self._doc_tokens(d) for d in assembly.relevant_docs)
+        remaining -= sum(self._task_tokens(t) for t in assembly.task_context)
+        return remaining
+
+    def _used_tokens(self, assembly: ContextAssembly) -> int:
+        """Recalcula el total de tokens usados en el contexto.
+
+        Args:
+            assembly: Contexto ensamblado.
+
+        Returns:
+            Tokens totales estimados (instrucciones, docs, tareas, historial).
+        """
         used = estimate_tokens(assembly.instructions)
-        used += sum(doc_tokens(d) for d in assembly.relevant_docs)
-        used += sum(task_tokens(t) for t in assembly.task_context)
+        used += sum(self._doc_tokens(d) for d in assembly.relevant_docs)
+        used += sum(self._task_tokens(t) for t in assembly.task_context)
         used += sum(estimate_tokens(h) for h in assembly.conversation_history)
+        return used
 
-        # Log warning if budget was exceeded
+    @staticmethod
+    def _warn_if_exceeded(used: int, max_tokens: int) -> None:
+        """Registra warning si el uso de tokens excede el presupuesto.
+
+        Args:
+            used: Tokens usados.
+            max_tokens: Presupuesto maximo.
+        """
         if used > max_tokens:
             logger.warning(
                 "Token budget exceeded: %d/%d tokens used (%.1f%%).",
                 used, max_tokens, (used / max_tokens) * 100,
             )
-
-        assembly.metadata["total_tokens_used"] = used
-        return assembly
 
     @staticmethod
     def _estimate_tokens(text: str) -> int:
@@ -113,10 +155,8 @@ class _TokenBudgetMixin:
     ) -> list[str]:
         """Compacta el historial de conversacion para ahorrar tokens.
 
-        Estrategia (inspirada en Anthropic Context Engineering Sep 2025):
-        1. Tool calls ocupan ~60% del contexto. Limpiar tool results a solo metadata.
-        2. Sliding window: mantener ultimos N mensajes completos + summary de anteriores.
-        3. Eliminar mensajes del sistema duplicados.
+        Estrategia: mantiene los ultimos N mensajes y resume los anteriores
+        en una linea ``[COMPACTED]`` (max 300 chars).
 
         Args:
             conversation_history: Lista de mensajes del historial.
@@ -125,38 +165,37 @@ class _TokenBudgetMixin:
         Returns:
             Lista compactada de mensajes.
         """
-        if not conversation_history:
+        if not conversation_history or len(conversation_history) <= max_messages:
             return conversation_history
-
-        # Si ya esta dentro del limite, devolver intacto
-        if len(conversation_history) <= max_messages:
-            return conversation_history
-
-        # Separar: mantener ultimos N mensajes intactos,
-        # comprimir los anteriores a un summary
-        keep_count = max(2, max_messages - 1)  # reservar 1 para summary
+        keep_count = max(2, max_messages - 1)
         keep = conversation_history[-keep_count:]
         compress = conversation_history[:-keep_count]
-
-        # Comprimir: resumir los mensajes antiguos
-        summary_lines = []
-        for msg in compress:
-            # Truncar mensajes largos a 50 chars
-            if len(msg) > 100:
-                summary_lines.append(msg[:100] + "...")
-            else:
-                summary_lines.append(msg)
-
-        if summary_lines:
-            summary = f"[COMPACTED] {len(compress)} earlier messages: {' | '.join(summary_lines[-3:])}"
-            # Limitar summary a 300 chars
-            summary = summary[:300]
-            compacted = [summary] + keep
-        else:
-            compacted = keep
-
+        summary_lines = [msg[:100] + "..." if len(msg) > 100 else msg for msg in compress]
+        compacted = self._with_summary(summary_lines, compress, keep)
         logger.debug(
             "Context compaction: %d -> %d messages",
-            len(conversation_history), len(compacted),
+            len(conversation_history),
+            len(compacted),
         )
         return compacted
+
+    @staticmethod
+    def _with_summary(
+        summary_lines: list[str],
+        compress: list[str],
+        keep: list[str],
+    ) -> list[str]:
+        """Antepone el resumen compactado a los mensajes conservados.
+
+        Args:
+            summary_lines: Lineas resumidas de los mensajes antiguos.
+            compress: Mensajes antiguos originales.
+            keep: Mensajes recientes conservados intactos.
+
+        Returns:
+            Lista compactada con summary (si hay) mas ``keep``.
+        """
+        if not summary_lines:
+            return keep
+        summary = f"[COMPACTED] {len(compress)} earlier messages: {' | '.join(summary_lines[-3:])}"
+        return [summary[:300]] + keep

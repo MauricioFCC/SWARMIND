@@ -207,6 +207,83 @@ def _restore_file(root: Path, file: str, content: str) -> None:
         LOGGER.warning("swebench_mini: no se pudo restaurar %s (%s)", root / file, exc)
 
 
+def _load_fault_original(
+    instance: SWEInstance, root: Path
+) -> tuple[str | None, OracleReport | None]:
+    """Lee el archivo de la falla y valida que el texto original exista.
+
+    Args:
+        instance: Instancia con la falla inyectable.
+        root: Raiz del arbol a evaluar.
+
+    Returns:
+        Tupla (contenido original o None, OracleReport de error o None).
+    """
+    try:
+        original = _read(root, instance.fault.file)
+    except OSError as exc:
+        return None, OracleReport(
+            "ERROR", f"falla no legible ({instance.fault.file}): {exc}")
+    if instance.fault.old not in original:
+        return None, OracleReport(
+            "ERROR", f"falla no aplicable en {instance.fault.file}")
+    return original, None
+
+
+def _inject_and_run_broken(
+    instance: SWEInstance, root: Path, original: str, timeout_s: int
+) -> OracleReport | None:
+    """Inyecta la falla, corre FTP y restaura el archivo original.
+
+    Args:
+        instance: Instancia con la falla inyectable.
+        root: Raiz del arbol a evaluar.
+        original: Contenido original del archivo a mutar.
+        timeout_s: Timeout por corrida pytest.
+
+    Returns:
+        OracleReport de error/weak si el oraculo falla, None si los FTP fallan
+        como se espera con la falla inyectada.
+    """
+    try:
+        _write(root, instance.fault.file,
+               original.replace(instance.fault.old, instance.fault.new, 1))
+        broken = run_pytest(root, instance.fail_to_pass, timeout_s)
+        if broken.returncode == 0:
+            return OracleReport(
+                "ORACLE_WEAK",
+                f"FTP pasan aun con la falla ({instance.id}): tests ciegos",
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return OracleReport("ERROR", f"fallo de ejecucion ({instance.id}): {exc}")
+    finally:
+        _restore_file(root, instance.fault.file, original)
+    return None
+
+
+def _verify_green_tree(
+    instance: SWEInstance, root: Path, timeout_s: int
+) -> OracleReport | None:
+    """Verifica FTP+PTP verdes tras restaurar el arbol.
+
+    Args:
+        instance: Instancia evaluada.
+        root: Raiz del arbol a evaluar.
+        timeout_s: Timeout por corrida pytest.
+
+    Returns:
+        OracleReport de error si el arbol no queda verde, None si esta verde.
+    """
+    try:
+        green = run_pytest(
+            root, (*instance.fail_to_pass, *instance.pass_to_pass), timeout_s)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return OracleReport("ERROR", f"restore sin verificar ({instance.id}): {exc}")
+    if green.returncode != 0:
+        return OracleReport("ERROR", f"arbol no verde tras restore ({instance.id})")
+    return None
+
+
 def validate_oracle(
     instance: SWEInstance, repo_root: str | Path, timeout_s: int = DEFAULT_TIMEOUT_S
 ) -> OracleReport:
@@ -225,32 +302,15 @@ def validate_oracle(
         ORACLE_OK, ORACLE_WEAK o ERROR.
     """
     root = Path(repo_root)
-    try:
-        original = _read(root, instance.fault.file)
-    except OSError as exc:
-        return OracleReport("ERROR", f"falla no legible ({instance.fault.file}): {exc}")
-    if instance.fault.old not in original:
-        return OracleReport("ERROR", f"falla no aplicable en {instance.fault.file}")
-    try:
-        _write(root, instance.fault.file,
-               original.replace(instance.fault.old, instance.fault.new, 1))
-        broken = run_pytest(root, instance.fail_to_pass, timeout_s)
-        if broken.returncode == 0:
-            return OracleReport(
-                "ORACLE_WEAK",
-                f"FTP pasan aun con la falla ({instance.id}): tests ciegos",
-            )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return OracleReport("ERROR", f"fallo de ejecucion ({instance.id}): {exc}")
-    finally:
-        _restore_file(root, instance.fault.file, original)
-    try:
-        green = run_pytest(
-            root, (*instance.fail_to_pass, *instance.pass_to_pass), timeout_s)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return OracleReport("ERROR", f"restore sin verificar ({instance.id}): {exc}")
-    if green.returncode != 0:
-        return OracleReport("ERROR", f"arbol no verde tras restore ({instance.id})")
+    original, read_error = _load_fault_original(instance, root)
+    if read_error is not None:
+        return read_error
+    weak = _inject_and_run_broken(instance, root, original or "", timeout_s)
+    if weak is not None:
+        return weak
+    not_green = _verify_green_tree(instance, root, timeout_s)
+    if not_green is not None:
+        return not_green
     return OracleReport(
         "ORACLE_OK", f"FTP cazan la falla y PTP siguen verdes ({instance.id})")
 
@@ -274,10 +334,33 @@ def _evaluate_in_tree(
     return PatchVerdict("UNRESOLVED", f"quedan rojos ({instance.id})")
 
 
+def _run_patch_evaluation(
+    instance: SWEInstance, patch_text: str, root: Path, timeout_s: int
+) -> PatchVerdict:
+    """Escribe el parche temporal y evalua el arbol.
+
+    Args:
+        instance: Instancia a evaluar.
+        patch_text: Diff unificado aplicable con git apply.
+        root: Repo git donde aplicar.
+        timeout_s: Timeout de la corrida pytest.
+
+    Returns:
+        PatchVerdict con el resultado o error de ejecucion.
+    """
+    patch_path: str | None = None
+    try:
+        patch_path = _write_patch_file(patch_text)
+        return _evaluate_in_tree(instance, patch_path, root, timeout_s)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return PatchVerdict("ERROR", f"fallo de ejecucion ({instance.id}): {exc}")
+    finally:
+        if patch_path is not None:
+            Path(patch_path).unlink(missing_ok=True)
+
+
 def evaluate_patch(
-    instance: SWEInstance,
-    patch_text: str,
-    repo_root: str | Path,
+    instance: SWEInstance, patch_text: str, repo_root: str | Path,
     timeout_s: int = DEFAULT_TIMEOUT_S,
 ) -> PatchVerdict:
     """Evalua un parche candidato: FTP verdes + PTP intactos, con restore.
@@ -298,15 +381,9 @@ def evaluate_patch(
     root = Path(repo_root)
     touched = _touched_files(patch_text)
     snapshot = _snapshot(root, touched)
-    patch_path: str | None = None
     try:
-        patch_path = _write_patch_file(patch_text)
-        return _evaluate_in_tree(instance, patch_path, root, timeout_s)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return PatchVerdict("ERROR", f"fallo de ejecucion ({instance.id}): {exc}")
+        return _run_patch_evaluation(instance, patch_text, root, timeout_s)
     finally:
-        if patch_path is not None:
-            Path(patch_path).unlink(missing_ok=True)
         _restore_tree(root, snapshot, touched)
 
 

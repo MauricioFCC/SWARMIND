@@ -136,11 +136,7 @@ class KVCacheSharing:
         return i
 
     def store(
-        self,
-        prompt: str,
-        model: str,
-        agent_id: str,
-        token_count: int = 1024,
+        self, prompt: str, model: str, agent_id: str, token_count: int = 1024,
     ) -> str:
         """Almacena un KV cache.
 
@@ -154,32 +150,33 @@ class KVCacheSharing:
             Key del cache almacenado.
         """
         key: str = self._key(prompt)
-        mem_est: int = int(token_count * self._bytes_per_token)
-
-        entry: KVCacheEntry = KVCacheEntry(
-            key=key,
-            prompt=prompt[:100],
-            model=model,
-            agent_id=agent_id,
+        entry = KVCacheEntry(
+            key=key, prompt=prompt[:100], model=model, agent_id=agent_id,
             token_count=token_count,
-            memory_estimate=mem_est,
+            memory_estimate=int(token_count * self._bytes_per_token),
             created_at=time.time(),
         )
-
         with self._lock:
-            if key in self._entries:
-                self._lru.remove(key)
-            self._entries[key] = entry
-            self._lru.append(key)
-
-            if len(self._entries) > self._capacity:
-                self._evict_lru()
-
+            self._put_entry(key, entry)
         logger.debug(
             "[KVCache] Stored: key=%s, model=%s, agent=%s, tokens=%d",
             key[:12], model, agent_id, token_count,
         )
         return key
+
+    def _put_entry(self, key: str, entry: KVCacheEntry) -> None:
+        """Inserta o reemplaza una entrada y aplica eviccion LRU.
+
+        Args:
+            key: Key del cache.
+            entry: Entrada a almacenar.
+        """
+        if key in self._entries:
+            self._lru.remove(key)
+        self._entries[key] = entry
+        self._lru.append(key)
+        if len(self._entries) > self._capacity:
+            self._evict_lru()
 
     def get(self, prompt: str, min_prefix: int = 10) -> KVCacheEntry | None:
         """Recupera un KV cache por prompt exacto o prefijo.
@@ -192,45 +189,58 @@ class KVCacheSharing:
             KVCacheEntry si hay match, None si no.
         """
         exact_key: str = self._key(prompt)
-
         with self._lock:
-            # Busqueda exacta
-            entry: KVCacheEntry | None = self._entries.get(exact_key)
+            entry = self._entries.get(exact_key)
             if entry is not None:
-                self._hits += 1
-                entry.hit_count += 1
-                # Actualizar LRU
-                self._lru.remove(exact_key)
-                self._lru.append(exact_key)
+                self._register_hit(exact_key, entry)
                 logger.debug("[KVCache] HIT exacto: key=%s", exact_key[:12])
                 return entry
-
-            # Busqueda por prefijo
-            best_match: tuple[str, int, KVCacheEntry] | None = None
-            for key, ent in self._entries.items():
-                prefix_len: int = self._prefix_match(prompt, ent.prompt)
-                if prefix_len >= min_prefix:
-                    candidate: tuple[str, int, KVCacheEntry] = (
-                        key, prefix_len, ent
-                    )
-                    if best_match is None or prefix_len > best_match[1]:
-                        best_match = candidate
-
-            if best_match is not None:
-                key, _, entry = best_match
-                self._hits += 1
-                entry.hit_count += 1
-                self._lru.remove(key)
-                self._lru.append(key)
+            best = self._find_prefix_match(prompt, min_prefix)
+            if best is not None:
+                key, prefix_len, entry = best
+                self._register_hit(key, entry)
                 logger.debug(
-                    "[KVCache] HIT parcial: key=%s, prefix=%d",
-                    key[:12], best_match[1],
+                    "[KVCache] HIT parcial: key=%s, prefix=%d", key[:12], prefix_len,
                 )
                 return entry
-
             self._misses += 1
             logger.debug("[KVCache] MISS: prefix=%d", min_prefix)
             return None
+
+    def _register_hit(self, key: str, entry: KVCacheEntry) -> None:
+        """Registra un hit y actualiza el orden LRU.
+
+        Args:
+            key: Key de la entrada acertada.
+            entry: Entrada acertada.
+        """
+        self._hits += 1
+        entry.hit_count += 1
+        self._lru.remove(key)
+        self._lru.append(key)
+
+    def _find_prefix_match(
+        self, prompt: str, min_prefix: int,
+    ) -> tuple[str, int, KVCacheEntry] | None:
+        """Busca la entrada con mayor prefijo comun sobre el prompt.
+
+        Args:
+            prompt: Prompt consultado.
+            min_prefix: Longitud minima de prefijo comun.
+
+        Returns:
+            Tupla (key, prefix_len, entry) o None si no hay match.
+        """
+        best_match: tuple[str, int, KVCacheEntry] | None = None
+        for key, ent in self._entries.items():
+            prefix_len: int = self._prefix_match(prompt, ent.prompt)
+            if prefix_len >= min_prefix:
+                candidate: tuple[str, int, KVCacheEntry] = (
+                    key, prefix_len, ent
+                )
+                if best_match is None or prefix_len > best_match[1]:
+                    best_match = candidate
+        return best_match
 
     def _evict_lru(self) -> str | None:
         """Elimina la entrada LRU.

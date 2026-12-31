@@ -59,17 +59,15 @@ class AgentKpiTracker(_RecordingMixin, _ReportingMixin):
     """
 
     def __init__(
-        self,
-        store: LanceVectorStore | None = None,
-        config: MemoryConfig | None = None,
+        self, store: LanceVectorStore | None = None, config: MemoryConfig | None = None,
     ) -> None:
-        """
+        """Inicializa el tracker con store y configuracion.
+
         Args:
-            store: LanceVectorStore instance. Si es None, crea uno con config.
-            config: MemoryConfig. Si es None, usa get_memory_config().
+            store: LanceVectorStore o None para crearlo con config.
+            config: MemoryConfig o None para usar get_memory_config().
         """
         self._config = config or get_memory_config()
-
         if store:
             self._store = store
         else:

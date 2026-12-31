@@ -132,138 +132,128 @@ class PromptCacheBuilder:
     # ------------------------------------------------------------------
 
     def build(
-        self,
-        *,
-        system_identity: str = "",
-        system_rules: str = "",
-        system_guardrails: str = "",
-        tool_definitions: str = "",
-        output_schema: str = "",
-        skill_catalog: str = "",
-        user_message: str = "",
-        rag_context: str = "",
-        conversation_history: str = "",
-        loaded_skills: str = "",
-        session_context: str = "",
-        tool_outputs: str = "",
+        self, *, system_identity: str = "", system_rules: str = "",
+        system_guardrails: str = "", tool_definitions: str = "",
+        output_schema: str = "", skill_catalog: str = "",
+        user_message: str = "", rag_context: str = "",
+        conversation_history: str = "", loaded_skills: str = "",
+        session_context: str = "", tool_outputs: str = "",
         **extra_sections: str,
     ) -> str:
-        """
-        Build a cache-optimized prompt.
-
-        Args:
-            system_identity: Who the AI is.
-            system_rules: Core behavioral rules.
-            system_guardrails: Safety constraints.
-            tool_definitions: Tool/function schemas.
-            output_schema: Expected output format.
-            skill_catalog: Available skills (tier 1 names).
-            user_message: The user's current message.
-            rag_context: Retrieved documents.
-            conversation_history: Previous messages.
-            loaded_skills: Loaded skill content (tier 2/3).
-            session_context: Current session state.
-            tool_outputs: Results from tool calls.
-            **extra_sections: Additional named sections.
-
+        """Construye un prompt optimizado para cache de proveedores LLM.
         Returns:
-            Cache-optimized prompt string.
+            Prompt con prefijo estable cacheable y sufijo variable.
         """
-        char_count = 0
+        stable = self._stable_sections(
+            system_identity, system_rules, system_guardrails,
+            tool_definitions, output_schema, skill_catalog, extra_sections,
+        )
+        stable_prefix, char_count = self._join_stable_prefix(stable)
+        stable_prefix, char_count, prefix_tokens, breakpoint = self._apply_cache_markers(
+            stable_prefix, char_count, stable,
+        )
+        variables = self._variable_sections(
+            session_context, loaded_skills, conversation_history,
+            rag_context, tool_outputs, user_message, extra_sections,
+        )
+        suffix = "\n\n".join(content for _, content, _ in variables)
+        suffix_tokens = len(suffix) // 4
+        prompt = self._assemble_prompt(stable_prefix, breakpoint, suffix)
+        self._update_geometry_stats(prefix_tokens, suffix_tokens, stable_prefix)
+        return prompt
 
-        # --- STABLE PREFIX (cached) ---
-        stable_contents = []
-
-        if system_identity:
-            stable_contents.append(("system_identity", system_identity, True))
-        if system_rules:
-            stable_contents.append(("system_rules", system_rules, True))
-        if system_guardrails:
-            stable_contents.append(("system_guardrails", system_guardrails, True))
-        if tool_definitions:
-            stable_contents.append(("tool_definitions", tool_definitions, True))
-        if output_schema:
-            stable_contents.append(("output_schema", output_schema, True))
-        if skill_catalog:
-            stable_contents.append(("skill_catalog", skill_catalog, True))
-
-        # Add extra stable sections
+    @staticmethod
+    def _stable_sections(
+        system_identity: str, system_rules: str, system_guardrails: str,
+        tool_definitions: str, output_schema: str, skill_catalog: str,
+        extra_sections: dict[str, str],
+    ) -> list[tuple[str, str, bool]]:
+        """Recolecta secciones estables en orden de cache."""
+        values = (
+            ("system_identity", system_identity),
+            ("system_rules", system_rules),
+            ("system_guardrails", system_guardrails),
+            ("tool_definitions", tool_definitions),
+            ("output_schema", output_schema),
+            ("skill_catalog", skill_catalog),
+        )
+        stable_contents = [(n, c, True) for n, c in values if c]
         for name, content in extra_sections.items():
             if name.startswith("stable_"):
                 stable_contents.append((name, content, True))
+        return stable_contents
 
-        # Build stable prefix
-        stable_parts: list[str] = []
-        for name, content, _ in stable_contents:
-            stable_parts.append(content)
-            char_count += len(content)
+    @staticmethod
+    def _join_stable_prefix(
+        stable_contents: list[tuple[str, str, bool]],
+    ) -> tuple[str, int]:
+        """Une secciones estables y calcula caracteres del prefijo."""
+        stable_parts = [content for _, content, _ in stable_contents]
+        char_count = sum(len(content) for content in stable_parts)
+        return "\n\n".join(stable_parts), char_count
 
-        stable_prefix = "\n\n".join(stable_parts)
+    def _apply_cache_markers(
+        self, stable_prefix: str, char_count: int,
+        stable_contents: list[tuple[str, str, bool]],
+    ) -> tuple[str, int, int, str]:
+        """Aplica padding minimo y breakpoint de cache si estan activos."""
         prefix_tokens = char_count // 4
-
-        # --- Cache breakpoint ---
         cache_breakpoint = ""
-        if self._use_cache_markers:
-            # Asegurar que el prefix alcance el minimo de cache
-            if prefix_tokens < self._min_cache_prefix and stable_prefix:
-                padding_needed = self._min_cache_prefix - prefix_tokens
-                # Add padding to reach minimum (repetir ultima linea significativa)
-                last_section = stable_contents[-1][1] if stable_contents else ""
-                if last_section:
-                    # Extraer ultimas palabras significativas como padding
-                    words = last_section.split()
-                    padding_text = " ".join(words[-20:]) if len(words) > 20 else last_section
-                    # Repetir hasta alcanzar el minimo
-                    repeats = max(1, padding_needed // (len(padding_text) // 4 + 1))
-                    padding = f"\n\n# Cache padding\n{padding_text}\n" * min(repeats, 5)
-                    stable_prefix += padding
-                    self._stats["padding_added"] += len(padding) // 4
-                    char_count += len(padding)
-                    prefix_tokens = char_count // 4
+        if not self._use_cache_markers:
+            return stable_prefix, char_count, prefix_tokens, cache_breakpoint
+        if prefix_tokens < self._min_cache_prefix and stable_prefix:
+            padding_needed = self._min_cache_prefix - prefix_tokens
+            last_section = stable_contents[-1][1] if stable_contents else ""
+            if last_section:
+                words = last_section.split()
+                padding_text = " ".join(words[-20:]) if len(words) > 20 else last_section
+                repeats = max(1, padding_needed // (len(padding_text) // 4 + 1))
+                padding = f"\n\n# Cache padding\n{padding_text}\n" * min(repeats, 5)
+                stable_prefix += padding
+                self._stats["padding_added"] += len(padding) // 4
+                char_count += len(padding)
+                prefix_tokens = char_count // 4
+        cache_breakpoint = f"\n[{CACHE_MARKER_BREAKPOINT}]\n"
+        return stable_prefix, char_count, prefix_tokens, cache_breakpoint
 
-            cache_breakpoint = f"\n[{CACHE_MARKER_BREAKPOINT}]\n"
-
-        # --- VARIABLE SUFFIX (not cached) ---
-        variable_parts: list[str] = []
-        var_contents = []
-
-        if session_context:
-            var_contents.append(("session_context", session_context, False))
-        if loaded_skills:
-            var_contents.append(("loaded_skills", loaded_skills, False))
-        if conversation_history:
-            var_contents.append(("conversation_history", conversation_history, False))
-        if rag_context:
-            var_contents.append(("rag_context", rag_context, False))
-        if tool_outputs:
-            var_contents.append(("tool_outputs", tool_outputs, False))
-        if user_message:
-            var_contents.append(("user_message", user_message, False))
-
-        # Add extra variable sections
+    @staticmethod
+    def _variable_sections(
+        session_context: str, loaded_skills: str, conversation_history: str,
+        rag_context: str, tool_outputs: str, user_message: str,
+        extra_sections: dict[str, str],
+    ) -> list[tuple[str, str, bool]]:
+        """Recolecta secciones variables en orden (sufijo no cacheable)."""
+        values = (
+            ("session_context", session_context),
+            ("loaded_skills", loaded_skills),
+            ("conversation_history", conversation_history),
+            ("rag_context", rag_context),
+            ("tool_outputs", tool_outputs),
+            ("user_message", user_message),
+        )
+        var_contents = [(n, c, False) for n, c in values if c]
         for name, content in extra_sections.items():
             if name.startswith("variable_"):
                 var_contents.append((name, content, False))
+        return var_contents
 
-        for name, content, _ in var_contents:
-            variable_parts.append(content)
-
-        variable_suffix = "\n\n".join(variable_parts)
-        suffix_tokens = len(variable_suffix) // 4
-
-        # --- Assemble ---
+    @staticmethod
+    def _assemble_prompt(
+        stable_prefix: str, cache_breakpoint: str, variable_suffix: str,
+    ) -> str:
+        """Ensambla prefijo estable, breakpoint y sufijo variable."""
         prompt_parts = [stable_prefix]
         if cache_breakpoint:
             prompt_parts.append(cache_breakpoint)
         if variable_suffix:
             prompt_parts.append(variable_suffix)
+        return "\n".join(prompt_parts)
 
-        full_prompt = "\n".join(prompt_parts)
-
-        # --- Cache Geometry (ADR-0034): hash del prefijo estatico ---
+    def _update_geometry_stats(
+        self, prefix_tokens: int, suffix_tokens: int, stable_prefix: str,
+    ) -> None:
+        """Actualiza estadisticas y hash de geometria del cache."""
         geometry_hash = short_hash(stable_prefix, 16)
-
-        # Stats
         self._stats["builds"] += 1
         self._stats["cacheable_prefix_tokens"] = prefix_tokens
         self._stats["variable_suffix_tokens"] = suffix_tokens
@@ -271,7 +261,30 @@ class PromptCacheBuilder:
         self._stats["cache_hit_eligible"] = prefix_tokens >= self._min_cache_prefix
         self._stats["static_prefix_hash"] = geometry_hash
 
-        return full_prompt
+    def _anthropic_chat_messages(
+        self, system_content: str, messages: list[dict[str, str]],
+    ) -> list[dict[str, Any]]:
+        """Construye mensajes con marcador de cache para Anthropic.
+
+        Args:
+            system_content: Contenido del system prompt.
+            messages: Lista de mensajes de la conversacion.
+
+        Returns:
+            Lista de mensajes con el marcador efimero de cache.
+        """
+        result: list[dict[str, Any]] = [{
+            "role": "system",
+            "content": system_content,
+            CACHE_MARKER_EPHEMERAL: True,
+        }]
+        last_idx = len(messages) - 1
+        for i, msg in enumerate(messages):
+            if i == last_idx and len(messages) > 1:
+                result.append(msg)
+            else:
+                result.append({**msg, CACHE_MARKER_EPHEMERAL: True})
+        return result
 
     def build_chat_messages(
         self,
@@ -294,61 +307,28 @@ class PromptCacheBuilder:
             Messages list with cache markers.
         """
         if self._provider == "anthropic" and cache_system:
-            # Anthropic supports per-message cache control
-            result: list[dict[str, Any]] = []
-
-            # System message with cache breakpoint
-            result.append({
-                "role": "system",
-                "content": system_content,
-                CACHE_MARKER_EPHEMERAL: True,  # Anthropic cache marker
-            })
-
-            # User messages (last one gets no cache marker if short)
-            for i, msg in enumerate(messages):
-                if i == len(messages) - 1 and len(messages) > 1:
-                    # Last message: no cache marker (variable)
-                    result.append(msg)
-                else:
-                    result.append({
-                        **msg,
-                        CACHE_MARKER_EPHEMERAL: True,
-                    })
-
-            return result
-
-        elif self._provider == "openai":
-            # OpenAI: automatic prefix caching, just structure well
+            return self._anthropic_chat_messages(system_content, messages)
+        if self._provider == "openai":
             result = [{"role": "system", "content": system_content}]
             result.extend(messages)
             return result
-
-        else:
-            # Generic: no cache markers
-            return [{"role": "system", "content": system_content}] + messages
+        return [{"role": "system", "content": system_content}] + messages
 
     # ------------------------------------------------------------------
     # Cache optimization utilities
     # ------------------------------------------------------------------
 
-    def estimate_cache_savings(
-        self,
-        prompt: str,
-        num_calls: int = 100,
-    ) -> dict[str, Any]:
-        """
-        Estimate token savings from prompt caching.
+    @staticmethod
+    def _split_cache_tokens(prompt: str) -> tuple[int, int, int]:
+        """Calcula tokens totales, de prefijo estable y de sufijo variable.
 
         Args:
-            prompt: The full prompt to analyze.
-            num_calls: Number of calls to simulate.
+            prompt: Prompt completo a analizar.
 
         Returns:
-            Dict with savings estimates.
+            Tupla ``(total_tokens, stable_tokens, variable_tokens)``.
         """
         total_tokens = len(prompt) // 4
-
-        # Find cache boundary (between stable and variable)
         breakpoint_idx = prompt.find(f"[{CACHE_MARKER_BREAKPOINT}]")
         if breakpoint_idx >= 0:
             stable_tokens = len(prompt[:breakpoint_idx]) // 4
@@ -357,17 +337,26 @@ class PromptCacheBuilder:
             # Estimate: first 70% likely stable
             stable_tokens = int(total_tokens * 0.7)
             variable_tokens = total_tokens - stable_tokens
+        return total_tokens, stable_tokens, variable_tokens
 
+    def estimate_cache_savings(self, prompt: str, num_calls: int = 100) -> dict[str, Any]:
+        """Estima el ahorro de tokens al usar prompt caching.
+
+        Args:
+            prompt: Prompt completo a analizar.
+            num_calls: Numero de llamadas a simular.
+
+        Returns:
+            Diccionario con las estimaciones de ahorro.
+        """
+        total_tokens, stable_tokens, variable_tokens = self._split_cache_tokens(prompt)
         # Sin cache
         cost_without_cache = total_tokens * num_calls
-
         # Con cache (stable prefix cached, only pay for variable + generation)
         cost_with_cache = stable_tokens * 0.1 * num_calls + variable_tokens * num_calls
         # Nota: 0.1 = 90% discount on cached tokens (Anthropic pricing)
-
         savings = cost_without_cache - cost_with_cache
         savings_pct = (1 - cost_with_cache / max(cost_without_cache, 1)) * 100
-
         return {
             "total_tokens_per_call": total_tokens,
             "stable_prefix_tokens": stable_tokens,

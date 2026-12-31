@@ -299,9 +299,10 @@ class TestMemoryConfigEdgeCases:
         assert config.kpi_collections == kpis
 
     def test_memory_backend_enum_values(self):
-        """MemoryBackend enum tiene los valores esperados."""
-        assert MemoryBackend.LANCEDB.value == "lancedb"
+        """MemoryBackend ya no expone LanceDB; legacy se mapea a RuscaDB."""
+        assert MemoryBackend.RUSCADB.value == "ruscadb"
         assert MemoryBackend.MEMORY.value == "memory"
+        assert MemoryBackend("lancedb") is MemoryBackend.RUSCADB
 
     def test_telemetry_level_enum_values(self):
         """TelemetryLevel enum tiene los valores esperados."""

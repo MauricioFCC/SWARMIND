@@ -7,6 +7,7 @@ stopping (Microsoft Agent Framework 2026) y sus 4 stages.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from ..context_window_manager import ContextWindow
 
@@ -25,12 +26,7 @@ class _CompactionPipelineMixin:
         Multi-Pass Compaction: aplica estrategias de compactacion en orden
         de agresividad creciente, con early stopping cuando se cumple el budget.
 
-        Estrategias (TokenBudgetComposedStrategy de Microsoft):
-          1. ToolResultCompaction   — observation masking (baja agresividad)
-          2. SummarizationCompaction — resumir historia media (media)
-          3. SlidingWindowCompaction — mantener ultimos N turns (alta)
-          4. TruncationCompaction    — truncar tool outputs (maxima)
-
+        Estrategias: ToolResult -> Summarization -> SlidingWindow -> Truncation.
         Cada paso verifica si el budget esta satisfecho; si si, early stop.
 
         Args:
@@ -42,15 +38,32 @@ class _CompactionPipelineMixin:
         """
         if not self._context_manager:
             return window
+        self._run_compaction_stages(window, budget_target)
+        return window
 
-        stages = [
+    def _compaction_stages(self) -> list[tuple[str, Any]]:
+        """Etapas de compactacion ordenadas por agresividad creciente.
+
+        Returns:
+            Lista de (nombre, callable) de las 4 etapas del pipeline.
+        """
+        return [
             ("ToolResultCompaction", self._stage_tool_result_compaction),
             ("SummarizationCompaction", self._stage_summarization_compaction),
             ("SlidingWindowCompaction", self._stage_sliding_window_compaction),
             ("TruncationCompaction", self._stage_truncation_compaction),
         ]
 
-        for stage_name, stage_fn in stages:
+    def _run_compaction_stages(
+        self, window: ContextWindow, budget_target: int
+    ) -> None:
+        """Ejecuta las etapas de compactacion con early stopping por budget.
+
+        Args:
+            window: ContextWindow a compactar in-place.
+            budget_target: Token target deseado.
+        """
+        for stage_name, stage_fn in self._compaction_stages():
             if window.total_tokens <= budget_target:
                 logger.debug(
                     "Multi-pass: budget met (%d <= %d) after '%s', stopping",
@@ -62,8 +75,6 @@ class _CompactionPipelineMixin:
                 "Multi-pass: '%s' applied, tokens=%d/%d",
                 stage_name, window.total_tokens, budget_target,
             )
-
-        return window
 
     def _stage_tool_result_compaction(
         self, window: ContextWindow, target: int

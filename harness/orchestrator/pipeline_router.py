@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from harness.observability.token_telemetry import (
     MIN_HIT_RATE,
@@ -199,10 +199,6 @@ class PipelineRouter:
     def route(self, text: str) -> RoutingDecision:
         """Clasifica ``text`` y devuelve la decision de ruteo (nunca lanza).
 
-        Cascada: ``complexity <= 2`` -> small; ``complexity >= 4`` -> frontier;
-        ``complexity == 3`` -> desempate por ``fallback_router``
-        (``source="fallback"``). Ante fallo del triage, cae directo al fallback.
-
         Args:
             text: Tarea del usuario (puede ser vacia).
 
@@ -220,32 +216,30 @@ class PipelineRouter:
                 exc,
             )
             return self._route_via_fallback(text, reason="triage_error")
+        return self._route_from_triage(text, triage_result)
 
+    def _route_from_triage(self, text: str, triage_result: Any) -> RoutingDecision:
+        """Aplica la cascada de complejidad sobre el resultado del triage.
+
+        Args:
+            text: Tarea del usuario.
+            triage_result: Resultado con ``complexity`` e ``intent``.
+
+        Returns:
+            ``RoutingDecision`` de la etapa correspondiente.
+        """
         complexity = int(triage_result.complexity)
         intent = str(triage_result.intent)
-
         if complexity <= SMALL_COMPLEXITY:
             return self._finalize(
-                text,
-                PipelineType.SHALLOW,
-                complexity,
-                intent,
-                "slm",
+                text, PipelineType.SHALLOW, complexity, intent, "slm",
             )
         if complexity >= FRONTIER_COMPLEXITY:
             return self._finalize(
-                text,
-                PipelineType.DEEP,
-                complexity,
-                intent,
-                "slm",
+                text, PipelineType.DEEP, complexity, intent, "slm",
             )
-        # Caso "timido" (== TENTATIVE_COMPLEXITY): desempate heuristico.
         return self._route_via_fallback(
-            text,
-            reason="tentative",
-            intent=intent,
-            complexity=complexity,
+            text, reason="tentative", intent=intent, complexity=complexity,
         )
 
     # ------------------------------------------------------------------
@@ -264,14 +258,27 @@ class PipelineRouter:
 
         Args:
             text: Tarea del usuario.
-            reason: Motivo del desempate (``"tentative"`` o ``"triage_error"``),
-                solo para trazabilidad en logs.
+            reason: Motivo del desempate (``"tentative"``/``"triage_error"``).
             intent: Intencion conocida del triage (si la hubo).
             complexity: Complejidad de reserva si el fallback no clasifica.
 
         Returns:
-            ``RoutingDecision`` con ``source="fallback"``. Si el fallback
-            heuristico tambien falla, devuelve una decision STANDARD valida.
+            ``RoutingDecision`` con ``source="fallback"``.
+        """
+        pipeline, resolved_complexity, resolved_intent = self._resolve_fallback(
+            text, reason, intent, complexity,
+        )
+        return self._finalize(
+            text, pipeline, resolved_complexity, resolved_intent, "fallback",
+        )
+
+    def _resolve_fallback(
+        self, text: str, reason: str, intent: str, complexity: int,
+    ) -> tuple[PipelineType, int, str]:
+        """Consulta la heuristica de respaldo con fallback seguro.
+
+        Returns:
+            Tupla (pipeline, complejidad, intent) resueltos.
         """
         pipeline = PipelineType.STANDARD
         resolved_complexity = complexity
@@ -293,30 +300,13 @@ class PipelineRouter:
                 reason,
                 exc,
             )
-        return self._finalize(
-            text,
-            pipeline,
-            resolved_complexity,
-            resolved_intent,
-            "fallback",
-        )
+        return pipeline, resolved_complexity, resolved_intent
 
     def _finalize(
-        self,
-        text: str,
-        pipeline: PipelineType,
-        complexity: int,
-        intent: str,
-        source: RoutingSource,
+        self, text: str, pipeline: PipelineType, complexity: int,
+        intent: str, source: RoutingSource,
     ) -> RoutingDecision:
         """Ensambla el prompt, registra telemetria y construye la decision.
-
-        Args:
-            text: Tarea del usuario (bloque dinamico).
-            pipeline: Pipeline seleccionado.
-            complexity: Complejidad final 1..5.
-            intent: Intencion detectada (puede ser vacia).
-            source: Origen de la decision (``"slm"``/``"fallback"``).
 
         Returns:
             ``RoutingDecision`` inmutable con bloques ordenados y telemetria.
@@ -325,10 +315,8 @@ class PipelineRouter:
         prompt = self._cache_shaper(ordered)
         cached_blocks = sum(1 for block in ordered if block.kind in STABLE_KINDS)
         dynamic_blocks = sum(1 for block in ordered if block.kind == "dynamic")
-
         self._record_router_usage(cached_blocks, dynamic_blocks)
         self._warn_if_cache_buster()
-
         report = self._safe_report()
         report["cache_shaped_chars"] = len(prompt)
         return RoutingDecision(

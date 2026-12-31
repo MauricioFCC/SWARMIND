@@ -94,11 +94,7 @@ def _first_match(
     return None
 
 
-def check_command(
-    command: str,
-    *,
-    allow_network: bool = False,
-) -> SandboxDecision:
+def check_command(command: str, *, allow_network: bool = False) -> SandboxDecision:
     """Evalúa si un comando shell puede ejecutarse en el sandbox.
 
     Args:
@@ -123,9 +119,7 @@ def check_command(
     if git_hit is not None:
         return git_hit
     if not allow_network:
-        net_hit = _first_match(
-            command, NETWORK_BLOCKLIST_PATTERNS, "network_egress"
-        )
+        net_hit = _first_match(command, NETWORK_BLOCKLIST_PATTERNS, "network_egress")
         if net_hit is not None:
             return net_hit
     return SandboxDecision(allowed=True, reason="", matched_rule="")

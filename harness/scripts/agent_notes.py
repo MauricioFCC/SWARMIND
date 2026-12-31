@@ -23,6 +23,7 @@ import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 
@@ -70,36 +71,41 @@ def cmd_write(args: argparse.Namespace) -> None:
     logger.info("Note saved: [%s] %s", args.category, args.title)
 
 
+def _parse_meta(result: dict[str, Any]) -> dict[str, Any]:
+    """Extrae y decodifica la metadata de un resultado de busqueda."""
+    meta = result.get("metadata", {})
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:  # noqa: BLE001
+            meta = {}
+    return cast(dict[str, Any], meta)
+
+
+def _group_notes(results: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Agrupa notas por categoria a partir de resultados de busqueda."""
+    from collections import defaultdict
+
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in results:
+        meta = _parse_meta(r)
+        groups[meta.get("category", "general")].append(meta)
+    return groups
+
+
 def cmd_list(args: argparse.Namespace) -> None:
     """List all notes."""
     store = LanceVectorStore()
-    
     try:
         dummy = np.zeros(EMBEDDING_DIM, dtype=np.float32)
         results = store.search(NOTES_COLLECTION, dummy, top_k=100)
     except Exception:  # noqa: BLE001
         logger.info("No notes found.")
         return
-    
     if not results:
         logger.info("No notes found.")
         return
-    
-    # Group by category
-    from collections import defaultdict
-    groups: dict[str, list] = defaultdict(list)
-    
-    for r in results:
-        meta = r.get("metadata", {})
-        if isinstance(meta, str):
-            try:
-                meta = json.loads(meta)
-            except Exception:  # noqa: BLE001
-                meta = {}
-        cat = meta.get("category", "general")
-        groups[cat].append(meta)
-    
-    for cat, notes in sorted(groups.items()):
+    for cat, notes in sorted(_group_notes(results).items()):
         print(f"\n[{cat}]")
         for n in notes:
             title = n.get("title", "?")
@@ -161,72 +167,63 @@ def cmd_recent(args: argparse.Namespace) -> None:
         print(f"  [{created}] {cat} - {title}")
 
 
+def _print_markdown_note(note: dict[str, Any]) -> None:
+    """Imprime una nota en formato markdown con titulo, fecha y tags."""
+    title = note.get("title", "?")
+    content = note.get("content", "")
+    tags = note.get("tags", [])
+    created = note.get("created_at", "?")[:10]
+    print(f"### {title}")
+    print(f"*{created}*")
+    if tags:
+        print("*Tags: {}*".format(", ".join(tags)))
+    print()
+    print(content)
+    print()
+
+
 def cmd_export(args: argparse.Namespace) -> None:
     """Export notes as markdown."""
     store = LanceVectorStore()
-    
     try:
         dummy = np.zeros(EMBEDDING_DIM, dtype=np.float32)
         results = store.search(NOTES_COLLECTION, dummy, top_k=500)
     except Exception:  # noqa: BLE001
         print("# Agent Notes\n\nNo notes found.")
         return
-    
     print("# Agent Notes\n")
     print("*Exported {}*\n".format(datetime.now(UTC).strftime("%Y-%m-%d")))
-    
-    from collections import defaultdict
-    groups: dict[str, list] = defaultdict(list)
-    for r in results:
-        meta = r.get("metadata", {})
-        if isinstance(meta, str):
-            try:
-                meta = json.loads(meta)
-            except Exception:  # noqa: BLE001
-                meta = {}
-        groups[meta.get("category", "general")].append(meta)
-    
-    for cat, notes in sorted(groups.items()):
+    for cat, notes in sorted(_group_notes(results).items()):
         print(f"## {cat}\n")
         for n in notes:
-            title = n.get("title", "?")
-            content = n.get("content", "")
-            tags = n.get("tags", [])
-            created = n.get("created_at", "?")[:10]
-            print(f"### {title}")
-            print(f"*{created}*")
-            if tags:
-                print("*Tags: {}*".format(", ".join(tags)))
-            print()
-            print(content)
-            print()
+            _print_markdown_note(n)
 
 
-def main():
+def _build_parser() -> argparse.ArgumentParser:
+    """Construye el parser CLI de agent_notes con todos los subcomandos."""
     parser = argparse.ArgumentParser(description="Agent Notes — structured note-taking")
     sub = parser.add_subparsers(dest="command", help="Command")
-    
     p_write = sub.add_parser("write", help="Write a note")
     p_write.add_argument("title", help="Note title")
     p_write.add_argument("content", help="Note content")
     p_write.add_argument("--category", "-c", default="general", help="Category")
     p_write.add_argument("--tags", "-t", default="", help="Comma-separated tags")
     p_write.add_argument("--source", "-s", default="manual", help="Source")
-    
     sub.add_parser("list", help="List all notes")
-    
     p_search = sub.add_parser("search", help="Search notes")
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("--limit", "-n", type=int, default=5, help="Max results")
-    
     p_recent = sub.add_parser("recent", help="Recent notes")
     p_recent.add_argument("--limit", "-n", type=int, default=10, help="Max results")
-    
     p_export = sub.add_parser("export", help="Export as markdown")
     p_export.add_argument("--format", choices=["markdown"], default="markdown")
-    
+    return parser
+
+
+def main() -> None:
+    """Punto de entrada CLI de agent_notes."""
+    parser = _build_parser()
     args = parser.parse_args()
-    
     commands = {
         "write": cmd_write,
         "list": cmd_list,
@@ -234,7 +231,6 @@ def main():
         "recent": cmd_recent,
         "export": cmd_export,
     }
-    
     if args.command in commands:
         commands[args.command](args)
     else:

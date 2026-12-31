@@ -11,14 +11,47 @@ from typing import Any
 import yaml
 
 
-def load_yaml(path: str | Path) -> dict[str, Any]:
-    """Carga un archivo YAML de configuracion.
+def _ensure_yaml_file(yaml_path: Path) -> None:
+    """Verifica que el archivo YAML exista antes de leerlo.
 
-    WHAT: Lee el archivo en ``path`` (UTF-8) y retorna su contenido como
-    un diccionario plano.
-    WHY: Centralizar el parsing YAML evita duplicar la logica en cada
-    consumidor y garantiza un unico punto de error con contexto WHAT+WHY+WHERE.
-    WHERE: ``TokenBudgetManager`` — carga del SSOT token_budgets.yaml.
+    Args:
+        yaml_path: Ruta a verificar.
+
+    Raises:
+        FileNotFoundError: Si el archivo no existe.
+    """
+    if not yaml_path.is_file():
+        raise FileNotFoundError(
+            f"WHAT: No se encontro el archivo YAML '{yaml_path}'. "
+            "WHY: El SSOT de budgets debe existir para cargar configuracion. "
+            "WHERE: load_yaml()"
+        )
+
+
+def _safe_load_yaml(yaml_path: Path) -> Any:
+    """Lee y parsea un YAML reportando errores con contexto.
+
+    Args:
+        yaml_path: Ruta del archivo YAML.
+
+    Returns:
+        Contenido parseado del YAML.
+
+    Raises:
+        ValueError: Si el YAML esta mal formado.
+    """
+    try:
+        return yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"WHAT: El YAML '{yaml_path}' esta mal formado ({exc}). "
+            "WHY: Un SSOT corrupto degradaria silenciosamente los budgets. "
+            "WHERE: load_yaml()"
+        ) from exc
+
+
+def load_yaml(path: str | Path) -> dict[str, Any]:
+    """Carga un archivo YAML de configuracion como diccionario plano.
 
     Args:
         path: Ruta del archivo YAML.
@@ -28,29 +61,17 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
 
     Raises:
         FileNotFoundError: Si el archivo no existe.
-        TypeError: Si el contenido no es un mapping plano.
+        TypeError: Si la raiz no es un mapping.
         ValueError: Si el YAML esta mal formado.
     """
     yaml_path = Path(path)
-    if not yaml_path.is_file():
-        raise FileNotFoundError(
-            f"WHAT: No se encontro el archivo YAML '{yaml_path}'. "
-            f"WHY: El SSOT de budgets debe existir para cargar configuracion. "
-            f"WHERE: load_yaml()"
-        )
-    try:
-        data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        raise ValueError(
-            f"WHAT: El YAML '{yaml_path}' esta mal formado ({exc}). "
-            f"WHY: Un SSOT corrupto degradaria silenciosamente los budgets. "
-            f"WHERE: load_yaml()"
-        ) from exc
+    _ensure_yaml_file(yaml_path)
+    data = _safe_load_yaml(yaml_path)
     if not isinstance(data, dict):
         raise TypeError(
             f"WHAT: El YAML '{yaml_path}' no contiene un mapping en la raiz "
             f"(tipo: {type(data).__name__}). "
-            f"WHY: El SSOT de budgets debe ser un dict de secciones. "
-            f"WHERE: load_yaml()"
+            "WHY: El SSOT de budgets debe ser un dict de secciones. "
+            "WHERE: load_yaml()"
         )
     return data

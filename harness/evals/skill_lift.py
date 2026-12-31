@@ -129,24 +129,39 @@ class SkillLiftEvaluator:
             ValueError: Si ``skill`` o ``tasks`` estan vacios, o ``trials`` < 1.
         """
         self._validate(skill, tasks, trials)
-
         pass_with = self._pass_rate(skill, tasks, trials)
         pass_without = self._pass_rate(None, tasks, trials)
         delta_pp = round((pass_with - pass_without) * _PERCENT_SCALE, _ROUND_DECIMALS)
         verdict = self._classify(delta_pp)
+        return self._build_result(
+            skill, trials, pass_with, pass_without, delta_pp, verdict)
+
+    def _build_result(
+        self, skill: str, trials: int, pass_with: float, pass_without: float,
+        delta_pp: float, verdict: Verdict,
+    ) -> LiftResult:
+        """Construye el LiftResult con las notas de la evaluacion.
+
+        Args:
+            skill: Nombre de la skill evaluada.
+            trials: Corridas por tarea y condicion.
+            pass_with: Pass rate con la skill activa.
+            pass_without: Pass rate sin la skill.
+            delta_pp: Lift en puntos porcentuales.
+            verdict: Clasificacion obtenida.
+
+        Returns:
+            LiftResult redondeado con notas legibles.
+        """
         notes = (
             f"skill='{skill}' | with={pass_with:.4f} without={pass_without:.4f} "
             f"| delta={delta_pp:+.2f}pp | verdict={verdict} "
             f"(banda neutra +/-{NEUTRAL_BAND_PP:.1f}pp, trials={trials})"
         )
         return LiftResult(
-            skill=skill,
-            trials=trials,
-            pass_with=round(pass_with, _ROUND_DECIMALS),
+            skill=skill, trials=trials, pass_with=round(pass_with, _ROUND_DECIMALS),
             pass_without=round(pass_without, _ROUND_DECIMALS),
-            delta_pp=delta_pp,
-            verdict=verdict,
-            notes=notes,
+            delta_pp=delta_pp, verdict=verdict, notes=notes,
         )
 
     def evaluate_all(

@@ -131,56 +131,48 @@ class AgentSelector:
     def select(
         self, message: str, skill: str = "general", abstain: bool = True
     ) -> list[str]:
-        """
-        Selecciona agentes basado en el mensaje (y evidencia si la hay).
+        """Selecciona agentes basado en el mensaje y evidencia si la hay.
 
-        Matching por frontera de palabra (`keyword_match`): `"go"` no matchea
-        `"good"`, `"ai"` no matchea `"email"`, `"test"` no matchea `"latest"`.
-
-        Abstention: si NINGUN agente tiene score > 0 (tarea fuera de dominio),
-        retorna `[]` para que el coordinator decida, en vez de forzar `builder`
-        (ADR-0077). Mensaje vacio conserva el contrato `["builder"]`.
+        Matching por frontera de palabra; abstention devuelve `[]` si ningun
+        agente tiene score > 0 (fuera de dominio, ADR-0077). Mensaje vacio
+        conserva el contrato `["builder"]`.
 
         Args:
             message: Tarea del usuario.
             skill: Skill para el re-rank de competencia (default "general").
-            abstain: Si True (default), fuera de dominio devuelve `[]`. Si
-                False, conserva la retrocompatibilidad (fuerza `builder`).
+            abstain: Si True, fuera de dominio devuelve `[]`; si False fuerza
+                `builder` por retrocompatibilidad.
 
         Returns:
             Lista de agentes a activar (vacia si abstention).
         """
         if not message:
             return ["builder"]
-
-        # 0. Saneado anti-inyeccion ANTES de detectar/rankear (VER prompt_sanitizer).
         sanitized = sanitize_task(message)
         if not sanitized:
-            logger.info("agent_selector: abstention (input solo inyeccion)")
-            agents = [] if abstain else ["builder"]
-            self._record_decision(sanitized, agents, {})
-            return agents
-
-        # 1. Detectar nivel de activacion
+            return self._handle_empty_sanitized(sanitized, abstain)
         level = self._detect_level(sanitized)
-
-        # 2. Puntuar relevancia de cada agente (frontera de palabra)
         scores = self._score_agents(sanitized)
-
-        # 3. Re-rank con competencia evidenciada (solo con evidencia real)
         scores = self._rerank_with_competence(scores, skill)
-
-        # 4. Abstention: sin senal de dominio, no forzar agente
-        if abstain and all(score <= 0.0 for score in scores.values()):
-            logger.info("agent_selector: abstention (fuera de dominio)")
-            selected: list[str] = []
-        else:
-            # 5. Seleccionar segun nivel
-            selected = self._select_by_level(scores, level)
-
-        # 6. Trazar la decision (strategy/agent/score/task_id) — ADR-0033
+        selected = self._select_or_abstain(scores, level, abstain)
         self._record_decision(sanitized, selected, scores)
         return selected
+
+    def _handle_empty_sanitized(self, sanitized: str, abstain: bool) -> list[str]:
+        """Registra y resuelve el caso de input solo inyeccion."""
+        logger.info("agent_selector: abstention (input solo inyeccion)")
+        agents = [] if abstain else ["builder"]
+        self._record_decision(sanitized, agents, {})
+        return agents
+
+    def _select_or_abstain(
+        self, scores: dict[str, float], level: ActivationLevel, abstain: bool
+    ) -> list[str]:
+        """Aplica abstention fuera de dominio o selecciona por nivel."""
+        if abstain and all(score <= 0.0 for score in scores.values()):
+            logger.info("agent_selector: abstention (fuera de dominio)")
+            return []
+        return self._select_by_level(scores, level)
 
     def _record_decision(
         self, sanitized: str, selected: list[str], scores: dict[str, float]
@@ -232,30 +224,39 @@ class AgentSelector:
         """
         if self._competence is None:
             return scores
+        competence = self._competence
         adjusted = dict(scores)
         for agent in list(adjusted):
-            try:
-                posterior = self._competence.posterior(agent, skill)
-            except ValueError:
-                # Par (agente, skill) fuera del modelo: sin evidencia,
-                # estado esperado, no error (se queda el score keyword).
-                logger.debug(
-                    "agent_selector: sin posterior para (%s, %s)", agent, skill
-                )
-                continue
-            if posterior.observations < MIN_EVIDENCE_FOR_RERANK:
-                continue  # sin evidencia real: no compite con keywords
-            bonus = (
-                posterior.mean
-                * COMPETENCE_BONUS_WEIGHT
-                * posterior.evidence_weight()
-            )
-            adjusted[agent] = min(1.0, adjusted[agent] + bonus)
-            logger.debug(
-                "agent_selector: bonus competencia %s=%.2f (mean=%.2f, n=%.0f)",
-                agent, bonus, posterior.mean, posterior.observations,
+            adjusted[agent] = self._competence_bonus(
+                competence, adjusted[agent], agent, skill
             )
         return adjusted
+
+    def _competence_bonus(
+        self, competence: CompetenceModel, base_score: float, agent: str, skill: str
+    ) -> float:
+        """Ajusta el score de un agente con el bonus de competencia evidenciada."""
+        try:
+            posterior = competence.posterior(agent, skill)
+        except ValueError:
+            # Par (agente, skill) fuera del modelo: sin evidencia,
+            # estado esperado, no error (se queda el score keyword).
+            logger.debug(
+                "agent_selector: sin posterior para (%s, %s)", agent, skill
+            )
+            return base_score
+        if posterior.observations < MIN_EVIDENCE_FOR_RERANK:
+            return base_score  # sin evidencia real: no compite con keywords
+        bonus = (
+            posterior.mean
+            * COMPETENCE_BONUS_WEIGHT
+            * posterior.evidence_weight()
+        )
+        logger.debug(
+            "agent_selector: bonus competencia %s=%.2f (mean=%.2f, n=%.0f)",
+            agent, bonus, posterior.mean, posterior.observations,
+        )
+        return min(1.0, base_score + bonus)
 
     def _detect_level(self, message: str) -> ActivationLevel:
         """Detecta nivel de activacion con frontera de palabra (DRY)."""
@@ -307,33 +308,34 @@ class AgentSelector:
         if level == ActivationLevel.MINIMAL:
             # Solo el agente mas relevante (minimo 1)
             selected = [ranked[0][0]] if ranked else ["builder"]
-
         elif level == ActivationLevel.PAIRED:
             # Top 2 agentes con score > 0
             selected = [name for name, score in ranked if score > 0][:2]
             if len(selected) < 1:
                 selected = ["builder"]
-
         elif level == ActivationLevel.STANDARD:
             # Top 2-3 agentes
-            selected = [name for name, score in ranked if score > 0][:3]
-            if len(selected) < 2:
-                # Si falta, agregar guardian por defecto
-                if "guardian" not in selected:
-                    selected.append("guardian")
-                if "builder" not in selected:
-                    selected.append("builder")
-
+            selected = self._select_standard(ranked)
         elif level == ActivationLevel.SWARM:
             # builder + scientist + guardian
             selected = ["builder", "scientist", "guardian"]
             # Agregar evolve si es relevante
             if scores.get("evolve", 0) > 0.3:
                 selected.append("evolve")
-
         else:  # FULL
             selected = ["builder", "scientist", "guardian", "evolve"]
+        return selected
 
+    @staticmethod
+    def _select_standard(ranked: list[tuple[str, float]]) -> list[str]:
+        """Top 3 con score > 0, completando con guardian/builder si faltan."""
+        selected = [name for name, score in ranked if score > 0][:3]
+        if len(selected) < 2:
+            # Si falta, agregar guardian por defecto
+            if "guardian" not in selected:
+                selected.append("guardian")
+            if "builder" not in selected:
+                selected.append("builder")
         return selected
 
     def estimate_tokens_saved(self, message: str) -> dict[str, int]:

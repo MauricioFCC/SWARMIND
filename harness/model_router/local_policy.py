@@ -113,6 +113,16 @@ def load_local_policy(yaml_path: str | Path) -> LocalPolicy:
             values.update(_parse_simple_yaml(path.read_text(encoding="utf-8")))
         except OSError as exc:
             logger.warning("local_policy: no se pudo leer %s: %s", path, exc)
+    _apply_env_overrides(values)
+    return LocalPolicy(**values)
+
+
+def _apply_env_overrides(values: dict[str, float]) -> None:
+    """Aplica overrides numéricos de entorno sobre ``values``.
+
+    Args:
+        values: Mapa mutable campo -> valor a actualizar in-place.
+    """
     env_map = {
         "TARGET_LOCAL_RATIO": "target_local_ratio",
         "CONFIDENCE_MARGIN": "confidence_margin",
@@ -125,4 +135,3 @@ def load_local_policy(yaml_path: str | Path) -> LocalPolicy:
                 values[field] = float(raw)
             except ValueError:
                 logger.warning("local_policy: %s%s no numerico, ignorado", ENV_PREFIX, env_key)
-    return LocalPolicy(**values)

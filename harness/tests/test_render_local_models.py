@@ -226,6 +226,22 @@ def test_check_detects_drift(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _doc_v1_ejemplo_agents() -> dict[str, Any]:
+    """Devuelve la seccion agent V1 tipica del ejemplo de migracion."""
+    return {
+        "coordinator": {
+            "mode": "all",
+            "model": "viejo/modelo",
+            "permission": {
+                "task": {"*": "ask", "builder": "allow"},
+                "bash": "ask",
+            },
+        },
+        "builder": {"mode": "subagent", "model": "viejo/modelo"},
+        "ghost": {"mode": "subagent", "model": "fantasma/legacy"},
+    }
+
+
 def _doc_v1_ejemplo() -> dict[str, Any]:
     """Config V1 tipica (la forma que tenia el repo antes de la migracion)."""
     return {
@@ -247,18 +263,7 @@ def _doc_v1_ejemplo() -> dict[str, Any]:
                 },
             }
         },
-        "agent": {
-            "coordinator": {
-                "mode": "all",
-                "model": "viejo/modelo",
-                "permission": {
-                    "task": {"*": "ask", "builder": "allow"},
-                    "bash": "ask",
-                },
-            },
-            "builder": {"mode": "subagent", "model": "viejo/modelo"},
-            "ghost": {"mode": "subagent", "model": "fantasma/legacy"},
-        },
+        "agent": _doc_v1_ejemplo_agents(),
     }
 
 

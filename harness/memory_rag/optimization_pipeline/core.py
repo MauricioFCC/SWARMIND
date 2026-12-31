@@ -29,6 +29,19 @@ from .models import OptimizationResult
 logger = logging.getLogger("harness.memory_rag.optimization_pipeline")
 
 
+def _build_budget(total_budget: int) -> BudgetManager:
+    """Crea el ``BudgetManager`` con presupuestos derivados del total."""
+    return BudgetManager(
+        session_budget=total_budget * 2,
+        default_agent_budget=total_budget // 3,
+    )
+
+
+def _build_skill_loader(skills_dir: str) -> LazySkillLoader:
+    """Crea el ``LazySkillLoader`` con descubrimiento automatico."""
+    return LazySkillLoader(skills_dir=skills_dir, auto_discover=True)
+
+
 # ---------------------------------------------------------------------------
 # Optimization Pipeline
 # ---------------------------------------------------------------------------
@@ -74,48 +87,15 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
         enable_multi_pass_compaction: bool = True,
         total_budget: int = 12000,
     ) -> None:
-        # Cache
-        self._semantic_cache: SemanticCache | None = None
-        if enable_cache and vector_store:
-            self._semantic_cache = SemanticCache(vector_store=vector_store)
-
-        # Budget
-        self._budget_manager = BudgetManager(
-            session_budget=total_budget * 2,
-            default_agent_budget=total_budget // 3,
-        ) if enable_budget else None
-
-        # Skills
-        self._skill_loader = LazySkillLoader(
-            skills_dir=skills_dir, auto_discover=True
-        ) if enable_lazy_skills else None
-
-        # Context window
-        self._context_manager = ContextWindowManager(
-            total_budget=total_budget,
-        ) if enable_context_window else None
-
-        # Prompt cache
-        self._prompt_cache_builder = PromptCacheBuilder(
-            min_cache_prefix=1024,
-        ) if enable_prompt_cache else None
-
-        # Trajectory compression
+        """Inicializa el pipeline con los componentes habilitados."""
+        self._semantic_cache = SemanticCache(vector_store=vector_store) if enable_cache and vector_store else None
+        self._budget_manager = _build_budget(total_budget) if enable_budget else None
+        self._skill_loader = _build_skill_loader(skills_dir) if enable_lazy_skills else None
+        self._context_manager = ContextWindowManager(total_budget=total_budget) if enable_context_window else None
+        self._prompt_cache_builder = PromptCacheBuilder(min_cache_prefix=1024) if enable_prompt_cache else None
         self._trajectory_compressor = TrajectoryCompressor() if enable_trajectory_compression else None
-
-        # Multi-pass compaction
         self._enable_multi_pass_compaction = enable_multi_pass_compaction
-
-        self._stats: dict[str, Any] = {
-            "optimizations": 0,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "tokens_before": 0,
-            "tokens_after": 0,
-            "tokens_saved": 0,
-            "total_duration_ms": 0,
-        }
-
+        self._stats: dict[str, Any] = self._initial_stats()
         logger.info(
             "OptimizationPipeline initialized "
             "(cache=%s, budget=%s, lazy_skills=%s, ctx_window=%s, "
@@ -125,167 +105,199 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
             enable_trajectory_compression, enable_multi_pass_compaction,
         )
 
+    @staticmethod
+    def _initial_stats() -> dict[str, Any]:
+        """Devuelve el contador de estadisticas inicial del pipeline."""
+        return {
+            "optimizations": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "tokens_before": 0,
+            "tokens_after": 0,
+            "tokens_saved": 0,
+            "total_duration_ms": 0,
+        }
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def optimize(
-        self,
-        *,
-        agent_id: str = "default",
-        session_id: str = "",
-        system_parts: dict[str, str] | None = None,
-        user_message: str = "",
-        rag_context: str = "",
-        conversation_history: list[dict[str, Any]] | None = None,
-        tool_outputs: str = "",
-        agent_priority: int = PRIORITY_NORMAL,
-        force_no_cache: bool = False,
-        **kwargs,
+        self, *, agent_id: str = "default", session_id: str = "",
+        system_parts: dict[str, str] | None = None, user_message: str = "",
+        rag_context: str = "", conversation_history: list[dict[str, Any]] | None = None,
+        tool_outputs: str = "", agent_priority: int = PRIORITY_NORMAL,
+        force_no_cache: bool = False, **kwargs,
     ) -> OptimizationResult:
-        """
-        Optimize a complete LLM call.
-
-        Args:
-            agent_id: ID del agente que hace la llamada.
-            session_id: ID de sesion para tracking de budget.
-            system_parts: Dict de secciones del system prompt.
-            user_message: Mensaje del usuario.
-            rag_context: Contexto recuperado de RAG.
-            conversation_history: Historial de conversacion.
-            tool_outputs: Resultados de tool calls.
-            agent_priority: Prioridad del agente para budget.
-            force_no_cache: Forzar no usar cache.
-            **kwargs: Extra sections for prompt builder.
-
-        Returns:
-            OptimizationResult con el prompt optimizado.
-        """
+        """Optimize a complete LLM call and return ``OptimizationResult``."""
         start_time = time.time()
         result = OptimizationResult()
+        domains = self._prepare_skills(user_message, result)
+        budget, blocked = self._reservar_budget(agent_id, agent_priority, session_id, result, start_time)
+        if blocked:
+            return result
+        if self._lookup_cache(
+            agent_id, system_parts, user_message, domains, budget, result,
+            start_time, force_no_cache,
+        ):
+            return result
+        window = self._ventana_optimizada(
+            agent_id, system_parts, user_message, rag_context,
+            conversation_history, tool_outputs, domains)
+        result.context_window = window.to_dict()
+        optimized = self._construir_prompt(window, user_message)
+        optimized, token_estimate = self._aplicar_budget(optimized, budget)
+        self._store_cache(agent_id, session_id, system_parts, user_message, domains, result, force_no_cache)
+        self._finalizar_resultado(result, window, optimized, token_estimate, start_time, budget)
+        return result
 
-        # --- 1. Domain Detection & Skill Loading ---
+    def _prepare_skills(self, user_message: str, result: OptimizationResult) -> list[str]:
+        """Detecta dominios y carga skills perezosas para el mensaje."""
         domains = ["general"]
         if self._skill_loader and user_message:
             domains = self._skill_loader.detect_domains(user_message)
             loaded = self._skill_loader.load_for_domain(domains)
             result.skills_loaded = list(loaded.keys())
             logger.debug("Domains: %s, skills loaded: %s", domains, list(loaded.keys()))
+        return domains
 
-        # --- 2. Token Budget Check ---
-        budget: TokenBudget | None = None
-        if self._budget_manager:
-            budget = self._budget_manager.register_agent(
-                agent_id=agent_id,
-                priority=agent_priority,
-                session_id=session_id,
-            )
-            if not budget.can_spend:
-                result.metadata["budget_blocked"] = True
-                result.metadata["reason"] = "Token budget exhausted or high confidence"
-                result.optimized_prompt = ""
-                result.duration_ms = (time.time() - start_time) * 1000
-                self._update_stats(result)
-                return result
-
-        # --- 3. Semantic Cache Lookup ---
-        if self._semantic_cache and not force_no_cache:
-            full_prompt = self._build_cache_key(
-                agent_id=agent_id,
-                system_parts=system_parts,
-                user_message=user_message,
-                domains=domains,
-            )
-            cached = self._semantic_cache.get(
-                prompt=full_prompt,
-                agent_role=agent_id,
-            )
-            if cached:
-                # Cache hit! No need to build LLM prompt
-                result.cache_hit = True
-                result.cached_response = cached
-                result.optimized_prompt = ""
-                result.tokens_saved = len(full_prompt) // 4  # estimated
-                result.duration_ms = (time.time() - start_time) * 1000
-
-                # Update budget confidence
-                if budget:
-                    budget.set_confidence(0.95)  # High confidence on cache hit
-
-                self._stats["cache_hits"] += 1
-                self._update_stats(result)
-                logger.debug("Cache HIT for agent '%s'", agent_id)
-                return result
-
-            self._stats["cache_misses"] += 1
-
-        # --- 4. Build Context Window ---
-        window = self._build_context_window(
-            agent_id=agent_id,
-            system_parts=system_parts or {},
-            user_message=user_message,
-            rag_context=rag_context,
-            conversation_history=conversation_history,
-            tool_outputs=tool_outputs,
-            domains=domains,
+    def _reservar_budget(
+        self,
+        agent_id: str,
+        agent_priority: int,
+        session_id: str,
+        result: OptimizationResult,
+        start_time: float,
+    ) -> tuple[TokenBudget | None, bool]:
+        """Registra el agente en budget; devuelve ``(budget, bloqueado)``."""
+        if not self._budget_manager:
+            return None, False
+        budget = self._budget_manager.register_agent(
+            agent_id=agent_id, priority=agent_priority, session_id=session_id
         )
+        if budget.can_spend:
+            return budget, False
+        result.metadata["budget_blocked"] = True
+        result.metadata["reason"] = "Token budget exhausted or high confidence"
+        result.optimized_prompt = ""
+        result.duration_ms = (time.time() - start_time) * 1000
+        self._update_stats(result)
+        return budget, True
 
-        # --- 5. Multi-Pass Compaction Pipeline (Microsoft Agent Framework 2026) ---
+    def _lookup_cache(
+        self, agent_id: str, system_parts: dict[str, str] | None, user_message: str,
+        domains: list[str], budget: TokenBudget | None, result: OptimizationResult,
+        start_time: float, force_no_cache: bool,
+    ) -> bool:
+        """Busca en cache semantica; en hit completa ``result`` y devuelve True."""
+        if not self._semantic_cache or force_no_cache:
+            return False
+        full_prompt = self._build_cache_key(
+            agent_id=agent_id, system_parts=system_parts,
+            user_message=user_message, domains=domains,
+        )
+        cached = self._semantic_cache.get(prompt=full_prompt, agent_role=agent_id)
+        if not cached:
+            self._stats["cache_misses"] += 1
+            return False
+        result.cache_hit = True
+        result.cached_response = cached
+        result.optimized_prompt = ""
+        result.tokens_saved = len(full_prompt) // 4
+        result.duration_ms = (time.time() - start_time) * 1000
+        if budget:
+            budget.set_confidence(0.95)
+        self._stats["cache_hits"] += 1
+        self._update_stats(result)
+        logger.debug("Cache HIT for agent '%s'", agent_id)
+        return True
+
+    def _ventana_optimizada(
+        self,
+        agent_id: str,
+        system_parts: dict[str, str] | None,
+        user_message: str,
+        rag_context: str,
+        conversation_history: list[dict[str, Any]] | None,
+        tool_outputs: str,
+        domains: list[str],
+    ) -> Any:
+        """Construye la ventana de contexto, compacta y comprime historial."""
+        window = self._build_context_window(
+            agent_id=agent_id, system_parts=system_parts or {},
+            user_message=user_message, rag_context=rag_context,
+            conversation_history=conversation_history,
+            tool_outputs=tool_outputs, domains=domains,
+        )
         if self._context_manager and self._enable_multi_pass_compaction:
             window = self._run_compaction_pipeline(window, window.total_budget)
-
-        # --- 6. Optimize Context Window ---
         if self._context_manager:
             window = self._context_manager.optimize(window)
-        result.context_window = window.to_dict()
-
-        # --- 7. Compress conversation history ---
         if self._trajectory_compressor and conversation_history:
-            conversation_history = self._trajectory_compressor.compress(conversation_history)
+            self._trajectory_compressor.compress(conversation_history)
+        return window
 
-        # --- 8. Build Cache-friendly Prompt ---
+    def _construir_prompt(self, window: Any, user_message: str) -> str:
+        """Construye el prompt cache-friendly o etiquetado desde la ventana."""
         if self._prompt_cache_builder:
-            # Extract sections from window
             sections = self._extract_sections(window)
-            optimized = self._prompt_cache_builder.build(
-                **sections,
-                user_message=user_message,
+            return self._prompt_cache_builder.build(
+                **sections, user_message=user_message
             )
-        else:
-            optimized = window.to_prompt(format="labeled")
+        return window.to_prompt(format="labeled")
 
-        # --- 9. Request budget tokens ---
+    def _aplicar_budget(
+        self, optimized: str, budget: TokenBudget | None
+    ) -> tuple[str, int]:
+        """Solicita tokens al budget y trunca; devuelve ``(prompt, estimado)``."""
         token_estimate = len(optimized) // 4
         if self._budget_manager and budget:
             granted = budget.request("system", token_estimate)
             if granted < token_estimate:
-                # Truncate to granted budget
                 max_chars = granted * 4
                 if len(optimized) > max_chars:
                     optimized = optimized[:max_chars] + "\n[... truncated to budget ...]"
+        return optimized, token_estimate
 
-        # --- 10. Store in cache for future ---
-        if self._semantic_cache and not force_no_cache:
-            # Store key without user message for prefix caching
-            cache_key = self._build_cache_key(
-                agent_id=agent_id,
-                system_parts=system_parts,
-                user_message=user_message,
-                domains=domains,
-            )
-            self._semantic_cache.set(
-                prompt=cache_key,
-                response="[PENDING]",  # Will be updated after LLM call
-                agent_role=agent_id,
-                metadata={
-                    "agent_id": agent_id,
-                    "session_id": session_id,
-                    "domains": domains,
-                    "skills_loaded": result.skills_loaded,
-                },
-            )
+    def _store_cache(
+        self,
+        agent_id: str,
+        session_id: str,
+        system_parts: dict[str, str] | None,
+        user_message: str,
+        domains: list[str],
+        result: OptimizationResult,
+        force_no_cache: bool,
+    ) -> None:
+        """Guarda el prompt pendiente en la cache semantica si esta habilitada."""
+        if not self._semantic_cache or force_no_cache:
+            return
+        cache_key = self._build_cache_key(
+            agent_id=agent_id, system_parts=system_parts,
+            user_message=user_message, domains=domains,
+        )
+        self._semantic_cache.set(
+            prompt=cache_key,
+            response="[PENDING]",
+            agent_role=agent_id,
+            metadata={
+                "agent_id": agent_id,
+                "session_id": session_id,
+                "domains": domains,
+                "skills_loaded": result.skills_loaded,
+            },
+        )
 
-        # --- 11. Build result ---
+    def _finalizar_resultado(
+        self,
+        result: OptimizationResult,
+        window: Any,
+        optimized: str,
+        token_estimate: int,
+        start_time: float,
+        budget: TokenBudget | None,
+    ) -> None:
+        """Completa los campos finales del resultado y actualiza estadisticas."""
         result.original_prompt = window.to_prompt(format="labeled")
         result.optimized_prompt = optimized
         result.tokens_before = token_estimate
@@ -295,12 +307,9 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
             (1 - result.tokens_after / max(result.tokens_before, 1)) * 100, 1
         )
         result.duration_ms = (time.time() - start_time) * 1000
-
         if budget:
             result.budget_snapshot = budget.snapshot()
-
         self._update_stats(result)
-        return result
 
     def record_response(
         self,
@@ -310,19 +319,7 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
         session_id: str = "",
         success: bool = True,
     ) -> None:
-        """
-        Record an LLM response for cache updating and budget tracking.
-
-        Call this AFTER the LLM call completes.
-
-        Args:
-            agent_id: Agent that made the call.
-            prompt: The prompt that was sent.
-            response: The LLM response.
-            session_id: Session ID for tracking.
-            success: Whether the call was successful.
-        """
-        # Update cache with actual response
+        """Record an LLM response for cache updating and budget tracking."""
         if self._semantic_cache and prompt:
             self._semantic_cache.set(
                 prompt=prompt,
@@ -330,16 +327,19 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
                 agent_role=agent_id,
                 metadata={"session_id": session_id, "success": success},
             )
-
-        # Update budget
         budget = self._budget_manager.get_budget(agent_id) if self._budget_manager else None
         if budget:
-            if success:
-                budget.set_confidence(min(1.0, budget.confidence + 0.1))
-                budget.commit("system", len(prompt) // 4)
-            else:
-                budget.set_confidence(max(0.0, budget.confidence - 0.2))
-                budget.record_failure() if hasattr(budget, 'record_failure') else None
+            self._aplicar_resultado_budget(budget, len(prompt) // 4, success)
+
+    def _aplicar_resultado_budget(self, budget: Any, tokens: int, success: bool) -> None:
+        """Actualiza confianza y consumo del budget segun exito/fallo."""
+        if success:
+            budget.set_confidence(min(1.0, budget.confidence + 0.1))
+            budget.commit("system", tokens)
+            return
+        budget.set_confidence(max(0.0, budget.confidence - 0.2))
+        if hasattr(budget, "record_failure"):
+            budget.record_failure()
 
     # ------------------------------------------------------------------
     # Session management
@@ -358,36 +358,33 @@ class OptimizationPipeline(_CompactionPipelineMixin, _ContextBuilderMixin):
     def get_stats(self) -> dict[str, Any]:
         """Return pipeline statistics."""
         stats = dict(self._stats)
-
-        # Collect sub-system stats
-        if self._semantic_cache:
-            stats["semantic_cache"] = self._semantic_cache.get_stats()
-        if self._budget_manager:
-            stats["budget_manager"] = self._budget_manager.get_stats()
-        if self._skill_loader:
-            stats["skill_loader"] = self._skill_loader.get_stats()
-        if self._context_manager:
-            stats["context_window"] = self._context_manager.get_stats()
-        if self._prompt_cache_builder:
-            stats["prompt_cache"] = self._prompt_cache_builder.get_stats()
-
+        self._collect_subsystem_stats(stats)
         avg_duration = stats.get("total_duration_ms", 0) / max(stats.get("optimizations", 1), 1)
         stats["avg_duration_ms"] = round(avg_duration, 1)
-
         total_before = stats.get("tokens_before", 1)
-        if total_before > 0:
-            stats["avg_compression_pct"] = round(
-                stats["tokens_saved"] / total_before * 100, 1
-            )
-        else:
-            stats["avg_compression_pct"] = 0.0
-
+        stats["avg_compression_pct"] = (
+            round(stats["tokens_saved"] / total_before * 100, 1)
+            if total_before > 0
+            else 0.0
+        )
         total_requests = stats.get("cache_hits", 0) + stats.get("cache_misses", 1)
         stats["cache_hit_rate"] = round(
             stats.get("cache_hits", 0) / max(total_requests, 1) * 100, 1
         )
-
         return stats
+
+    def _collect_subsystem_stats(self, stats: dict[str, Any]) -> None:
+        """Anade a ``stats`` las estadisticas de cada subsistema activo."""
+        componentes = (
+            ("semantic_cache", self._semantic_cache),
+            ("budget_manager", self._budget_manager),
+            ("skill_loader", self._skill_loader),
+            ("context_window", self._context_manager),
+            ("prompt_cache", self._prompt_cache_builder),
+        )
+        for clave, componente in componentes:
+            if componente:
+                stats[clave] = componente.get_stats()
 
 
 # ---------------------------------------------------------------------------

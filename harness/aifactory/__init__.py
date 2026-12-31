@@ -1,5 +1,5 @@
-"""
-AIFactory — Entry point del orquestador AI Factory Stack 7-capas.
+﻿"""
+AIFactory â€” Entry point del orquestador AI Factory Stack 7-capas.
 
 Provee acceso lazy a los simbolos principales via __getattr__ (PEP 562)
 para evitar imports pesados en cold-start. El modulo central es factory.py.
@@ -21,9 +21,10 @@ Uso:
 
 from __future__ import annotations
 
-import importlib
 import logging
 from typing import Any
+
+from .lazy_loader import resolve_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -55,21 +56,7 @@ def __getattr__(name: str) -> Any:
     Raises:
         AttributeError: Si el simbolo no esta registrado en _SYMBOL_MAP.
     """
-    module_path = _SYMBOL_MAP.get(name)
-    if module_path is None:
-        raise AttributeError(
-            f"module 'harness.aifactory' has no attribute '{name}'. "
-            f"Simbolos disponibles: {list(_SYMBOL_MAP.keys())}"
-        )
-
-    module = importlib.import_module(module_path)
-    attr = getattr(module, name, None)
-    if attr is None:
-        raise AttributeError(
-            f"module '{module_path}' no contiene el atributo '{name}'. "
-            f"Posible error de definicion en factory.py."
-        )
-
+    attr = resolve_symbol(name, _SYMBOL_MAP)
     globals()[name] = attr
     return attr
 

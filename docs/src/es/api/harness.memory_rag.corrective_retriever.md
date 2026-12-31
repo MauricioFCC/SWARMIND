@@ -23,3 +23,10 @@ Retriever correctivo que valida y corrige la recuperacion.
 ### `retrieve(query: str, top\_k: int = 5) -> CorrectiveResult`
 
 Recupera validando calidad y aplicando correcciones si es pobre.
+
+**Parámetros:**
+
+- `query`: Consulta del usuario.
+- `top\_k`: Maximo de resultados.
+
+**Retorna:** CorrectiveResult con items, accion, calidad y query usada.

@@ -66,6 +66,60 @@ class AgentTemplateRegistry:
             )
         return path
 
+    @staticmethod
+    def _import_yaml(path: Path) -> Any:
+        """Importa PyYAML traduciendo la ausencia de dependencia.
+
+        Args:
+            path: Ruta del catalogo (para el mensaje de error).
+
+        Returns:
+            Modulo yaml importado.
+
+        Raises:
+            ImportError: Si PyYAML no esta instalado.
+        """
+        try:
+            import yaml
+        except ImportError as exc:
+            raise ImportError(
+                "WHAT=no se pudo importar 'yaml' (PyYAML) "
+                "WHY=el registro de plantillas requiere PyYAML para leer "
+                f"'{path.name}' "
+                "WHERE=AgentTemplateRegistry._load"
+            ) from exc
+        return yaml
+
+    @staticmethod
+    def _read_yaml(path: Path, yaml: Any) -> Any:
+        """Lee y parsea el YAML del catalogo con errores legibles.
+
+        Args:
+            path: Ruta del archivo YAML.
+            yaml: Modulo yaml ya importado.
+
+        Returns:
+            Contenido parseado del YAML.
+
+        Raises:
+            FileNotFoundError: Si el archivo no existe.
+            ValueError: Si el YAML es invalido.
+        """
+        try:
+            return yaml.safe_load(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"WHAT=no se encontro el catalogo de plantillas '{path}' "
+                "WHY=la ruta no existe o el paquete esta incompleto "
+                "WHERE=AgentTemplateRegistry._load"
+            ) from exc
+        except yaml.YAMLError as exc:
+            raise ValueError(
+                f"WHAT=el catalogo '{path.name}' no es YAML valido "
+                f"WHY={exc} "
+                "WHERE=AgentTemplateRegistry._load"
+            ) from exc
+
     def _load(self, templates_path: str | Path | None) -> tuple[AgentTemplate, ...]:
         """Carga y valida el catalogo de plantillas YAML.
 
@@ -81,30 +135,8 @@ class AgentTemplateRegistry:
             ValueError: Si el YAML es invalido o no define plantillas.
         """
         path = self._resolve_path(templates_path)
-        try:
-            import yaml
-        except ImportError as exc:
-            raise ImportError(
-                "WHAT=no se pudo importar 'yaml' (PyYAML) "
-                "WHY=el registro de plantillas requiere PyYAML para leer "
-                f"'{path.name}' "
-                "WHERE=AgentTemplateRegistry._load"
-            ) from exc
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except FileNotFoundError as exc:
-            raise FileNotFoundError(
-                f"WHAT=no se encontro el catalogo de plantillas '{path}' "
-                "WHY=la ruta no existe o el paquete esta incompleto "
-                "WHERE=AgentTemplateRegistry._load"
-            ) from exc
-        except yaml.YAMLError as exc:
-            raise ValueError(
-                f"WHAT=el catalogo '{path.name}' no es YAML valido "
-                f"WHY={exc} "
-                "WHERE=AgentTemplateRegistry._load"
-            ) from exc
-
+        yaml = self._import_yaml(path)
+        data = self._read_yaml(path, yaml)
         items = (data or {}).get("templates", [])
         if not isinstance(items, list) or not items:
             raise ValueError(

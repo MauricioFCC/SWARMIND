@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 logger = logging.getLogger("harness.orchestrator.evidence_search")
 
@@ -74,6 +75,25 @@ def evidence_search(
     Raises:
         ValueError: Si la pregunta esta vacia o no hay estrategias.
     """
+    _validate_search_args(question, strategies)
+    names = list(strategies)
+    selected = names if escalated(escalate, names) else names[:2]
+    rows = _collect_rows(question, strategies, selected)
+    return _finalize_matrix(rows, selected, escalate)
+
+
+def _validate_search_args(
+    question: str, strategies: dict[str, Callable[[str], list[dict[str, Any]]]]
+) -> None:
+    """Valida pregunta no vacia y existencia de estrategias.
+
+    Args:
+        question: Pregunta a investigar.
+        strategies: Mapa de estrategias disponibles.
+
+    Raises:
+        ValueError: Si la pregunta esta vacia o no hay estrategias.
+    """
     if not question.strip():
         raise ValueError(
             "WHAT: pregunta vacia. "
@@ -86,8 +106,23 @@ def evidence_search(
             "WHY: minimo investiga+refuta (1+1 ciegas). "
             "WHERE: evidence_search"
         )
-    names = list(strategies)
-    selected = names if escalated(escalate, names) else names[:2]
+
+
+def _collect_rows(
+    question: str,
+    strategies: dict[str, Callable[[str], list[dict[str, Any]]]],
+    selected: list[str],
+) -> list[EvidenceRow]:
+    """Ejecuta las estrategias seleccionadas y aplana sus hallazgos.
+
+    Args:
+        question: Pregunta a investigar.
+        strategies: Mapa estrategia -> callable.
+        selected: Estrategias seleccionadas en orden.
+
+    Returns:
+        Filas de evidencia en el orden de ejecucion.
+    """
     rows: list[EvidenceRow] = []
     for name in selected:
         for finding in strategies[name](question):
@@ -97,6 +132,22 @@ def evidence_search(
                 claim=str(finding.get("claim", ""))[:200],
                 converges=bool(finding.get("converges", False)),
             ))
+    return rows
+
+
+def _finalize_matrix(
+    rows: list[EvidenceRow], selected: list[str], escalate: bool
+) -> EvidenceMatrix:
+    """Registra resumen y construye la EvidenceMatrix final.
+
+    Args:
+        rows: Filas de evidencia recolectadas.
+        selected: Estrategias ejecutadas.
+        escalate: Flag de escalado del caller.
+
+    Returns:
+        EvidenceMatrix con filas y flag de escalado.
+    """
     logger.info(
         "evidence_search: %d filas de %d estrategias (escalado=%s)",
         len(rows), len(selected), escalate,

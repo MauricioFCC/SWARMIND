@@ -21,6 +21,45 @@ from harness.orchestrator.multi_harness.converter_base import (
 
 logger = logging.getLogger(__name__)
 
+_CURSOR_RULES_HEADER = (
+    "# .cursorrules â€” Generado por Swarmind Multi-Harness Adapter",
+    "# Fuente: .opencode/",
+    "",
+    "# Reglas de comportamiento del asistente",
+    "you are Swarmind, a multi-agent system specialized in:",
+    "- Software architecture and development",
+    "- Legal and compliance document analysis",
+    "- Quantitative trading and alpha research",
+    "- Data science and machine learning",
+    "- Security auditing and penetration testing",
+    "",
+    "# Contexto del proyecto",
+    "- Project: Swarmind",
+    "- Language: Python 3.12+",
+    "- Testing: pytest with property-based testing",
+    "- Docs: mdbook in docs/",
+    "",
+    "# Reglas de codigo",
+    "- Follow PEP 8 and type hints",
+    "- All public functions MUST have docstrings in Spanish",
+    "- Error messages MUST include WHAT + WHY + WHERE",
+    "- No silent except:pass allowed",
+    "- Keep functions under 50 lines where possible",
+    "- Maximum 900 lines per file",
+    "",
+    "# Skills cargados",
+)
+
+_CURSOR_RULES_FOOTER = (
+    "",
+    "# Testing",
+    "- Run tests with: pytest",
+    "- Coverage minimum: 80%",
+    "- Always write tests for new code",
+    "- Use property-based testing (PBT) for edge cases",
+    "",
+)
+
 
 class CursorAdapter(HarnessConverter):
     """Adaptador para exportar agentes Swarmind a Cursor IDE."""
@@ -93,67 +132,21 @@ class CursorAdapter(HarnessConverter):
             target_dir=target_skills_dir,
         )
 
-    def export_config(self, dry_run: bool = False) -> ExportResult:
-        """Genera .cursorrules con reglas de comportamiento Cursor.
-
-        .cursorrules define el comportamiento del asistente Cursor AI
-        en formato YAML-like. Se genera a partir de la configuracion
-        de los skills y agentes de Swarmind.
-
-        Args:
-            dry_run: Si es True, only simula la operacion.
-
-        Returns:
-            ExportResult con el resultado.
-        """
-        rules_lines: list[str] = [
-            "# .cursorrules â€” Generado por Swarmind Multi-Harness Adapter",
-            "# Fuente: .opencode/",
-            "",
-            "# Reglas de comportamiento del asistente",
-            "you are Swarmind, a multi-agent system specialized in:",
-            "- Software architecture and development",
-            "- Legal and compliance document analysis",
-            "- Quantitative trading and alpha research",
-            "- Data science and machine learning",
-            "- Security auditing and penetration testing",
-            "",
-            "# Contexto del proyecto",
-            "- Project: Swarmind",
-            "- Language: Python 3.12+",
-            "- Testing: pytest with property-based testing",
-            "- Docs: mdbook in docs/",
-            "",
-            "# Reglas de codigo",
-            "- Follow PEP 8 and type hints",
-            "- All public functions MUST have docstrings in Spanish",
-            "- Error messages MUST include WHAT + WHY + WHERE",
-            "- No silent except:pass allowed",
-            "- Keep functions under 50 lines where possible",
-            "- Maximum 900 lines per file",
-            "",
-            "# Skills cargados",
-        ]
-
-        skills: list[Path] = self._get_opencode_skills()
-        for skill in skills:
+    def _rules_lines(self) -> list[str]:
+        """Construye las lineas de .cursorrules con la seccion de skills."""
+        rules_lines = list(_CURSOR_RULES_HEADER)
+        for skill in self._get_opencode_skills():
             skill_name: str = skill.stem.replace("-", " ").title()
             rules_lines.append(f"- {skill_name} ({skill.name})")
+        rules_lines.extend(_CURSOR_RULES_FOOTER)
+        return rules_lines
 
-        rules_lines.extend([
-            "",
-            "# Testing",
-            "- Run tests with: pytest",
-            "- Coverage minimum: 80%",
-            "- Always write tests for new code",
-            "- Use property-based testing (PBT) for edge cases",
-            "",
-        ])
-
+    def export_config(self, dry_run: bool = False) -> ExportResult:
+        """Genera .cursorrules con reglas de comportamiento Cursor."""
+        rules_lines = self._rules_lines()
         if dry_run:
             logger.info("[Cursor] DRY-RUN: .cursorrules generado")
             return ExportResult(success=True, files_exported=1)
-
         rules_path: Path = self._root / ".cursorrules"
         try:
             rules_path.write_text("\n".join(rules_lines), encoding="utf-8")

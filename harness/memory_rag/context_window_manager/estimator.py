@@ -77,11 +77,9 @@ class TokenEstimator:
     def count(self, text: str) -> int:
         """Cuenta tokens reales usando el tokenizador configurado.
 
-        Resultados cacheados con LRU (max 2048 entradas).
-
+        Los resultados se cachean con LRU (max 2048 entradas).
         Args:
             text: Texto a contar.
-
         Returns:
             Numero estimado de tokens (minimo 1).
         """
@@ -103,7 +101,6 @@ class TokenEstimator:
         self._cache[text] = count
         if len(self._cache) > self._cache_maxsize:
             self._cache.popitem(last=False)
-
         return count
 
     def truncate_to_token_limit(self, text: str, max_tokens: int) -> str:

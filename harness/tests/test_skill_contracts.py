@@ -82,10 +82,9 @@ class TestSpecValidity:
 
     @pytest.mark.parametrize("skill_dir", _skill_dirs(), ids=lambda p: p.name)
     def test_spec_matches_skill_md_digest(self, skill_dir: Path) -> None:
-        """source_sha256 coincide con el SKILL.md actual (specs generados)."""
+        """source_sha256 coincide con el SKILL.md actual (generados y manuales)."""
         spec = _spec(skill_dir)
-        if "source_sha256" not in spec:
-            pytest.skip("contrato manual curado (sin digest de origen)")
+        assert "source_sha256" in spec, f"{skill_dir.name}: falta source_sha256"
         assert spec["source_sha256"] == _source_digest(skill_dir), (
             f"{skill_dir.name}: SKILL.md cambio; regenerar con "
             "python scripts/generate_skill_specs.py --write"
@@ -95,8 +94,9 @@ class TestSpecValidity:
     def test_routing_keywords_are_distinctive(self, skill_dir: Path) -> None:
         """routing.body_keywords (specs generados): >=5, minusculas, sin duplicados."""
         spec = _spec(skill_dir)
-        if not spec.get("provenance", {}).get("generator"):
-            pytest.skip("contrato manual curado (sin routing generado)")
+        assert spec.get("provenance", {}).get("generator"), (
+            f"{skill_dir.name}: falta provenance del generador"
+        )
         keywords = spec.get("routing", {}).get("body_keywords", [])
         assert len(keywords) >= MIN_BODY_KEYWORDS, f"{skill_dir.name}: {keywords}"
         assert len(set(keywords)) == len(keywords)

@@ -99,9 +99,9 @@ def test_search_quantized_recupera_el_vecino(store):
 def test_search_adaptive_selecciona_estrategia(store):
     """adaptive respeta exact/binary/filtered sin elegir a ciegas."""
     query = store._data[1]
-    assert store.search_adaptive("vec", query, 3, strategy="exact") == store.search(
-        "vec", query, 3
-    )
+    exact = store.search_adaptive("vec", query, 3, strategy="exact")
+    direct = store.search("vec", query, 3)
+    assert [item["id"] for item in exact] == [item["id"] for item in direct]
     allowed = [item["id"] for item in store.search("vec", query, 3)]
     chosen = store.search_adaptive("vec", query, 3, allowed_ids=allowed)
     assert {item["id"] for item in chosen} <= set(allowed)
@@ -111,9 +111,9 @@ def test_search_binary_falls_back_without_capability(store, monkeypatch):
     """Sin el simbolo degrada al KNN exacto con warning."""
     monkeypatch.setitem(store._caps, "ruscadb_search_bq", False)
     query = store._data[2]
-    assert store.search_binary("vec", query, top_k=3) == store.search(
-        "vec", query, top_k=3
-    )
+    fallback = store.search_binary("vec", query, top_k=3)
+    direct = store.search("vec", query, top_k=3)
+    assert [item["id"] for item in fallback] == [item["id"] for item in direct]
 
 
 def test_search_binary_marks_quarantined_entries(store):

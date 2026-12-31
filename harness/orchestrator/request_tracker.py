@@ -79,16 +79,9 @@ class RequestTracker:
         self._clock = clock
         self._replies: dict[str, dict[str, Any]] = {}
 
-    def request(
-        self,
-        kind: str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        reply_kind: str,
-        timeout_s: float,
-        trace_id: str | None = None,
-        source: str = "request_tracker",
-    ) -> dict[str, Any]:
+    def request(self, kind: str, payload: Mapping[str, Any] | None = None, *,
+                reply_kind: str, timeout_s: float, trace_id: str | None = None,
+                source: str = "request_tracker") -> dict[str, Any]:
         """Envía una petición y devuelve la respuesta correlacionada.
 
         Args:

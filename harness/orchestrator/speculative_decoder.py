@@ -200,45 +200,62 @@ class SpeculativeDecoder:
         """
         cfg: SpeculativeConfig = config or self._config
         start_time: float = time.perf_counter()
-        current_prompt: str = prompt
-        total_drafted: int = 0
-        total_accepted: int = 0
-
-        for iteration in range(cfg.max_iterations):
-            candidates: list[str] = self._draft_tokens(current_prompt, cfg.n_draft)
-            if not candidates:
-                break
-
-            total_drafted += len(candidates)
-            accepted: list[bool] = self._verify_tokens(current_prompt, candidates)
-            n_accept: int = sum(1 for a in accepted if a)
-            total_accepted += n_accept
-
-            current_prompt += self._accept_tokens(candidates, accepted)
-
-            if n_accept < len(candidates) * 0.5 or any("[DONE]" in c for c in candidates):
-                break
-
+        loop_state = self._decode_loop(prompt, cfg)
+        total_drafted, total_accepted = loop_state[1], loop_state[2]
         elapsed_ms: float = (time.perf_counter() - start_time) * 1000
         self._stats["total_calls"] += 1
         self._stats["total_tokens_drafted"] += total_drafted
         self._stats["total_tokens_accepted"] += total_accepted
+        return self._finalize_result(prompt, cfg, loop_state, elapsed_ms)
 
+    def _decode_loop(
+        self, prompt: str, cfg: SpeculativeConfig
+    ) -> tuple[str, int, int, int]:
+        """Ejecuta el bucle especulativo drafter-verifier.
+
+        Returns:
+            Tupla (prompt_final, total_drafted, total_accepted, iterations).
+        """
+        current_prompt: str = prompt
+        total_drafted: int = 0
+        total_accepted: int = 0
+        iterations: int = 0
+        for iteration in range(cfg.max_iterations):
+            candidates: list[str] = self._draft_tokens(current_prompt, cfg.n_draft)
+            if not candidates:
+                break
+            total_drafted += len(candidates)
+            accepted: list[bool] = self._verify_tokens(current_prompt, candidates)
+            n_accept: int = sum(1 for a in accepted if a)
+            total_accepted += n_accept
+            current_prompt += self._accept_tokens(candidates, accepted)
+            iterations = iteration + 1
+            if n_accept < len(candidates) * 0.5 or any("[DONE]" in c for c in candidates):
+                break
+        return current_prompt, total_drafted, total_accepted, iterations
+
+    def _finalize_result(
+        self,
+        prompt: str,
+        cfg: SpeculativeConfig,
+        loop_state: tuple[str, int, int, int],
+        elapsed_ms: float,
+    ) -> SpeculativeResult:
+        """Calcula metricas, registra debug y construye el resultado final."""
+        current_prompt, total_drafted, total_accepted, iterations = loop_state
         rate: float = total_accepted / total_drafted if total_drafted > 0 else 0.0
         saved_estimate: float = max(0.0, (
             (total_accepted * self._verify_cost_ms) - (total_drafted * self._draft_cost_ms)
         ) - elapsed_ms)
-
         result: SpeculativeResult = SpeculativeResult(
             text=current_prompt[len(prompt):],
             tokens_drafted=total_drafted,
             tokens_accepted=total_accepted,
             acceptance_rate=rate,
             time_saved_ms=saved_estimate,
-            iterations=iteration + 1 if total_drafted > 0 else 0,
+            iterations=iterations,
             method=f"speculative_{cfg.strategy.name.lower()}",
         )
-
         logger.debug(
             "[SpecDecoder] %d/%d tokens accepted (%.1f%%), %d iters",
             total_accepted, total_drafted, rate * 100, result.iterations,

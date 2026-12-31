@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 
 from .mcp_types import MCPTool
 
@@ -53,50 +53,61 @@ class _ToolsMixin:
         """Fetch available tools from the server and update cache."""
         if not self._server_url:
             return []
-
         try:
-            import requests
-
-            payload = self._make_request("tools/list", {})
-            resp = requests.post(
-                f"{self._server_url}/jsonrpc",
-                json=payload,
-                timeout=self._default_timeout,
-                headers=self._http_headers("tools/list"),
-            )
-            resp.raise_for_status()
-            data = resp.json()
-
+            data = self._list_tools_http()
             if data.get("error"):
                 logger.error("Failed to list tools: %s", data["error"])
                 return []
-
             result = data.get("result", {})
             self._apply_cache_policy(result, data)
-
-            tools_raw = result.get("tools", [])
-            tools = []
-            for t in tools_raw:
-                tools.append(MCPTool(
-                    name=t.get("name", "unknown"),
-                    description=t.get("description", ""),
-                    input_schema=t.get("inputSchema", {}),
-                    server_name=self._server_url,
-                ))
-
+            tools = self._parse_tools(result)
             self._tools_cache = tools
             self._cache_ts = time.time()
             logger.debug("Refreshed tool cache: %d tools", len(tools))
             return tools
-
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to refresh tools: %s", exc)
             return []
 
+    def _list_tools_http(self) -> dict[str, Any]:
+        """Ejecuta tools/list por HTTP y retorna la respuesta JSON-RPC.
+
+        Returns:
+            Respuesta JSON-RPC decodificada del servidor.
+        """
+        import requests
+
+        payload = self._make_request("tools/list", {})
+        resp = requests.post(
+            f"{self._server_url}/jsonrpc",
+            json=payload,
+            timeout=self._default_timeout,
+            headers=self._http_headers("tools/list"),
+        )
+        resp.raise_for_status()
+        return cast(dict[str, Any], resp.json())
+
+    def _parse_tools(self, result: dict[str, Any]) -> list[MCPTool]:
+        """Convierte los tools crudos de JSON-RPC en descriptores MCPTool.
+
+        Args:
+            result: Objeto ``result`` de la respuesta tools/list.
+
+        Returns:
+            Lista de ``MCPTool`` con ``server_name`` del cliente.
+        """
+        tools: list[MCPTool] = []
+        for t in result.get("tools", []):
+            tools.append(MCPTool(
+                name=t.get("name", "unknown"),
+                description=t.get("description", ""),
+                input_schema=t.get("inputSchema", {}),
+                server_name=self._server_url,
+            ))
+        return tools
+
     def _apply_cache_policy(
-        self,
-        result: dict[str, Any],
-        response: dict[str, Any],
+        self, result: dict[str, Any], response: dict[str, Any],
     ) -> None:
         """
         Aplica la política de caché cacheable declarada por el servidor.

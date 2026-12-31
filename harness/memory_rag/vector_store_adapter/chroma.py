@@ -19,6 +19,32 @@ logger = logging.getLogger("harness.memory_rag.vector_store_adapter")
 # ---------------------------------------------------------------------------
 
 
+def _to_search_results(results: dict[str, Any]) -> list[SearchResult]:
+    """Convierte la respuesta de Chroma a SearchResult con score 1-distancia.
+
+    Args:
+        results: Diccionario devuelto por ``col.query``.
+
+    Returns:
+        Lista de SearchResult con score acotado a >= 0.
+    """
+    out: list[SearchResult] = []
+    ids_list = results.get("ids", [[]])[0]
+    distances = results.get("distances", [[]])[0]
+    metadatas = results.get("metadatas", [[]])[0]
+    for i in range(len(ids_list)):
+        distance = float(distances[i]) if i < len(distances) else 0.0
+        payload = metadatas[i] if i < len(metadatas) else {}
+        out.append(
+            SearchResult(
+                id=ids_list[i],
+                score=max(0.0, 1.0 - distance),
+                payload=payload if isinstance(payload, dict) else {},
+            )
+        )
+    return out
+
+
 class ChromaAdapter(VectorStoreAdapter):
     """Adaptador para Chroma (serverless, alternativa ligera).
 
@@ -110,36 +136,17 @@ class ChromaAdapter(VectorStoreAdapter):
             Lista de SearchResult.
         """
         col = self._client.get_collection(collection)
-        where = filters or {}
         try:
             results = col.query(
                 query_embeddings=[vector],
                 n_results=top_k,
-                where=where,
+                where=filters or {},
             )
         except Exception as exc:
             raise RuntimeError(
                 f"ChromaAdapter: fallo busqueda en '{collection}': {exc}"
             ) from exc
-
-        out: list[SearchResult] = []
-        ids_list = results.get("ids", [[]])[0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
-
-        for i in range(len(ids_list)):
-            # Chroma devuelve distancia L2; convertir a score (1 - distancia)
-            distance = float(distances[i]) if i < len(distances) else 0.0
-            score = 1.0 - distance
-            payload = metadatas[i] if i < len(metadatas) else {}
-            out.append(
-                SearchResult(
-                    id=ids_list[i],
-                    score=max(0.0, score),
-                    payload=payload if isinstance(payload, dict) else {},
-                )
-            )
-        return out
+        return _to_search_results(results)
 
     def delete(self, collection: str, ids: list[str]) -> None:
         """Elimina registros por ID en Chroma.

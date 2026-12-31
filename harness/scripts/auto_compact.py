@@ -37,26 +37,10 @@ MAX_ENTRIES_BEFORE_COMPACT = 30
 EMBEDDING_DIM = 384
 
 
-def compact_cognition_store(
-    store: LanceVectorStore,
-    cognition: CognitionSync,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Agrupa entries por dominio, comprime grupos grandes con summary."""
-    stats = {"groups_found": 0, "entries_compressed": 0}
-
-    dummy = np.zeros(EMBEDDING_DIM, dtype=np.float32)
-    try:
-        results = store.search(COGNITION_COLLECTION, dummy, top_k=500)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Error searching cognition store: %s", exc)
-        return stats
-
-    if not results:
-        logger.info("Cognition store empty.")
-        return stats
-
-    # Parse entries
+def _parse_cognition_entries(
+    results: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Extrae metadatos (parseando JSON si hace falta) de cada resultado."""
     entries: list[dict[str, Any]] = []
     for r in results:
         meta = r.get("metadata", {})
@@ -68,80 +52,138 @@ def compact_cognition_store(
                 logger.warning("auto_compact: %s", _exc)
                 meta = {}
         entries.append(meta)
+    return entries
 
-    # Group by domain
+
+def _group_entries_by_domain(
+    entries: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Agrupa entries por dominio usando 'general' como defecto."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in entries:
-        domain = entry.get("domain", "general")
-        groups[domain].append(entry)
+        groups[entry.get("domain", "general")].append(entry)
+    return groups
 
-    # Compact large groups
-    for domain, group in sorted(groups.items()):
-        if len(group) < MAX_ENTRIES_BEFORE_COMPACT:
-            continue
-        if domain in ("nudge.auto",):
-            continue
 
-        stats["groups_found"] += 1
+def _collect_compaction_data(
+    compress: list[dict[str, Any]],
+) -> tuple[set, list, list]:
+    """Recolecta tags, scores y snippets de las entradas a comprimir."""
+    tags_all: set = set()
+    scores = []
+    snippets = []
+    for entry in compress:
+        content = entry.get("content", "")
+        if isinstance(content, str) and content:
+            snippets.append(content[:150])
+        for tag in entry.get("tags", []):
+            if isinstance(tag, str):
+                tags_all.add(tag)
+        metrics = entry.get("metrics", {})
+        if isinstance(metrics, dict):
+            s = metrics.get("overall_score", 0)
+            if isinstance(s, (int, float)):
+                scores.append(s)
+    return tags_all, scores, snippets
 
-        sorted_group = sorted(
-            group, key=lambda e: e.get("created_at", ""), reverse=True
-        )
-        keep = sorted_group[:10]
-        compress = sorted_group[10:]
 
-        if dry_run:
-            logger.info(
-                "  [DRY-RUN] '%s': %d entries (%d compressible)",
-                domain, len(group), len(compress),
-            )
-            continue
+def _build_compaction_summary(
+    domain: str,
+    compress: list[dict[str, Any]],
+    tags_all: set,
+    scores: list,
+    snippets: list,
+) -> tuple[str, float]:
+    """Construye el resumen textual y el score promedio del grupo."""
+    avg_score = sum(scores) / len(scores) if scores else 0
+    tags_str = ", ".join(sorted(tags_all)[:8])
+    snippets_str = "\n".join(snippets[:3])
+    summary = (
+        f"[COMPACTED] {len(compress)} entries from '{domain}'\n"
+        f"Score: {avg_score:.2f}\n"
+        f"Tags: {tags_str}\n"
+        f"---\n{snippets_str}"
+    )
+    return summary, avg_score
 
-        # Build summary
-        tags_all: set = set()
-        scores = []
-        snippets = []
-        for entry in compress:
-            content = entry.get("content", "")
-            if isinstance(content, str) and content:
-                snippets.append(content[:150])
-            for tag in entry.get("tags", []):
-                if isinstance(tag, str):
-                    tags_all.add(tag)
-            metrics = entry.get("metrics", {})
-            if isinstance(metrics, dict):
-                s = metrics.get("overall_score", 0)
-                if isinstance(s, (int, float)):
-                    scores.append(s)
 
-        avg_score = sum(scores) / len(scores) if scores else 0
-        tags_str = ", ".join(sorted(tags_all)[:8])
-        snippets_str = "\n".join(snippets[:3])
-        summary = (
-            f"[COMPACTED] {len(compress)} entries from '{domain}'\n"
-            f"Score: {avg_score:.2f}\n"
-            f"Tags: {tags_str}\n"
-            f"---\n{snippets_str}"
-        )
+def _write_compacted_group(
+    domain: str,
+    group: list[dict[str, Any]],
+    keep: list[dict[str, Any]],
+    compress: list[dict[str, Any]],
+    cognition: CognitionSync,
+    stats: dict[str, Any],
+) -> None:
+    """Crea el resumen compactado en cognition y actualiza estadisticas."""
+    tags_all, scores, snippets = _collect_compaction_data(compress)
+    summary, avg_score = _build_compaction_summary(
+        domain, compress, tags_all, scores, snippets
+    )
+    cognition.add_lesson(
+        title=f"[COMPACTED] {domain}: {len(compress)} entries",
+        content=summary,
+        domain=domain,
+        tags=list(tags_all | {"compacted"}),
+        metrics={
+            "compacted_entries": len(compress),
+            "avg_score": round(avg_score, 4),
+            "original_count": len(group),
+            "kept_count": len(keep),
+        },
+    )
+    stats["entries_compressed"] += len(compress)
+    logger.info(
+        "  '%s': %d entries compacted -> summary created",
+        domain, len(compress),
+    )
 
-        cognition.add_lesson(
-            title=f"[COMPACTED] {domain}: {len(compress)} entries",
-            content=summary,
-            domain=domain,
-            tags=list(tags_all | {"compacted"}),
-            metrics={
-                "compacted_entries": len(compress),
-                "avg_score": round(avg_score, 4),
-                "original_count": len(group),
-                "kept_count": len(keep),
-            },
-        )
-        stats["entries_compressed"] += len(compress)
+
+def _process_domain_group(
+    domain: str,
+    group: list[dict[str, Any]],
+    cognition: CognitionSync,
+    stats: dict[str, Any],
+    dry_run: bool,
+) -> None:
+    """Compacta un grupo de dominio si supera el umbral permitido."""
+    if len(group) < MAX_ENTRIES_BEFORE_COMPACT or domain == "nudge.auto":
+        return
+    stats["groups_found"] += 1
+    sorted_group = sorted(
+        group, key=lambda e: e.get("created_at", ""), reverse=True
+    )
+    keep = sorted_group[:10]
+    compress = sorted_group[10:]
+    if dry_run:
         logger.info(
-            "  '%s': %d entries compacted -> summary created",
-            domain, len(compress),
+            "  [DRY-RUN] '%s': %d entries (%d compressible)",
+            domain, len(group), len(compress),
         )
+        return
+    _write_compacted_group(domain, group, keep, compress, cognition, stats)
 
+
+def compact_cognition_store(
+    store: LanceVectorStore,
+    cognition: CognitionSync,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Agrupa entries por dominio, comprime grupos grandes con summary."""
+    stats: dict[str, Any] = {"groups_found": 0, "entries_compressed": 0}
+    dummy = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+    try:
+        results = store.search(COGNITION_COLLECTION, dummy, top_k=500)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Error searching cognition store: %s", exc)
+        return stats
+    if not results:
+        logger.info("Cognition store empty.")
+        return stats
+    entries = _parse_cognition_entries(results)
+    groups = _group_entries_by_domain(entries)
+    for domain, group in sorted(groups.items()):
+        _process_domain_group(domain, group, cognition, stats, dry_run)
     return stats
 
 

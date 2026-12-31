@@ -89,24 +89,34 @@ class GEPAMutator:
         """
         if strategies is None:
             strategies = list(_MUTATION_STRATEGIES)
+        return [
+            self._make_mutant(source_agent, original_prompt, strategies)
+            for _ in range(num_mutants)
+        ]
 
-        mutants: list[MutantPrompt] = []
-        for _ in range(num_mutants):
-            # Pick 2-4 random strategies
-            num_strats = min(self.rng.randint(2, 4), len(strategies))
-            chosen = self.rng.sample(strategies, num_strats)
-            mutated, applied = self._apply_strategies(original_prompt, chosen)
+    def _make_mutant(
+        self, source_agent: str, original_prompt: str, strategies: list[str]
+    ) -> MutantPrompt:
+        """Genera un mutante aplicando estrategias aleatorias al prompt.
 
-            mid = uuid.uuid4().hex[:12]
-            mutants.append(MutantPrompt(
-                id=mid,
-                source_agent=source_agent,
-                original_prompt=original_prompt,
-                mutated_prompt=mutated,
-                mutations_applied=applied,
-            ))
+        Args:
+            source_agent: Nombre del agente origen.
+            original_prompt: Prompt original completo.
+            strategies: Estrategias disponibles para mutar.
 
-        return mutants
+        Returns:
+            El ``MutantPrompt`` generado.
+        """
+        num_strats = min(self.rng.randint(2, 4), len(strategies))
+        chosen = self.rng.sample(strategies, num_strats)
+        mutated, applied = self._apply_strategies(original_prompt, chosen)
+        return MutantPrompt(
+            id=uuid.uuid4().hex[:12],
+            source_agent=source_agent,
+            original_prompt=original_prompt,
+            mutated_prompt=mutated,
+            mutations_applied=applied,
+        )
 
     def score_and_promote(
         self,

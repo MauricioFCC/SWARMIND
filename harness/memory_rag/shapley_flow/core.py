@@ -66,18 +66,37 @@ class ShapleyFlow(
         """Inicializa el asignador ShapleyFlow.
 
         Args:
-            approximate_threshold: Numero maximo de secciones para usar
-                el calculo exacto. Por encima usa aproximacion Monte Carlo.
-                Default: 10.
-            num_permutations: Numero de permutaciones para la
-                aproximacion Monte Carlo. Default: 1000.
-            default_semantic_density: Densidad semantica por defecto
-                cuando no se puede calcular. Default: 0.5.
+            approximate_threshold: Maximo de secciones para calculo exacto.
+            num_permutations: Permutaciones para aproximacion Monte Carlo.
+            default_semantic_density: Densidad semantica por defecto [0, 1].
 
         Raises:
-            ValueError: Si approximate_threshold < 2,
-                num_permutations < 100, o
-                default_semantic_density fuera de [0, 1].
+            ValueError: Si los parametros estan fuera de rango.
+        """
+        self._validate_init_args(approximate_threshold, num_permutations, default_semantic_density)
+        self._approximate_threshold = approximate_threshold
+        self._num_permutations = num_permutations
+        self._default_semantic_density = default_semantic_density
+        self._lock = threading.Lock()
+        self._allocation_count: int = 0
+        self._total_sections_processed: int = 0
+        self._last_allocation_stats: dict[str, Any] = {}
+        logger.info(
+            "ShapleyFlow initialized (threshold=%d, permutations=%d)",
+            approximate_threshold, num_permutations,
+        )
+
+    @staticmethod
+    def _validate_init_args(
+        approximate_threshold: int, num_permutations: int, default_semantic_density: float,
+    ) -> None:
+        """Valida los parametros de construccion de ShapleyFlow.
+
+        Args:
+            approximate_threshold: Maximo exacto; num_permutations: permutaciones.
+            default_semantic_density: Densidad semantica [0, 1].
+        Raises:
+            ValueError: Si algun parametro esta fuera de rango.
         """
         if approximate_threshold < 2:
             raise ValueError(
@@ -99,53 +118,39 @@ class ShapleyFlow(
                 f"WHERE: ShapleyFlow.__init__"
             )
 
-        self._approximate_threshold = approximate_threshold
-        self._num_permutations = num_permutations
-        self._default_semantic_density = default_semantic_density
-        self._lock = threading.Lock()
-
-        # Estadisticas internas
-        self._allocation_count: int = 0
-        self._total_sections_processed: int = 0
-        self._last_allocation_stats: dict[str, Any] = {}
-
-        logger.info(
-            "ShapleyFlow initialized (threshold=%d, permutations=%d)",
-            approximate_threshold, num_permutations,
-        )
-
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def allocate(
-        self,
-        sections: dict[str, str],
-        total_budget: int,
+        self, sections: dict[str, str], total_budget: int,
     ) -> list[ShapleyAllocation]:
         """Distribuye el presupuesto de tokens entre secciones del prompt.
 
-        WHAT: Calcula el Shapley Value de cada seccion y asigna tokens
-        proporcionalmente. Las secciones con mayor valor reciben mas tokens.
-        WHY: La asignacion uniforme desperdicia tokens en secciones de
-        bajo valor; ShapleyFlow maximiza la eficiencia del presupuesto.
-        WHERE: Antes de ensamblar el contexto final para una llamada LLM.
-
-        Args:
-            sections: Diccionario {nombre_seccion: texto}. Ejemplo:
-                {"system": "...", "user": "...", "rag": "...", "skill": "..."}.
-            total_budget: Presupuesto total de tokens a distribuir.
-                Debe ser >= 64.
-
-        Returns:
-            Lista de ``ShapleyAllocation``, uno por seccion, ordenada por
-            valor de Shapley descendente.
-
         Raises:
-            ValueError: Si ``sections`` esta vacio, ``total_budget`` < 64,
-                o alguna seccion tiene menos de ``MIN_SECTION_TOKENS`` tokens.
+            ValueError: Si sections esta vacio, total_budget < 64 o una
+                seccion tiene menos de MIN_SECTION_TOKENS tokens.
         """
-        # --- Validaciones ---
+        self._validate_allocate_args(sections, total_budget)
+        section_names = list(sections.keys())
+        features_list = self._extract_features(sections, section_names)
+        self._warn_small_sections(features_list)
+        n = len(features_list)
+        shapley_values = self._compute_values_for(features_list)
+        allocations = self._build_allocations(
+            features_list, shapley_values, total_budget,
+        )
+        allocations.sort(key=lambda x: x.shapley_value, reverse=True)
+        exact_mode = n <= self._approximate_threshold
+        self._record_allocation_stats(
+            features_list, allocations, total_budget, exact_mode,
+        )
+        self._log_allocation_summary(n, total_budget, exact_mode, allocations)
+        return allocations
+
+    @staticmethod
+    def _validate_allocate_args(sections: dict[str, str], total_budget: int) -> None:
+        """Valida secciones y presupuesto minimo para asignar tokens."""
         if not sections:
             raise ValueError(
                 "WHAT: sections dict esta vacio. "
@@ -159,10 +164,9 @@ class ShapleyFlow(
                 f"WHERE: ShapleyFlow.allocate"
             )
 
-        # --- Extraer caracteristicas ---
-        section_names = list(sections.keys())
-        features_list = self._extract_features(sections, section_names)
-
+    @staticmethod
+    def _warn_small_sections(features_list: list[Any]) -> None:
+        """Avisa si alguna seccion esta debajo del minimo de tokens."""
         for feat in features_list:
             if feat.token_count < MIN_SECTION_TOKENS:
                 logger.warning(
@@ -171,53 +175,60 @@ class ShapleyFlow(
                     feat.name, feat.token_count, MIN_SECTION_TOKENS,
                 )
 
-        # --- Calcular Shapley Values ---
-        n = len(features_list)
-        if n <= self._approximate_threshold:
-            shapley_values = self._compute_exact(features_list)
-        else:
-            shapley_values = self._compute_approximate(features_list)
+    def _compute_values_for(self, features_list: list[Any]) -> dict[str, float]:
+        """Calcula Shapley exacto o aproximado segun el umbral."""
+        if len(features_list) <= self._approximate_threshold:
+            return self._compute_exact(features_list)
+        return self._compute_approximate(features_list)
 
-        # --- Asignar presupuesto ---
+    def _build_allocations(
+        self, features_list: list[Any], shapley_values: dict[str, float],
+        total_budget: int,
+    ) -> list[ShapleyAllocation]:
+        """Asigna presupuesto proporcional o uniforme si la suma es cero."""
         total_value = sum(shapley_values.values())
         if total_value <= 0.0:
-            # Fallback: distribucion uniforme
             logger.warning(
                 "ShapleyFlow: suma de valores es cero, usando distribucion uniforme"
             )
-            uniform = total_budget // max(n, 1)
-            allocations = [
-                ShapleyAllocation(
-                    section=feat.name,
-                    shapley_value=1.0 / max(n, 1),
-                    token_budget=uniform,
-                    original_tokens=feat.token_count,
-                )
-                for feat in features_list
-            ]
-        else:
-            # Redondear y ajustar para que sume exactamente total_budget
-            raw_budgets: dict[str, float] = {}
-            for feat in features_list:
-                ratio = shapley_values[feat.name] / total_value
-                raw_budgets[feat.name] = ratio * total_budget
+            return self._uniform_allocations(features_list, total_budget)
+        raw_budgets: dict[str, float] = {}
+        for feat in features_list:
+            ratio = shapley_values[feat.name] / total_value
+            raw_budgets[feat.name] = ratio * total_budget
+        return self._hamilton_allocation(
+            features_list, shapley_values, raw_budgets, total_budget,
+        )
 
-            # Asignacion con algoritmo de resto mayor (Hamilton)
-            allocations = self._hamilton_allocation(
-                features_list, shapley_values, raw_budgets, total_budget,
+    @staticmethod
+    def _uniform_allocations(
+        features_list: list[Any], total_budget: int,
+    ) -> list[ShapleyAllocation]:
+        """Reparte el presupuesto de forma uniforme (fallback)."""
+        n = len(features_list)
+        uniform = total_budget // max(n, 1)
+        return [
+            ShapleyAllocation(
+                section=feat.name,
+                shapley_value=1.0 / max(n, 1),
+                token_budget=uniform,
+                original_tokens=feat.token_count,
             )
+            for feat in features_list
+        ]
 
-        # Ordenar por valor descendente
-        allocations.sort(key=lambda x: x.shapley_value, reverse=True)
-
-        # Actualizar estadisticas
+    def _record_allocation_stats(
+        self, features_list: list[Any], allocations: list[ShapleyAllocation],
+        total_budget: int, exact_mode: bool,
+    ) -> None:
+        """Actualiza estadisticas internas de la ultima asignacion."""
         with self._lock:
             self._allocation_count += 1
             self._total_sections_processed += len(features_list)
             self._last_allocation_stats = {
                 "sections": len(features_list),
                 "total_budget": total_budget,
-                "exact_mode": n <= self._approximate_threshold,
+                "exact_mode": exact_mode,
                 "allocations": [
                     {
                         "section": a.section,
@@ -230,16 +241,19 @@ class ShapleyFlow(
                 "timestamp": time.time(),
             }
 
+    @staticmethod
+    def _log_allocation_summary(
+        n: int, total_budget: int, exact_mode: bool,
+        allocations: list[ShapleyAllocation],
+    ) -> None:
+        """Registra resumen de la asignacion realizada."""
         logger.info(
             "ShapleyFlow: %d secciones, %d tokens asignados "
             "(exact=%s, secciones_top=%s valor=%.3f)",
-            n, total_budget,
-            n <= self._approximate_threshold,
+            n, total_budget, exact_mode,
             allocations[0].section if allocations else "N/A",
             allocations[0].shapley_value if allocations else 0.0,
         )
-
-        return allocations
 
     def get_stats(self) -> dict[str, Any]:
         """Retorna estadisticas de uso del ShapleyFlow.
@@ -277,9 +291,6 @@ class ShapleyFlow(
     ) -> float:
         """Calcula el valor de Shapley para una seccion especifica.
 
-        Metodo de conveniencia para consultar el valor de una sola
-        seccion sin ejecutar la asignacion completa.
-
         Args:
             section_name: Nombre de la seccion a evaluar.
             sections: Diccionario completo de secciones.
@@ -297,17 +308,9 @@ class ShapleyFlow(
                 f"WHERE: ShapleyFlow._shapley_value. "
                 f"AVAILABLE: {list(sections.keys())}"
             )
-
         features = self._extract_features(sections, list(sections.keys()))
-        n = len(features)
-
-        # Usar calculo exacto o aproximado segun el tamano
-        if n <= self._approximate_threshold:
-            all_values = self._compute_exact(features)
-        else:
-            all_values = self._compute_approximate(features)
-
-        return all_values.get(section_name, 0.0)
+        values = self._compute_values_for(features)
+        return values.get(section_name, 0.0)
 
 
 # ---------------------------------------------------------------------------

@@ -85,9 +85,7 @@ def _open_log(log_path: Path) -> IO[str]:
 
 
 def spawn_detached(
-    command: list[str],
-    cwd: str | None = None,
-    log_path: Path | None = None,
+    command: list[str], cwd: str | None = None, log_path: Path | None = None
 ) -> None:
     """Lanza ``command`` desacoplado y SILENCIOSO (sin ventanas ni consola).
 
@@ -105,17 +103,7 @@ def spawn_detached(
     """
     log_handle = _open_log(log_path) if log_path is not None else None
     try:
-        output = subprocess.DEVNULL if log_handle is None else log_handle
-        subprocess.Popen(
-            command,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=output,
-            close_fds=True,
-            shell=False,
-            **detached_kwargs(),
-        )
+        _popen_detached(command, cwd, log_handle)
     except OSError as exc:
         raise BackendLaunchError(
             f"WHAT: no se pudo lanzar {command[0]} ({exc}). "
@@ -125,6 +113,32 @@ def spawn_detached(
     finally:
         if log_handle is not None:
             log_handle.close()
+
+
+def _popen_detached(
+    command: list[str], cwd: str | None, log_handle: IO[str] | None
+) -> None:
+    """Ejecuta ``Popen`` desacoplado redirigiendo la salida al log o a DEVNULL.
+
+    Args:
+        command: argv a ejecutar.
+        cwd: Directorio de trabajo o None.
+        log_handle: Handle de log abierto o None para descartar salida.
+
+    Raises:
+        OSError: Si el SO impide lanzar el proceso.
+    """
+    output = subprocess.DEVNULL if log_handle is None else log_handle
+    subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=output,
+        stderr=output,
+        close_fds=True,
+        shell=False,
+        **detached_kwargs(),
+    )
 
 
 def _launcher_command(launcher: Path) -> list[str]:
@@ -163,11 +177,7 @@ def build_launch_command(config: BackendConfig) -> list[str]:
     """
     executable = config.executable
     if executable is not None and executable.exists():
-        command = [str(executable)]
-        if config.config_file is not None:
-            command += ["-config", str(config.config_file)]
-        command += ["-listen", config.listen_address]
-        return command
+        return _executable_command(config, executable)
     launcher = config.launcher
     if launcher is not None and launcher.exists():
         return _launcher_command(launcher)
@@ -176,3 +186,20 @@ def build_launch_command(config: BackendConfig) -> list[str]:
         "WHY: sin ejecutable ni script de arranque no hay backend que lanzar. "
         "WHERE: backend_launcher.build_launch_command"
     )
+
+
+def _executable_command(config: BackendConfig, executable: Path) -> list[str]:
+    """Construye el argv del binario ``llama-swap`` con config y listen.
+
+    Args:
+        config: Configuracion resuelta del backend local.
+        executable: Ruta existente del binario.
+
+    Returns:
+        argv listo para ``subprocess.Popen``.
+    """
+    command = [str(executable)]
+    if config.config_file is not None:
+        command += ["-config", str(config.config_file)]
+    command += ["-listen", config.listen_address]
+    return command

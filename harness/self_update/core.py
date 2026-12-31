@@ -12,6 +12,7 @@ scripts/self_update.py; cableado suave en scripts/setup_swarmind.py.
 """
 from __future__ import annotations
 
+import logging
 import platform
 import shutil
 import subprocess
@@ -25,6 +26,8 @@ from pathlib import Path
 
 from harness.self_update.journal import append_log, max_seen_version
 from harness.self_update.versions import NO_VERSION, fmt_version, parse_semver
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = 60
 
@@ -206,7 +209,10 @@ def _remote_version(
         return None
     try:
         data = tomllib.loads(res.out)
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError as exc:
+        logger.debug(
+            "self_update.core: pyproject remoto (%s) no parsea: %s", ref, exc
+        )
         return None
     version = data.get("project", {}).get("version")
     return parse_semver(str(version)) if version else None

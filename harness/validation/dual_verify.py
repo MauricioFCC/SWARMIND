@@ -70,21 +70,34 @@ def dual_verify(
     Returns:
         DualReport con pass, mismatches, conteo y flag stale.
     """
+    mismatches = _compare_cases(fast_fn, brute_fn, cases, timeout_s)
+    return DualReport(
+        passed=not mismatches, mismatches=tuple(mismatches), cases=len(cases),
+        stale=_is_stale(as_of, freshness_days),
+    )
+
+
+def _compare_cases(
+    fast_fn: Callable[[Any], Any],
+    brute_fn: Callable[[Any], Any],
+    cases: list[Any],
+    timeout_s: float | None,
+) -> list[tuple[int, Any, Any]]:
+    """Compara fast vs brute caso a caso y devuelve las divergencias."""
     mismatches: list[tuple[int, Any, Any]] = []
     for idx, case in enumerate(cases):
         try:
             got = _call_with_timeout(fast_fn, case, timeout_s)
         except Exception as exc:  # noqa: BLE001 - robustez: el fallo es dato
             logger.warning("dual_verify: fast lanzo en caso %d: %s", idx, exc)
-            mismatches.append((idx, f"<excepcion: {exc}>", _safe_brute(brute_fn, case, timeout_s)))
+            mismatches.append(
+                (idx, f"<excepcion: {exc}>", _safe_brute(brute_fn, case, timeout_s))
+            )
             continue
         expected = _safe_brute(brute_fn, case, timeout_s)
         if got != expected:
             mismatches.append((idx, got, expected))
-    return DualReport(
-        passed=not mismatches, mismatches=tuple(mismatches), cases=len(cases),
-        stale=_is_stale(as_of, freshness_days),
-    )
+    return mismatches
 
 
 def _call_with_timeout(

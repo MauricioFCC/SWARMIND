@@ -87,18 +87,7 @@ class TurboVecAdapter:
         Raises:
             ValueError: Si la query esta vacia o top_k no positivo.
         """
-        if not query.strip():
-            raise ValueError(
-                "WHAT: query vacia. "
-                "WHY: sin consulta no hay busqueda. "
-                "WHERE: TurboVecAdapter.search"
-            )
-        if top_k <= 0:
-            raise ValueError(
-                f"WHAT: top_k invalido: {top_k}. "
-                "WHY: debe ser positivo. "
-                "WHERE: TurboVecAdapter.search"
-            )
+        _validate_query_and_top_k(query, top_k)
         if not self._available:
             return []
         proc = subprocess.run(
@@ -107,3 +96,27 @@ class TurboVecAdapter:
             timeout=self._timeout_s, check=False,
         )
         return [line.strip() for line in proc.stdout.splitlines() if line.strip()][:top_k]
+
+
+def _validate_query_and_top_k(query: str, top_k: int) -> None:
+    """Valida que la query no este vacia y ``top_k`` sea positivo.
+
+    Args:
+        query: Consulta a validar.
+        top_k: Maximo de hits solicitado.
+
+    Raises:
+        ValueError: Si la query esta vacia o ``top_k`` no es positivo.
+    """
+    if not query.strip():
+        raise ValueError(
+            "WHAT: query vacia. "
+            "WHY: sin consulta no hay busqueda. "
+            "WHERE: TurboVecAdapter.search"
+        )
+    if top_k <= 0:
+        raise ValueError(
+            f"WHAT: top_k invalido: {top_k}. "
+            "WHY: debe ser positivo. "
+            "WHERE: TurboVecAdapter.search"
+        )

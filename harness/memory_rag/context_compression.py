@@ -29,10 +29,7 @@ MAX_SUMMARY_CHARS = 500
 SLIDING_WINDOW_SIZE = 6
 
 
-def summarize_conversation(
-    self: Any,
-    section: Any,
-) -> bool:
+def summarize_conversation(self: Any, section: Any) -> bool:
     """Summarize conversation history to fit within budget.
 
     Args:
@@ -42,42 +39,43 @@ def summarize_conversation(
     Returns:
         True si se comprimio algo.
     """
-    if not section.content:
+    if not section.content or not _section_over_budget(self, section):
         return False
-
-    current_tokens = self._count_tokens(section.content)
-    if current_tokens <= section.max_tokens:
-        return False
-
     # Split into messages
     messages = section.content.split("\n\n")
     if len(messages) <= 3:
         section.truncate_to_budget()
         return True
-
     # Keep last N messages, summarize rest
     keep_count = min(SLIDING_WINDOW_SIZE, len(messages) - 1)
     keep = messages[-keep_count:]
     summarize_chunk = messages[:-keep_count]
+    section.content = _compacted_conversation(summarize_chunk, keep)
+    section.compressed = True
+    if self._count_tokens(section.content) > section.max_tokens:
+        section.truncate_to_budget()
+    return True
 
+
+def _compacted_conversation(summarize_chunk: list[str], keep: list[str]) -> str:
+    """Construye el contenido compactado con resumen y ventana deslizante.
+
+    Args:
+        summarize_chunk: Mensajes antiguos a resumir.
+        keep: Mensajes recientes que se conservan completos.
+
+    Returns:
+        Texto compactado listo para ``section.content``.
+    """
     summary = _default_summary_fn("\n".join(summarize_chunk))
-    section.content = (
+    return (
         f"[COMPACTED - {len(summarize_chunk)} previous messages]\n"
         f"{summary}\n\n"
         + "\n\n".join(keep)
     )
-    section.compressed = True
-
-    if self._count_tokens(section.content) > section.max_tokens:
-        section.truncate_to_budget()
-
-    return True
 
 
-def compress_tool_outputs(
-    self: Any,
-    section: Any,
-) -> bool:
+def compress_tool_outputs(self: Any, section: Any) -> bool:
     """Comprime tool outputs con Observation Masking primero, luego truncado legacy.
 
     Observation Masking (JetBrains 2026): reemplaza contenido extenso
@@ -93,36 +91,59 @@ def compress_tool_outputs(
     """
     if not section.content:
         return False
-
     # Step 1: Observation Masking
-    if getattr(self, '_use_observation_masking', False):
-        masked = _apply_observation_masking(section.content)
-        if masked != section.content:
-            section.content = masked
-            section.compressed = True
-            if not _section_over_budget(self, section):
-                logger.debug(
-                    "Observation masking applied to '%s', within budget",
-                    section.name,
-                )
-                return True
-
+    if getattr(self, '_use_observation_masking', False) and _apply_masking_if_changed(self, section):
+        return True
     # Step 2: Legacy truncation (fallback)
     if not _section_over_budget(self, section):
         return section.compressed
+    section.content = _legacy_truncate_tool_outputs(section.content)
+    section.compressed = True
+    return True
 
-    lines = section.content.split("\n")
+
+def _apply_masking_if_changed(self: Any, section: Any) -> bool:
+    """Aplica Observation Masking y reporta si la seccion quedo en presupuesto.
+
+    Args:
+        self: Instancia de ContextWindowManager.
+        section: ContextSection con tool outputs.
+
+    Returns:
+        True si el masking cambio el contenido y ya cabe en el presupuesto.
+    """
+    masked = _apply_observation_masking(section.content)
+    if masked == section.content:
+        return False
+    section.content = masked
+    section.compressed = True
+    if not _section_over_budget(self, section):
+        logger.debug(
+            "Observation masking applied to '%s', within budget",
+            section.name,
+        )
+        return True
+    return False
+
+
+def _legacy_truncate_tool_outputs(text: str) -> str:
+    """Trunca resultados de herramientas conservando 3 lineas por bloque.
+
+    Args:
+        text: Contenido de la seccion con tool outputs.
+
+    Returns:
+        Texto con cada bloque de tool result truncado a 3 lineas.
+    """
     compressed: list[str] = []
     in_tool_result = False
     tool_result_lines = 0
-
-    for line in lines:
+    for line in text.split("\n"):
         if line.startswith(("Tool:", ">")):
             in_tool_result = True
             tool_result_lines = 0
             compressed.append(line)
             continue
-
         if in_tool_result:
             tool_result_lines += 1
             if tool_result_lines <= 3:
@@ -130,18 +151,11 @@ def compress_tool_outputs(
             elif tool_result_lines == 4:
                 compressed.append("  ... (result truncated)")
             continue
-
         compressed.append(line)
-
-    section.content = "\n".join(compressed)
-    section.compressed = True
-    return True
+    return "\n".join(compressed)
 
 
-def hard_truncate(
-    self: Any,
-    window: Any,
-) -> Any:
+def hard_truncate(self: Any, window: Any) -> Any:
     """Last resort: hard truncate at token limit.
 
     Removes content from lowest priority sections first.
@@ -153,127 +167,233 @@ def hard_truncate(
     Returns:
         ContextWindow truncado.
     """
-    from harness.memory_rag.context_window_manager import (
-        PRIORITY_LOW,
-    )
-
+    from harness.memory_rag.context_window_manager import PRIORITY_LOW
     max_tokens_limit = int(window.total_budget * 0.95)
-
-    section_tokens = {
-        name: self._count_tokens(s.content)
-        for name, s in window.sections.items()
-    }
-    current_tokens = sum(section_tokens.values())
-
+    section_tokens = _window_section_tokens(self, window)
     ordered = sorted(
         window.sections.items(),
         key=lambda x: (x[1].priority, section_tokens.get(x[0], 0)),
         reverse=True,
     )
+    current_tokens = sum(section_tokens.values())
+    current_tokens = _truncate_window_sections(
+        self, window, ordered, section_tokens, current_tokens, max_tokens_limit, PRIORITY_LOW,
+    )
+    return window
 
+
+def _window_section_tokens(self: Any, window: Any) -> dict[str, int]:
+    """Cuenta tokens por seccion de la ventana actual.
+
+    Args:
+        self: Instancia de ContextWindowManager.
+        window: ContextWindow a inspeccionar.
+
+    Returns:
+        Dict {nombre_seccion: tokens}.
+    """
+    return {
+        name: self._count_tokens(s.content)
+        for name, s in window.sections.items()
+    }
+
+
+def _truncate_window_sections(
+    self: Any, window: Any, ordered: list[tuple[str, Any]], section_tokens: dict[str, int],
+    current_tokens: int, max_tokens_limit: int, priority_low: int,
+) -> int:
+    """Recorre las secciones ordenadas y trunca hasta cumplir el limite.
+
+    Args:
+        self: Instancia de ContextWindowManager.
+        window: ContextWindow a truncar.
+        ordered: Secciones ordenadas por prioridad y tokens.
+        section_tokens: Tokens por nombre de seccion.
+        current_tokens: Tokens totales actuales.
+        max_tokens_limit: Limite de tokens permitido.
+        priority_low: Umbral de prioridad baja.
+
+    Returns:
+        Tokens totales actualizados.
+    """
     for name, section in ordered:
         if current_tokens <= max_tokens_limit:
             break
         if section.frozen:
             continue
+        current_tokens = _truncate_section_if_needed(
+            self, window, name, section, section_tokens.get(name, 0),
+            current_tokens, priority_low,
+        )
+    return current_tokens
 
-        section_token_count = section_tokens.get(name, 0)
-        if section.priority >= PRIORITY_LOW and section_token_count > 25:
-            window.remove_section(name)
-            current_tokens -= section_token_count
-            logger.debug("Hard truncate: removed section '%s'", name)
-        elif section_token_count > 5:
-            keep_tokens = min(50, int(section.max_tokens * 0.5))
-            if getattr(self, '_use_real_tokenizer', False) and self._token_estimator is not None:
-                section.content = self._token_estimator.truncate_to_token_limit(
-                    section.content, max(1, keep_tokens)
-                ) + "\n[...]"
-            else:
-                keep_chars = min(200, int(section.max_tokens * CHARS_PER_TOKEN * 0.5))
-                section.content = section.content[:keep_chars] + "\n[...]"
-            section.compressed = True
-            new_tokens = self._count_tokens(section.content)
-            current_tokens = current_tokens - section_token_count + new_tokens
-            logger.debug("Hard truncate: compressed section '%s'", name)
 
-    return window
+def _truncate_section_if_needed(
+    self: Any, window: Any, name: str, section: Any,
+    section_token_count: int, current_tokens: int, priority_low: int,
+) -> int:
+    """Elimina o recorta una seccion segun su prioridad y tamano.
+
+    Args:
+        self: Instancia de ContextWindowManager.
+        window: ContextWindow a truncar.
+        name: Nombre de la seccion.
+        section: Seccion a evaluar.
+        section_token_count: Tokens actuales de la seccion.
+        current_tokens: Tokens totales acumulados.
+        priority_low: Umbral de prioridad baja importado por el llamador.
+
+    Returns:
+        Tokens totales actualizados.
+    """
+    if section.priority >= priority_low and section_token_count > 25:
+        window.remove_section(name)
+        current_tokens -= section_token_count
+        logger.debug("Hard truncate: removed section '%s'", name)
+        return current_tokens
+    if section_token_count > 5:
+        _compress_section_content(self, section)
+        new_tokens = self._count_tokens(section.content)
+        current_tokens = current_tokens - section_token_count + new_tokens
+        logger.debug("Hard truncate: compressed section '%s'", name)
+    return current_tokens
+
+
+def _compress_section_content(self: Any, section: Any) -> None:
+    """Recorta el contenido de una seccion al 50% de su presupuesto.
+
+    Args:
+        self: Instancia de ContextWindowManager.
+        section: ContextSection a comprimir in-place.
+    """
+    keep_tokens = min(50, int(section.max_tokens * 0.5))
+    if getattr(self, '_use_real_tokenizer', False) and self._token_estimator is not None:
+        section.content = self._token_estimator.truncate_to_token_limit(
+            section.content, max(1, keep_tokens)
+        ) + "\n[...]"
+    else:
+        keep_chars = min(200, int(section.max_tokens * CHARS_PER_TOKEN * 0.5))
+        section.content = section.content[:keep_chars] + "\n[...]"
+    section.compressed = True
 
 
 def _apply_observation_masking(text: str, max_tokens: int = 500) -> str:
-    """Observation Masking: reemplaza outputs grandes de herramientas con placeholders.
-
-    Tecnica probada por JetBrains en 500 SWE-bench instances (2026).
-    Supera a la summarizacion por LLM a una fraccion del costo.
-
-    Identifica bloques de tool output por patrones (Tool:, >, Result:,
-    Output:, Response:, Data:) y reemplaza el contenido interno extenso
-    con placeholders [tool_output:{name}:{id}], preservando:
-    - Metadata (Status:, Duration:, Time:, Error:, Exit:)
-    - Primeras 3 lineas de contenido
-    - Lineas de cabecera del tool
+    """Observation Masking: reemplaza outputs grandes de herramientas por placeholders.
 
     Args:
         text: Texto a procesar.
-        max_tokens: Si el texto tiene menos tokens estimados que esto,
-                    se devuelve intacto (evita masking innecesario).
+        max_tokens: Si el texto tiene menos tokens estimados, se devuelve intacto.
 
     Returns:
         Texto con observation masking aplicado.
     """
-    char_limit = int(max_tokens * CHARS_PER_TOKEN)
-    if len(text) <= char_limit:
+    if len(text) <= int(max_tokens * CHARS_PER_TOKEN):
         return text
-
-    tool_starter = re.compile(
-        r'^\s*(?:Tool[:>\s]|>|Result[:>\s]|Output[:>\s]|Response[:>\s]|Data[:>\s])'
-    )
-    inner_tool_starter = re.compile(
-        r'^\s*(?:Tool[:>\s]|>)'
-    )
-    meta_pattern = re.compile(
-        r'^\s*(Status|Duration|Time|Error|Exit)[:\s]'
-    )
-
+    tool_starter, inner_starter, meta_pattern = _masking_patterns()
     lines = text.split('\n')
     result: list[str] = []
     i = 0
     block_counter = 0
-
     while i < len(lines):
-        line = lines[i]
-        if tool_starter.match(line.strip()):
-            tool_name = 'tool'
-            stripped = line.strip().lower()
-            for prefix in ('tool', 'result', 'output', 'response', 'data'):
-                if stripped.startswith(prefix):
-                    tool_name = prefix
-                    break
-
-            result.append(line)
+        if not tool_starter.match(lines[i].strip()):
+            result.append(lines[i])
             i += 1
-
-            meta_buf: list[str] = []
-            content_buf: list[str] = []
-
-            while i < len(lines):
-                if inner_tool_starter.match(lines[i].strip()):
-                    break
-                if meta_pattern.match(lines[i].strip()):
-                    meta_buf.append(lines[i])
-                elif lines[i].strip():
-                    content_buf.append(lines[i])
-                i += 1
-
-            result.extend(meta_buf)
-            result.extend(content_buf[:3])
-            if len(content_buf) > 3:
-                result.append(f'[tool_output:{tool_name}:{block_counter}]')
-                block_counter += 1
-        else:
-            result.append(line)
-            i += 1
-
+            continue
+        i, block_counter = _append_masked_block(
+            lines, i, result, block_counter, inner_starter, meta_pattern,
+        )
     return '\n'.join(result)
+
+
+def _append_masked_block(
+    lines: list[str], start: int, result: list[str], block_counter: int,
+    inner_starter: re.Pattern[str], meta_pattern: re.Pattern[str],
+) -> tuple[int, int]:
+    """Agrega a ``result`` un bloque de tool output enmascarado.
+
+    Args:
+        lines: Lineas del texto completo.
+        start: Indice de la linea de cabecera.
+        result: Lista de salida acumulada.
+        block_counter: Contador de bloques enmascarados.
+        inner_starter: Patron de inicio de otro bloque.
+        meta_pattern: Patron de lineas de metadata.
+
+    Returns:
+        Tupla (siguiente_indice, contador_actualizado).
+    """
+    tool_name = _tool_name_from_line(lines[start])
+    result.append(lines[start])
+    meta_buf, content_buf, i = _collect_tool_block(
+        lines, start + 1, inner_starter, meta_pattern,
+    )
+    result.extend(meta_buf)
+    result.extend(content_buf[:3])
+    if len(content_buf) > 3:
+        result.append(f'[tool_output:{tool_name}:{block_counter}]')
+        block_counter += 1
+    return i, block_counter
+
+
+def _masking_patterns() -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+    """Compila los patrones de deteccion de bloques de tool output.
+
+    Returns:
+        Tupla (starter, inner_starter, meta_pattern) compilados.
+    """
+    tool_starter = re.compile(
+        r'^\s*(?:Tool[:>\s]|>|Result[:>\s]|Output[:>\s]|Response[:>\s]|Data[:>\s])'
+    )
+    inner_tool_starter = re.compile(r'^\s*(?:Tool[:>\s]|>)')
+    meta_pattern = re.compile(r'^\s*(Status|Duration|Time|Error|Exit)[:\s]')
+    return tool_starter, inner_tool_starter, meta_pattern
+
+
+def _tool_name_from_line(line: str) -> str:
+    """Detecta el nombre del tool desde la linea de cabecera.
+
+    Args:
+        line: Linea de cabecera del bloque.
+
+    Returns:
+        Prefijo detectado o ``tool`` por defecto.
+    """
+    stripped = line.strip().lower()
+    for prefix in ('tool', 'result', 'output', 'response', 'data'):
+        if stripped.startswith(prefix):
+            return prefix
+    return 'tool'
+
+
+def _collect_tool_block(
+    lines: list[str],
+    start: int,
+    inner_starter: re.Pattern[str],
+    meta_pattern: re.Pattern[str],
+) -> tuple[list[str], list[str], int]:
+    """Recolecta metadata y contenido de un bloque de tool output.
+
+    Args:
+        lines: Lineas del texto completo.
+        start: Indice de la primera linea tras la cabecera.
+        inner_starter: Patron de inicio de otro bloque.
+        meta_pattern: Patron de lineas de metadata.
+
+    Returns:
+        Tupla (meta_buf, content_buf, siguiente_indice).
+    """
+    meta_buf: list[str] = []
+    content_buf: list[str] = []
+    i = start
+    while i < len(lines):
+        if inner_starter.match(lines[i].strip()):
+            break
+        if meta_pattern.match(lines[i].strip()):
+            meta_buf.append(lines[i])
+        elif lines[i].strip():
+            content_buf.append(lines[i])
+        i += 1
+    return meta_buf, content_buf, i
 
 
 def aggressive_compress(text: str) -> str:

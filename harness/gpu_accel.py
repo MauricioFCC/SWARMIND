@@ -139,23 +139,43 @@ def get_device_info() -> dict[str, Any]:
     except ImportError:
         # GPU opcional: `pip install ".[gpu]"`. Sin torch se reporta el estado
         # degradado en vez de romper health-checks/diagnosticos.
-        return {
-            "available": False,
-            "device": "cpu",
-            "device_name": "CPU (torch no instalado)",
-            "memory_gb": 0.0,
-            "torch_version": None,
-        }
+        return _missing_torch_info()
+    return _build_device_info(_torch)
 
+
+def _missing_torch_info() -> dict[str, Any]:
+    """Estado degradado del dispositivo cuando ``torch`` no esta instalado.
+
+    Returns:
+        Dict con disponibilidad en CPU y ``torch_version`` en ``None``.
+    """
+    return {
+        "available": False,
+        "device": "cpu",
+        "device_name": "CPU (torch no instalado)",
+        "memory_gb": 0.0,
+        "torch_version": None,
+    }
+
+
+def _build_device_info(torch_mod: Any) -> dict[str, Any]:
+    """Construye la informacion del dispositivo con ``torch`` disponible.
+
+    Args:
+        torch_mod: Modulo ``torch`` importado.
+
+    Returns:
+        Dict con estado, dispositivo, memoria y versiones detectadas.
+    """
     info: dict[str, Any] = {
         "available": HAVE_CUDA,
         "device": DEVICE,
         "device_name": DEVICE_NAME,
         "memory_gb": GPU_MEMORY_GB,
-        "torch_version": _torch.__version__,
+        "torch_version": torch_mod.__version__,
     }
     if HAVE_CUDA:
-        info["cuda_version"] = _torch.version.cuda
+        info["cuda_version"] = torch_mod.version.cuda
     return info
 
 

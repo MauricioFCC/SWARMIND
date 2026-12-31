@@ -85,36 +85,45 @@ def _scan_http_urls(lines: list[str], filepath: str) -> list[SecurityFinding]:
     return findings
 
 
-def security_scan(directory: str = ".", changed_files: list[str] | None = None) -> list[SecurityFinding]:
-    """Phase 2: Security review.
-
-    If ``changed_files`` is provided, only scans those files (git-diff scope).
-    Returns list of security findings ordered by severity.
-    """
-    config = _load_config()
-    secret_patterns = config.get("security", {}).get("secret_patterns", [])
-    exclude = config.get("bug_hunting", {}).get("exclude_patterns", [])
-    abs_dir = str(PROJECT_ROOT if directory == "." else Path(PROJECT_ROOT) / directory)
-
+def _select_security_files(
+    directory: str, changed_files: list[str] | None, exclude: list[str]
+) -> list[str]:
+    """Resuelve la lista de archivos python a inspeccionar por seguridad."""
     if changed_files is not None:
-        all_files = []
+        all_files: list[str] = []
         for rel_f in changed_files:
             abs_f = str(Path(PROJECT_ROOT) / rel_f)
             if Path(abs_f).is_file() and _is_python_file(abs_f) and not _should_exclude(abs_f, exclude):
                 all_files.append(abs_f)
-    else:
-        all_files = _walk_py_files(abs_dir, exclude)
+        return all_files
+    abs_dir = str(PROJECT_ROOT if directory == "." else Path(PROJECT_ROOT) / directory)
+    return _walk_py_files(abs_dir, exclude)
 
+
+def _scan_file_security(
+    filepath: str, secret_patterns: list[str]
+) -> list[SecurityFinding]:
+    """Ejecuta los escaneres de seguridad sobre un archivo."""
+    lines, _total = _read_file_lines(filepath)
+    if not lines:
+        return []
+    rel_path = _rel_project(filepath)
+    findings: list[SecurityFinding] = []
+    findings.extend(_scan_secret_patterns(lines, rel_path, secret_patterns))
+    findings.extend(_scan_dangerous_functions(lines, rel_path))
+    findings.extend(_scan_http_urls(lines, rel_path))
+    return findings
+
+
+def security_scan(directory: str = ".", changed_files: list[str] | None = None) -> list[SecurityFinding]:
+    """Phase 2: Security review."""
+    config = _load_config()
+    secret_patterns = config.get("security", {}).get("secret_patterns", [])
+    exclude = config.get("bug_hunting", {}).get("exclude_patterns", [])
+    all_files = _select_security_files(directory, changed_files, exclude)
     findings: list[SecurityFinding] = []
     for filepath in all_files:
-        lines, _total = _read_file_lines(filepath)
-        if not lines:
-            continue
-        rel_path = _rel_project(filepath)
-        findings.extend(_scan_secret_patterns(lines, rel_path, secret_patterns))
-        findings.extend(_scan_dangerous_functions(lines, rel_path))
-        findings.extend(_scan_http_urls(lines, rel_path))
-
+        findings.extend(_scan_file_security(filepath, secret_patterns))
     severity_order = {"critical": 0, "major": 1, "minor": 2}
     findings.sort(key=lambda f: severity_order.get(f.severity, 99))
     return findings

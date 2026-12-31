@@ -49,12 +49,7 @@ def should_fanout(baseline_success: float, force: bool = False) -> FanoutDecisio
     Raises:
         ValueError: Si baseline_success no esta en [0, 1] (WHAT+WHY+WHERE).
     """
-    if not (0.0 <= baseline_success <= 1.0):
-        raise ValueError(
-            f"WHAT: baseline_success invalido: {baseline_success}. "
-            "WHY: es un success rate, debe estar en [0, 1]. "
-            "WHERE: should_fanout"
-        )
+    _validate_success_rate(baseline_success)
     if force or baseline_success < SINGLE_AGENT_THRESHOLD:
         if baseline_success >= SINGLE_AGENT_THRESHOLD:
             logger.info("fanout_gate: force=True vence al baseline fuerte")
@@ -66,3 +61,20 @@ def should_fanout(baseline_success: float, force: bool = False) -> FanoutDecisio
         FANOUT_NOISE_AMPLIFICATION,
     )
     return FanoutDecision.SINGLE
+
+
+def _validate_success_rate(baseline_success: float) -> None:
+    """Valida que baseline_success este en [0, 1].
+
+    Args:
+        baseline_success: Success rate del probe single-agent.
+
+    Raises:
+        ValueError: Si no esta en [0, 1] (WHAT+WHY+WHERE).
+    """
+    if not (0.0 <= baseline_success <= 1.0):
+        raise ValueError(
+            f"WHAT: baseline_success invalido: {baseline_success}. "
+            "WHY: es un success rate, debe estar en [0, 1]. "
+            "WHERE: should_fanout"
+        )

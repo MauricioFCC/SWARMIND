@@ -1,6 +1,11 @@
 # Spec — Optimizacion de Recursividad (Harness2 + Reflexion + DSPy)
 
-> Estado: proposed — Dueño: harness/evolve_loop — Frontera: 2026-10.
+> Estado: parcial implementado (2026-12-23) — Dueño: harness/evolve_loop.
+> Implementado: `bounded_recursion.py` (max_depth/max_tokens/timeout/early-stop)
+> y `reflection_memory.py` (RuscaDB), con tests PBT de limites y convergencia en
+> `harness/tests/test_bounded_recursion.py` y `test_recursive_harness.py`.
+> No aplicado: compilador declarativo DSPy (`dspy_compiler.py`) y snapshots MVCC
+> por recursion; quedan como trabajo futuro.
 > Referencias: Harness² (Google Research), Reflexion (Shinn et al. 2023, arXiv:2303.11366),
 > DSPy (Khattab et al. 2023, arXiv:2310.03714), ASI-Evolve.
 
@@ -50,10 +55,11 @@ pipelines (DSPy-style) para optimizar prompts sin hard-coding.
 
 ## 5. Outcome medible
 
-- Recursion depth <= max_depth en todos los casos.
-- Early-stopping reduce tokens en >= 30% vs recursion fija.
+- Recursion depth <= max_depth en todos los casos (PBT `test_pbt_limites_de_recursion`).
+- Early-stopping converge en <= patience+1 iteraciones (PBT `test_pbt_early_stop_convergente`).
 - Reflexiones persisten y se recuperan entre sesiones.
-- Tests: `test_bounded_recursion.py`, `test_reflection_memory.py`.
+- Tests: `test_bounded_recursion.py` (unit + PBT), `test_recursive_harness.py`,
+  `test_reflection_memory.py`.
 
 ## 6. Esfuerzo estimado
 

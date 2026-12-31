@@ -90,32 +90,27 @@ class BudgetManager:
         )
 
     def register_agent(
-        self,
-        agent_id: str,
-        budget: int | None = None,
-        priority: int = PRIORITY_NORMAL,
-        session_id: str | None = None,
+        self, agent_id: str, budget: int | None = None,
+        priority: int = PRIORITY_NORMAL, session_id: str | None = None,
     ) -> TokenBudget:
-        """Register an agent with its token budget."""
+        """Registra un agente con su presupuesto de tokens.
+
+        Args:
+            agent_id: Identificador del agente.
+            budget: Presupuesto explicito opcional.
+            priority: Prioridad del agente.
+            session_id: Sesion padre opcional.
+        Returns:
+            TokenBudget registrado o existente.
+        """
         with self._lock:
             if agent_id in self._agent_budgets:
                 logger.debug("BudgetManager: agent '%s' already registered", agent_id)
                 return self._agent_budgets[agent_id]
-
-            # Presupuesto por rol desde el SSOT token_budgets.yaml (ADR-0040 H6):
-            # si el rol esta declarado, se aplica su budget (ej. guardian 2048);
-            # si el YAML no existe o el rol no esta, se usa el default historico.
-            if budget:
-                total_budget = budget
-            else:
-                role_budget = _token_budget.get_token_budget_manager().get_role_budget(agent_id)
-                total_budget = role_budget if role_budget is not None else self._default_agent_budget
-
+            total_budget = self._resolve_total_budget(agent_id, budget)
             agent_budget = TokenBudget(
-                agent_id=agent_id,
-                total_budget=total_budget,
-                priority=priority,
-                min_reserve=self._min_reserve,
+                agent_id=agent_id, total_budget=total_budget,
+                priority=priority, min_reserve=self._min_reserve,
                 parent_session=session_id,
             )
             self._agent_budgets[agent_id] = agent_budget
@@ -124,6 +119,21 @@ class BudgetManager:
                 agent_id, agent_budget.total_budget, priority,
             )
             return agent_budget
+
+    def _resolve_total_budget(self, agent_id: str, budget: int | None) -> int:
+        """Resuelve el presupuesto total del agente desde SSOT o default.
+
+        Args:
+            agent_id: Identificador del agente.
+            budget: Presupuesto explicito opcional.
+
+        Returns:
+            Presupuesto total en tokens.
+        """
+        if budget:
+            return budget
+        role_budget = _token_budget.get_token_budget_manager().get_role_budget(agent_id)
+        return role_budget if role_budget is not None else self._default_agent_budget
 
     def get_budget(self, agent_id: str) -> TokenBudget | None:
         """Get an agent's budget."""
@@ -142,53 +152,76 @@ class BudgetManager:
         return self.register_agent(agent_id, budget, priority)
 
     def redistribute_idle(self) -> dict[str, int]:
-        """
-        Redistribute unused budget from idle/completed agents to active ones.
-        Idle = confidence >= HIGH or can_spend == False.
-        Returns {agent_id: tokens_received}.
+        """Redistribuye presupuesto ocioso de agentes inactivos a activos.
+
+        Idle = confidence >= HIGH o can_spend == False.
+
+        Returns:
+            Dict {agent_id: tokens_received}.
         """
         with self._lock:
-            # Find donors (idle agents with remaining budget)
-            donors: list[tuple[str, int, int]] = []  # (agent_id, remaining, priority)
-            recipients: list[tuple[str, TokenBudget, int]] = []  # (agent_id, budget, priority)
-
-            for agent_id, budget in self._agent_budgets.items():
-                if not budget.can_spend and budget.total_remaining > self._min_reserve:
-                    donors.append((agent_id, budget.total_remaining - self._min_reserve, budget.priority))
-                elif budget.can_spend:
-                    recipients.append((agent_id, budget, budget.priority))
-
+            donors, recipients = self._collect_transfer_parties()
             if not donors or not recipients:
                 return {}
-
-            # Sort donors by priority ascending (give from least important)
             donors.sort(key=lambda x: x[2])
-            # Sort recipients by priority descending (give to most important)
             recipients.sort(key=lambda x: x[2], reverse=True)
-
             total_redistributed: dict[str, int] = {}
             for donor_id, donor_remaining, _ in donors:
-                if donor_remaining <= 0:
-                    continue
-                for recipient_id, recipient_budget, _ in recipients:
-                    if donor_remaining <= 0:
-                        break
-                    # Give to recipient
-                    give = min(donor_remaining, self._default_agent_budget // 4)
-                    recipient_budget.total_budget += give
-                    # Credit to general pool
-                    for pool in recipient_budget.pools.values():
-                        pool.allocated += int(give * pool.allocated / max(recipient_budget.total_budget - give, 1))
-
-                    total_redistributed[recipient_id] = total_redistributed.get(recipient_id, 0) + give
-                    donor_remaining -= give
-
-                    logger.debug(
-                        "BudgetManager: redistributed %d from '%s' to '%s'",
-                        give, donor_id, recipient_id,
+                if donor_remaining > 0:
+                    self._transfer_donor(
+                        donor_id, donor_remaining, recipients, total_redistributed,
                     )
-
             return total_redistributed
+
+    def _collect_transfer_parties(
+        self,
+    ) -> tuple[list[tuple[str, int, int]], list[tuple[str, TokenBudget, int]]]:
+        """Clasifica agentes en donantes ociosos y receptores activos.
+
+        Returns:
+            Tupla (donantes, receptores) con (agent_id, monto/budget, priority).
+        """
+        donors: list[tuple[str, int, int]] = []
+        recipients: list[tuple[str, TokenBudget, int]] = []
+        for agent_id, budget in self._agent_budgets.items():
+            if not budget.can_spend and budget.total_remaining > self._min_reserve:
+                donors.append((
+                    agent_id, budget.total_remaining - self._min_reserve, budget.priority,
+                ))
+            elif budget.can_spend:
+                recipients.append((agent_id, budget, budget.priority))
+        return donors, recipients
+
+    def _transfer_donor(
+        self, donor_id: str, donor_remaining: int,
+        recipients: list[tuple[str, TokenBudget, int]],
+        total_redistributed: dict[str, int],
+    ) -> None:
+        """Transfiere presupuesto de un donante a los receptores ordenados.
+
+        Args:
+            donor_id: Agente donante.
+            donor_remaining: Tokens disponibles a donar.
+            recipients: Receptores ordenados por prioridad.
+            total_redistributed: Acumulador {agente: tokens recibidos}.
+        """
+        for recipient_id, recipient_budget, _ in recipients:
+            if donor_remaining <= 0:
+                break
+            give = min(donor_remaining, self._default_agent_budget // 4)
+            recipient_budget.total_budget += give
+            for pool in recipient_budget.pools.values():
+                pool.allocated += int(
+                    give * pool.allocated / max(recipient_budget.total_budget - give, 1)
+                )
+            total_redistributed[recipient_id] = (
+                total_redistributed.get(recipient_id, 0) + give
+            )
+            donor_remaining -= give
+            logger.debug(
+                "BudgetManager: redistributed %d from '%s' to '%s'",
+                give, donor_id, recipient_id,
+            )
 
     def session_snapshot(self, session_id: str) -> dict[str, Any]:
         """Get budget snapshot for all agents in a session."""

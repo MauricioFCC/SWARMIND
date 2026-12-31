@@ -105,7 +105,11 @@ class SwarmMode:
         """
         if tasks is None:
             raise ValueError("tasks no puede ser None")
+        results = self._collect_results(tasks)
+        return sorted(results, key=lambda r: r.task.priority, reverse=True)
 
+    def _collect_results(self, tasks: list[SwarmTask]) -> list[SwarmResult]:
+        """Ejecuta las tareas en pool y recolecta resultados tolerando fallos."""
         results: list[SwarmResult] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             futures = {
@@ -131,7 +135,7 @@ class SwarmMode:
                             error=str(exc),
                         )
                     )
-        return sorted(results, key=lambda r: r.task.priority, reverse=True)
+        return results
 
     def _execute(self, task: SwarmTask) -> SwarmResult:
         """Ejecuta una tarea individual y mide su tiempo.
@@ -145,34 +149,44 @@ class SwarmMode:
         start = time.time()
         try:
             output = self._dispatch(task.agent, task.description)
-            elapsed = time.time() - start
-            logger.info(
-                "WHAT=SwarmExecute | "
-                f"WHY=Tarea completada para agent={task.agent} | "
-                f"WHERE=SwarmMode._execute | time={elapsed:.3f}s | "
-                f"success=True"
-            )
-            return SwarmResult(
-                task=task,
-                success=True,
-                output=str(output),
-                time_seconds=elapsed,
-            )
+            return self._success_result(task, output, time.time() - start)
         except Exception as e:  # noqa: BLE001
-            elapsed = time.time() - start
-            logger.error(
-                "WHAT=SwarmExecute | "
-                f"WHY=Tarea fallida para agent={task.agent} | "
-                f"WHERE=SwarmMode._execute | time={elapsed:.3f}s | "
-                f"error={e}"
-            )
-            return SwarmResult(
-                task=task,
-                success=False,
-                output="",
-                time_seconds=elapsed,
-                error=str(e),
-            )
+            return self._failure_result(task, e, time.time() - start)
+
+    def _success_result(
+        self, task: SwarmTask, output: object, elapsed: float,
+    ) -> SwarmResult:
+        """Registra y construye el SwarmResult de una ejecucion exitosa."""
+        logger.info(
+            "WHAT=SwarmExecute | "
+            f"WHY=Tarea completada para agent={task.agent} | "
+            f"WHERE=SwarmMode._execute | time={elapsed:.3f}s | "
+            f"success=True"
+        )
+        return SwarmResult(
+            task=task,
+            success=True,
+            output=str(output),
+            time_seconds=elapsed,
+        )
+
+    def _failure_result(
+        self, task: SwarmTask, error: Exception, elapsed: float,
+    ) -> SwarmResult:
+        """Registra y construye el SwarmResult de una ejecucion fallida."""
+        logger.error(
+            "WHAT=SwarmExecute | "
+            f"WHY=Tarea fallida para agent={task.agent} | "
+            f"WHERE=SwarmMode._execute | time={elapsed:.3f}s | "
+            f"error={error}"
+        )
+        return SwarmResult(
+            task=task,
+            success=False,
+            output="",
+            time_seconds=elapsed,
+            error=str(error),
+        )
 
     def consolidate(self, results: list[SwarmResult]) -> str:
         """Consolida los resultados del swarm en un reporte legible.
@@ -198,13 +212,18 @@ class SwarmMode:
         lines.append(f"Exitosos: {len(successes)}/{len(results)}")
 
         if failures:
-            lines.append(f"Fallos: {len(failures)}")
-            for f in failures:
-                agent = f.task.agent
-                error = f.error or "unknown"
-                lines.append(f"- {agent}: {error}")
+            lines.extend(self._failure_lines(failures))
 
         return "\n".join(lines)
+
+    def _failure_lines(self, failures: list[SwarmResult]) -> list[str]:
+        """Formatea las lineas de fallos con agente y error."""
+        lines = [f"Fallos: {len(failures)}"]
+        for f in failures:
+            agent = f.task.agent
+            error = f.error or "unknown"
+            lines.append(f"- {agent}: {error}")
+        return lines
 
     def _mock_dispatch(self, agent: str, task: str) -> str:
         """Dispatch mock para pruebas sin integracion real.

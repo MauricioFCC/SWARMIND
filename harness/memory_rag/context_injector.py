@@ -19,6 +19,8 @@ Uso:
 
 from __future__ import annotations
 
+import ast
+
 # ---------------------------------------------------------------------------
 # Codificacion ultra-compacta de estandares (<100 chars cada uno)
 # ---------------------------------------------------------------------------
@@ -162,26 +164,38 @@ class ContextInjector:
             Lista de strings con funciones/clases que faltan docstring.
             Vacia si todo cumple.
         """
-        import ast
         missing: list[str] = []
         try:
             tree = ast.parse(code)
             for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    # Saltar métodos privados (_foo) y dunder (__foo__)
-                    if node.name.startswith("_"):
-                        continue
-                    doc = ast.get_docstring(node)
-                    if not doc:
-                        missing.append(f"[SIN DOCSTRING] {node.name} en {file_path}")
-                    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        # Solo verificar Args/Returns en funciones, no en clases
-                        doc_lower = doc.lower()
-                        has_args = "args:" in doc_lower
-                        has_returns = "returns:" in doc_lower
-                        if not has_args and not has_returns:
-                            missing.append(f"[DOCSTRING INCOMPLETO] {node.name} en {file_path} - falta Args/Returns")
+                message = _docstring_issue(node, file_path)
+                if message is not None:
+                    missing.append(message)
             return missing
         except SyntaxError:
             return [f"  [SyntaxError] No se pudo parsear {file_path}"]
+
+
+def _docstring_issue(node: ast.AST, file_path: str) -> str | None:
+    """Revisa un nodo AST y devuelve el problema de docstring o None.
+
+    Args:
+        node: Nodo del arbol AST a validar.
+        file_path: Archivo de origen para el mensaje.
+
+    Returns:
+        Mensaje de error legible o None si el nodo cumple.
+    """
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return None
+    if node.name.startswith("_"):
+        return None
+    doc = ast.get_docstring(node)
+    if not doc:
+        return f"[SIN DOCSTRING] {node.name} en {file_path}"
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        doc_lower = doc.lower()
+        if "args:" not in doc_lower and "returns:" not in doc_lower:
+            return f"[DOCSTRING INCOMPLETO] {node.name} en {file_path} - falta Args/Returns"
+    return None
 

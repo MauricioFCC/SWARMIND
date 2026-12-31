@@ -15,6 +15,7 @@ Determinista: misma entrada -> misma decisión (temperature=0, sin random).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 # Tipos de tarea que un SLM resuelve con alta fiabilidad (95-99%):
 # formato JSON, extracción, clasificación, validación de schema, resúmenes.
@@ -145,17 +146,24 @@ class SlmRouter:
         if route == "slm" and self._slm_backend is None:
             route = "frontier"
         if route == "slm":
-            self._stats.slm_requests += 1
-            slm_out = self._call(self._slm_backend, payload, "SLM")
-            confidence = float(slm_out.get("confidence", 0.0))
-            if confidence >= self._confidence_threshold:
-                return {"route": "slm", "escalated": False, "result": slm_out}
-            # Escalación por confianza: re-ejecutar en frontier.
-            self._stats.escalations += 1
-            self._stats.frontier_requests += 1
-            frontier_out = self._call(self._frontier_backend, payload, "FRONTIER")
-            return {"route": "frontier", "escalated": True, "result": frontier_out}
+            return self._execute_slm(payload)
+        return self._execute_frontier(payload)
 
+    def _execute_slm(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Ejecuta en SLM y escala a frontier si la confianza es baja."""
+        self._stats.slm_requests += 1
+        slm_out = self._call(self._slm_backend, payload, "SLM")
+        confidence = float(slm_out.get("confidence", 0.0))
+        if confidence >= self._confidence_threshold:
+            return {"route": "slm", "escalated": False, "result": slm_out}
+        # Escalación por confianza: re-ejecutar en frontier.
+        self._stats.escalations += 1
+        self._stats.frontier_requests += 1
+        frontier_out = self._call(self._frontier_backend, payload, "FRONTIER")
+        return {"route": "frontier", "escalated": True, "result": frontier_out}
+
+    def _execute_frontier(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Ejecuta la ruta frontier y retorna el resultado sin escalacion."""
         self._stats.frontier_requests += 1
         frontier_out = self._call(self._frontier_backend, payload, "FRONTIER")
         return {"route": "frontier", "escalated": False, "result": frontier_out}

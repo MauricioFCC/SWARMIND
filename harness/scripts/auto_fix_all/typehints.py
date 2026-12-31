@@ -21,93 +21,59 @@ def _should_skip_type_hint(node_name: str) -> bool:
     return node_name.startswith("__") and node_name.endswith("__")
 
 
-def _fix_missing_type_hints(content: str, filepath: str) -> tuple[str, int]:
-    """Add -> None to functions without return type hints.
+def _has_return_value(node: ast.AST) -> bool:
+    """Indica si la funcion contiene algun return con valor."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Return) and child.value is not None:
+            return True
+    return False
 
-    We can only safely add -> None when we detect no return value.
-    We add -> Any when we cannot determine the return type.
-    """
+
+def _type_fix_for_node(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, lines: list[str]
+) -> tuple[int, str, str] | None:
+    """Calcula el reemplazo de firma si falta el tipo de retorno."""
+    if _should_skip_type_hint(node.name) or node.returns is not None:
+        return None
+    suffix = " -> Any" if _has_return_value(node) else " -> None"
+    lineno = node.lineno
+    if lineno is None:
+        return None
+    idx = lineno - 1
+    if idx < 0 or idx >= len(lines):
+        return None
+    line = lines[idx]
+    if not re.match(r'^(\s*async\s+)?def\s+\w+\s*\(', line):
+        return None
+    if "):" not in line or "->" in line:
+        return None
+    new_line = line.replace("):", f"){suffix}:", 1)
+    if line == new_line:
+        return None
+    return idx, line, new_line
+
+
+def _fix_missing_type_hints(content: str, filepath: str) -> tuple[str, int]:
+    """Add -> None or -> Any to functions without return type hints."""
     try:
         tree = ast.parse(content)
     except SyntaxError:
         return content, 0
-
-    # Collect line numbers and fix info
-    fixes: list[tuple[int, str]] = []  # (line_number, original_suffix, replacement_suffix)
-    replacements = 0
-
+    lines = content.split("\n")
+    fixes: list[tuple[int, str, str]] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if _should_skip_type_hint(node.name):
-            continue
-
-        # Check if function already has return annotation
-        if node.returns is not None:
-            continue
-
-        # Check if function actually returns something
-        has_return_value = False
-        for child in ast.walk(node):
-            if isinstance(child, ast.Return) and child.value is not None:
-                has_return_value = True
-                break
-
-        if has_return_value:
-            # We can't determine the type -> add -> Any
-            suffix = " -> Any"
-            # need to ensure 'Any' is imported
-        else:
-            suffix = " -> None"
-
-        # Find the function definition line in source
-        lineno = node.lineno
-        if lineno is None:
-            continue
-
-        # Try to find the exact line in the source
-        lines = content.split("\n")
-        idx = lineno - 1
-        if idx < 0 or idx >= len(lines):
-            continue
-
-        line = lines[idx]
-        # Match the function definition and find where to insert
-        # Pattern: "def func_name(params):" or "def func_name(params) -> type:"
-        # We need to add after closing paren and before ":"
-        match = re.match(r'^(\s*async\s+)?def\s+\w+\s*\(', line)
-        if not match:
-            # The function def might span multiple lines
-            # Look for the closing paren
-            continue
-
-        # Find the last '):' or ':' and add annotation before it
-        if "):" in line and "->" not in line:
-            new_line = line.replace("):", f"){suffix}:", 1)
-            if line != new_line:
-                fixes.append((idx, line, new_line))
-                replacements += 1
-        elif line.strip().endswith(":"):
-            # Async: "async def func():" or multi-line
-            # Try simpler approach: replace def line
-            new_line = line.rstrip()
-            if new_line.endswith(":") and not new_line.rstrip().endswith("):"):
-                # Find the closing paren position
-                pass  # Complex case, skip
-
-    # Apply fixes
-    lines = content.split("\n")
+        fix = _type_fix_for_node(node, lines)
+        if fix is not None:
+            fixes.append(fix)
     for idx, original, new_line in sorted(fixes, key=lambda x: -x[0]):
         if lines[idx] == original:
             lines[idx] = new_line
-
     new_content = "\n".join(lines)
-
-    # Ensure Any is imported if needed
-    if replacements > 0:
+    if fixes:
         new_content = _ensure_typing_import(new_content, need_any=True)
-
-    return new_content, replacements
+    return new_content, len(fixes)
 
 
 def _ensure_typing_import(content: str, need_any: bool = True) -> str:

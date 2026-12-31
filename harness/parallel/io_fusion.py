@@ -93,21 +93,21 @@ class BatchAccumulator[T]:
         self._max_batch_size: int = max(max_batch_size, 1)
         self._max_latency_ms: int = max(max_latency_ms, 1)
         self._name: str = name
+        self._init_runtime()
+        logger.debug(
+            "[BatchAccumulator/%s] Iniciado: batch=%d, latency=%dms",
+            self._name, self._max_batch_size, self._max_latency_ms,
+        )
 
+    def _init_runtime(self) -> None:
+        """Inicializa buffer, lock, estadisticas y estado del acumulador."""
         self._buffer: list[T] = []
         self._lock: threading.RLock = threading.RLock()
         self._last_flush: float = time.perf_counter()
         self._closed: bool = False
         self._stats: BatchStats = BatchStats()
-
-        # Timer para flush por tiempo
         self._timer: threading.Timer | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
-
-        logger.debug(
-            "[BatchAccumulator/%s] Iniciado: batch=%d, latency=%dms",
-            self._name, self._max_batch_size, self._max_latency_ms,
-        )
 
     async def add(self, item: T) -> bool:
         """Agrega un item al buffer. Dispara flush si se alcanza el limite.
@@ -122,26 +122,33 @@ class BatchAccumulator[T]:
             logger.warning("[BatchAccumulator/%s] Cerrado, descartando item", self._name)
             return False
 
+        should_flush = self._buffer_item(item)
+        if should_flush is None:
+            return False
+        if should_flush:
+            await self._flush()
+        return True
+
+    def _buffer_item(self, item: T) -> bool | None:
+        """Agrega un item al buffer aplicando backpressure.
+
+        Args:
+            item: Item a agregar.
+
+        Returns:
+            True si debe hacerse flush, False si no, None si fue descartado.
+        """
         with self._lock:
-            # Backpressure: si el buffer excede 2x max, descartar
             if len(self._buffer) >= self._max_batch_size * 2:
                 self._stats.dropped_items += 1
                 logger.warning(
                     "[BatchAccumulator/%s] Backpressure: %d items en buffer",
                     self._name, len(self._buffer),
                 )
-                return False
-
+                return None
             self._buffer.append(item)
             self._stats.total_items += 1
-
-            # Si alcanzamos max_batch_size, senyalizar flush fuera del lock
-            should_flush: bool = len(self._buffer) >= self._max_batch_size
-
-        if should_flush:
-            await self._flush()
-
-        return True
+            return len(self._buffer) >= self._max_batch_size
 
     async def _flush(self) -> int:
         """Descarga el buffer actual ejecutando flush_fn.
@@ -149,40 +156,19 @@ class BatchAccumulator[T]:
         Returns:
             Numero de items descargados.
         """
-        batch: list[T] = []
-        with self._lock:
-            if not self._buffer:
-                return 0
-            batch = list(self._buffer)
-            self._buffer.clear()
-            self._last_flush = time.perf_counter()
-
+        batch = self._take_batch()
         if not batch:
             return 0
-
         start: float = time.perf_counter()
         try:
-            if inspect.iscoroutinefunction(self._flush_fn):
-                await self._flush_fn(batch)
-            else:
-                self._flush_fn(batch)
+            await self._invoke_flush(batch)
             elapsed_ms: float = (time.perf_counter() - start) * 1000
-
-            with self._lock:
-                self._stats.total_batches += 1
-                self._stats.total_latency_ms += elapsed_ms
-                n: int = len(batch)
-                self._stats.avg_batch_size = (
-                    (self._stats.avg_batch_size * (self._stats.total_batches - 1) + n)
-                    / self._stats.total_batches
-                )
-
+            self._record_flush(batch, elapsed_ms)
             logger.debug(
                 "[BatchAccumulator/%s] Flush: %d items en %.1fms",
                 self._name, len(batch), elapsed_ms,
             )
             return len(batch)
-
         except Exception as exc:  # noqa: BLE001
             elapsed_ms = (time.perf_counter() - start) * 1000
             logger.error(
@@ -190,6 +176,47 @@ class BatchAccumulator[T]:
                 self._name, len(batch), elapsed_ms, exc,
             )
             return 0
+
+    def _take_batch(self) -> list[T]:
+        """Extrae y vacia el buffer actual bajo lock.
+
+        Returns:
+            Copia de los items pendientes (vacia si no hay).
+        """
+        with self._lock:
+            if not self._buffer:
+                return []
+            batch = list(self._buffer)
+            self._buffer.clear()
+            self._last_flush = time.perf_counter()
+            return batch
+
+    async def _invoke_flush(self, batch: list[T]) -> None:
+        """Invoca flush_fn, esperandola si es coroutine.
+
+        Args:
+            batch: Items a descargar.
+        """
+        if inspect.iscoroutinefunction(self._flush_fn):
+            await self._flush_fn(batch)
+        else:
+            self._flush_fn(batch)
+
+    def _record_flush(self, batch: list[T], elapsed_ms: float) -> None:
+        """Actualiza las estadisticas tras un flush exitoso.
+
+        Args:
+            batch: Items descargados.
+            elapsed_ms: Latencia del flush en milisegundos.
+        """
+        with self._lock:
+            self._stats.total_batches += 1
+            self._stats.total_latency_ms += elapsed_ms
+            n: int = len(batch)
+            self._stats.avg_batch_size = (
+                (self._stats.avg_batch_size * (self._stats.total_batches - 1) + n)
+                / self._stats.total_batches
+            )
 
     async def flush(self) -> int:
         """Forza un flush del buffer actual.

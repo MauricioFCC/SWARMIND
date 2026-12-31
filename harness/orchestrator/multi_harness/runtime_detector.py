@@ -79,58 +79,42 @@ RUNTIME_REGISTRY: list[RuntimeInfo] = [
 ]
 
 
-def detect_runtime(project_root: Path | None = None) -> RuntimeInfo:
-    """Detecta automaticamente el runtime activo.
-
-    El orden de deteccion es:
-    1. Variable de entorno Swarmind_RUNTIME (explicita, override total).
-    2. Variable de entorno especifica de cada runtime.
-    3. Presencia del directorio de configuracion en project_root.
-    4. Variable de entorno de API key del proveedor (fallback heuristico).
-
-    Args:
-        project_root: Raiz del proyecto. Si es None, se usa CWD.
-
-    Returns:
-        RuntimeInfo del runtime detectado. Si no se detecta ninguno,
-        retorna el primero con detected=False (opencode por defecto).
-
-    Example:
-        >>> runtime = detect_runtime()
-        >>> runtime.name
-        'opencode'
-        >>> runtime.detected
-        True
-    """
-    root: Path = project_root or Path.cwd()
-
-    # 1. Override explicito via variable de entorno
+def _explicit_runtime(root: Path) -> RuntimeInfo | None:
+    """Devuelve el runtime forzado por Swarmind_RUNTIME, o None si no aplica."""
     explicit: str | None = os.environ.get("Swarmind_RUNTIME")
-    if explicit:
-        for rt in RUNTIME_REGISTRY:
-            if rt.name == explicit.lower():
-                rt.detected = True
-                _resolve_config_path(rt, root)
-                logger.info("[RuntimeDetector] Override explicito: %s", rt.display_name)
-                return rt
-        logger.warning("[RuntimeDetector] Swarmind_RUNTIME desconocido: %s", explicit)
-
-    # 2-3. Deteccion por env var + directorio de configuracion
+    if not explicit:
+        return None
     for rt in RUNTIME_REGISTRY:
-        # Variable de entorno especifica
+        if rt.name == explicit.lower():
+            rt.detected = True
+            _resolve_config_path(rt, root)
+            logger.info("[RuntimeDetector] Override explicito: %s", rt.display_name)
+            return rt
+    logger.warning("[RuntimeDetector] Swarmind_RUNTIME desconocido: %s", explicit)
+    return None
+
+
+def _api_key_hint(rt: RuntimeInfo) -> bool:
+    """Indica si existe API key del proveedor como pista heuristica."""
+    if rt.name == "claude":
+        return bool(os.environ.get("ANTHROPIC_API_KEY"))
+    if rt.name == "codex":
+        return bool(os.environ.get("OPENAI_API_KEY"))
+    if rt.name == "gemini":
+        return bool(os.environ.get("GOOGLE_API_KEY"))
+    return False
+
+
+def detect_runtime(project_root: Path | None = None) -> RuntimeInfo:
+    """Detecta automaticamente el runtime activo (env, directorio o API key)."""
+    root: Path = project_root or Path.cwd()
+    explicit = _explicit_runtime(root)
+    if explicit is not None:
+        return explicit
+    for rt in RUNTIME_REGISTRY:
         has_env: bool = bool(os.environ.get(rt.env_var))
-        # Directorio de configuracion presente
         has_dir: bool = (root / rt.config_dir).is_dir()
-
-        # API key heuristico para runtimes sin env var explicita
-        api_key_hint: bool = False
-        if rt.name == "claude":
-            api_key_hint = bool(os.environ.get("ANTHROPIC_API_KEY"))
-        elif rt.name == "codex":
-            api_key_hint = bool(os.environ.get("OPENAI_API_KEY"))
-        elif rt.name == "gemini":
-            api_key_hint = bool(os.environ.get("GOOGLE_API_KEY"))
-
+        api_key_hint = _api_key_hint(rt)
         if has_env or has_dir or api_key_hint:
             rt.detected = True
             _resolve_config_path(rt, root)
@@ -139,14 +123,11 @@ def detect_runtime(project_root: Path | None = None) -> RuntimeInfo:
                 rt.display_name, has_env, has_dir, api_key_hint,
             )
             return rt
-
-    # 4. Fallback: OpenCode por defecto (siempre presente si .opencode/ existe)
     opencode_rt = RUNTIME_REGISTRY[-1]  # opencode
     if (root / ".opencode").is_dir():
         opencode_rt.detected = True
         _resolve_config_path(opencode_rt, root)
         logger.info("[RuntimeDetector] Fallback a OpenCode (directorio .opencode/ presente)")
-
     return opencode_rt
 
 

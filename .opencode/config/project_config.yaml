@@ -78,7 +78,7 @@ HARNESS:
     - session_kpis
     - agent_interactions
   agent_count: 26
-  skill_count: 42
+  skill_count: 50
   model_routing: "hybrid (local Ollama + cloud API)"
   hitl_enabled: true
   gateway_modes: ["cli"]

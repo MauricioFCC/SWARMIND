@@ -18,7 +18,7 @@
 #     branch protection. Entonces un "unhealthy" (exit 1) bloquea el merge.
 #
 # Exit codes de `scripts/harness_health.py`:
-#   0 = healthy/degraded (degraded = falla 1 gate, no bloquea por si solo)
+#   0 = healthy/degraded/unknown (unknown = sin datos, no es fallo)
 #   1 = unhealthy (fallan >=2 gates o hay skills daninas)
 #   2 = error de argumentos/entrada
 #
@@ -92,7 +92,7 @@ jobs:
             echo ""
             echo "---"
             echo "exit_code de scripts/harness_health.py: **$health_code** "
-            echo "(0 healthy/degraded; 1 unhealthy). Panel **no-bloqueante**."
+            echo "(0 healthy/degraded/unknown; 1 unhealthy). Panel **no-bloqueante**."
           } >> "$GITHUB_STEP_SUMMARY"
           # Siempre exit 0 a nivel de shell: el veredicto se reporta, no bloquea.
           exit 0

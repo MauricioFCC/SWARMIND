@@ -120,13 +120,23 @@ class AgentCapsule:
         """
         if strategy is None:
             strategy = self._select_strategy(calls)
+        self._validate_execution(strategy, calls)
+        if not calls:
+            return self._empty_result(strategy)
+        # Calcular tokens base (ejecucion secuencial sin fusion)
+        base_tokens = sum(c.expected_tokens for c in calls)
+        result = self._dispatch_strategy(strategy, calls, base_tokens)
+        self._warn_low_quality(result, strategy)
+        return result
 
+    def _validate_execution(
+        self, strategy: FusionStrategy, calls: list[AgentCall]
+    ) -> None:
+        """Valida estrategia y datos de calls con Type/ValueError claros."""
         if not isinstance(strategy, FusionStrategy):
             raise TypeError(
                 f"strategy debe ser miembro de FusionStrategy, recibido {strategy}"
             )
-
-        # Validar calls
         for i, call in enumerate(calls):
             if not isinstance(call, AgentCall):
                 raise TypeError(
@@ -138,28 +148,33 @@ class AgentCapsule:
                     f"agent={call.agent!r}, prompt={call.prompt!r}"
                 )
 
-        if not calls:
-            logger.warning("execute llamado con lista vacia de calls")
-            return CapsuleResult(
-                results={},
-                tokens_saved=0,
-                fusion_strategy=strategy,
-                quality_score=1.0,
-            )
+    @staticmethod
+    def _empty_result(strategy: FusionStrategy) -> CapsuleResult:
+        """Advierte y retorna el resultado vacio para una lista sin calls."""
+        logger.warning("execute llamado con lista vacia de calls")
+        return CapsuleResult(
+            results={},
+            tokens_saved=0,
+            fusion_strategy=strategy,
+            quality_score=1.0,
+        )
 
-        # Calcular tokens base (ejecucion secuencial sin fusion)
-        base_tokens = sum(c.expected_tokens for c in calls)
-
+    def _dispatch_strategy(
+        self, strategy: FusionStrategy, calls: list[AgentCall], base_tokens: int
+    ) -> CapsuleResult:
+        """Ejecuta la estrategia de fusion seleccionada."""
         if strategy == FusionStrategy.COMPOUND:
-            result = self._execute_compound(calls, base_tokens)
-        elif strategy == FusionStrategy.TWO_PHASE:
-            result = self._execute_two_phase(calls, base_tokens)
-        elif strategy == FusionStrategy.SEQUENTIAL:
-            result = self._execute_sequential(calls, base_tokens)
-        else:
-            raise ValueError(f"Estrategia no soportada: {strategy}")
+            return self._execute_compound(calls, base_tokens)
+        if strategy == FusionStrategy.TWO_PHASE:
+            return self._execute_two_phase(calls, base_tokens)
+        if strategy == FusionStrategy.SEQUENTIAL:
+            return self._execute_sequential(calls, base_tokens)
+        raise ValueError(f"Estrategia no soportada: {strategy}")
 
-        # Verificar quality floor
+    def _warn_low_quality(
+        self, result: CapsuleResult, strategy: FusionStrategy
+    ) -> None:
+        """Registra advertencia si la calidad cae bajo el quality_floor."""
         if result.quality_score < self._quality_floor:
             logger.warning(
                 "Calidad %.2f por debajo del umbral %.2f para strategy %s. "
@@ -168,8 +183,6 @@ class AgentCapsule:
                 self._quality_floor,
                 strategy.value,
             )
-
-        return result
 
     def _select_strategy(self, calls: list[AgentCall]) -> FusionStrategy:
         """Seleccion automatica de estrategia segun N calls y prioridades."""
@@ -188,13 +201,7 @@ class AgentCapsule:
         self, calls: list[AgentCall], base_tokens: int
     ) -> CapsuleResult:
         """Fusionar todas las llamadas en un solo prompt compuesto."""
-        # Construir prompt compuesto
-        lines = ["## Tareas Multi-Agente (fusionadas)"]
-        for i, call in enumerate(calls):
-            lines.append(f"\n### Tarea {i+1} ({call.agent}):")
-            lines.append(call.prompt)
-
-        compound = "\n".join(lines)
+        compound = self._build_compound_prompt(calls)
         compound_tokens = max(1, len(compound) // 4)
 
         # Ejecutar con el agente de mayor prioridad
@@ -219,23 +226,53 @@ class AgentCapsule:
             compound_prompt=compound,
         )
 
+    @staticmethod
+    def _build_compound_prompt(calls: list[AgentCall]) -> str:
+        """Construye el prompt compuesto que fusiona todas las llamadas."""
+        lines = ["## Tareas Multi-Agente (fusionadas)"]
+        for i, call in enumerate(calls):
+            lines.extend([
+                f"\n### Tarea {i+1} ({call.agent}):",
+                call.prompt,
+            ])
+        return "\n".join(lines)
+
     def _execute_two_phase(
         self, calls: list[AgentCall], base_tokens: int
     ) -> CapsuleResult:
         """Fase 1: exploratoria (compuesta), Fase 2: detallada (individual)."""
-        # Fase 1: exploracion compuesta
+        explore_prompt = self._build_explore_prompt(calls)
+        explore_result = self._dispatch(calls[0].agent, explore_prompt)
+        explore_tokens = max(1, len(explore_prompt) // 4)
+
+        results, detail_tokens = self._run_detail_phase(calls, explore_result)
+        total_tokens = explore_tokens + detail_tokens
+        tokens_saved = base_tokens - total_tokens
+
+        return CapsuleResult(
+            results=results,
+            tokens_saved=max(0, tokens_saved),
+            fusion_strategy=FusionStrategy.TWO_PHASE,
+            quality_score=0.92,
+            compound_prompt=explore_prompt,
+        )
+
+    @staticmethod
+    def _build_explore_prompt(calls: list[AgentCall]) -> str:
+        """Construye el prompt exploratorio compuesto de la Fase 1."""
         summaries = "\n".join(
             f"- {c.agent}: {c.prompt[:100]}..." for c in calls
         )
-        explore_prompt = (
+        return (
             "## Exploracion Multi-Agente (Fase 1)\n"
             "Resumen de tareas pendientes:\n"
             f"{summaries}"
         )
-        explore_result = self._dispatch(calls[0].agent, explore_prompt)
-        explore_tokens = max(1, len(explore_prompt) // 4)
 
-        # Fase 2: detalle individual con contexto de fase 1
+    def _run_detail_phase(
+        self, calls: list[AgentCall], explore_result: str
+    ) -> tuple[dict[str, str], int]:
+        """Ejecuta Fase 2 individual usando el contexto exploratorio."""
         detail_tokens = 0
         results: dict[str, str] = {}
         for call in calls:
@@ -252,17 +289,7 @@ class AgentCapsule:
                 self._prompt_cache[cache_key] = r
             results[call.agent] = r
             detail_tokens += max(1, len(detail_prompt) // 4)
-
-        total_tokens = explore_tokens + detail_tokens
-        tokens_saved = base_tokens - total_tokens
-
-        return CapsuleResult(
-            results=results,
-            tokens_saved=max(0, tokens_saved),
-            fusion_strategy=FusionStrategy.TWO_PHASE,
-            quality_score=0.92,
-            compound_prompt=explore_prompt,
-        )
+        return results, detail_tokens
 
     def _execute_sequential(
         self, calls: list[AgentCall], base_tokens: int

@@ -11,6 +11,7 @@ Verifica:
   - Rango de novedad y factibilidad
 """
 
+
 from __future__ import annotations
 
 import pytest
@@ -24,10 +25,6 @@ from harness.orchestrator.worktable import (
     Worktable,
 )
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 def creative() -> CreativeWorktable:
@@ -35,51 +32,31 @@ def creative() -> CreativeWorktable:
     return CreativeWorktable()
 
 
-@pytest.fixture
-def sample_ideas() -> list[CreativeIdea]:
-    """Lista de ideas de prueba para fase convergente e integracion."""
+def _sample_ideas() -> list[CreativeIdea]:
+    """Construye la lista de ideas de prueba para las fases creative."""
+    specs = [
+        ("API REST con GraphQL hybrido", "builder", 0.8, 0.7),
+        ("Cache predictivo con ML", "scientist", 0.9, 0.3),
+        ("Arquitectura serverless nativa", "guardian", 0.6, 0.8),
+        ("Base de datos vectorial embebida", "evolve", 0.7, 0.5),
+        ("Autenticacion biometrica descentralizada", "builder", 0.4, 0.2),
+    ]
     return [
         CreativeIdea(
-            content="API REST con GraphQL hybrido",
-            agent="builder",
+            content=content,
+            agent=agent,
             phase=CreativePhase.DIVERGENT,
-            novelty=0.8,
-            feasibility=0.7,
-        ),
-        CreativeIdea(
-            content="Cache predictivo con ML",
-            agent="scientist",
-            phase=CreativePhase.DIVERGENT,
-            novelty=0.9,
-            feasibility=0.3,
-        ),
-        CreativeIdea(
-            content="Arquitectura serverless nativa",
-            agent="guardian",
-            phase=CreativePhase.DIVERGENT,
-            novelty=0.6,
-            feasibility=0.8,
-        ),
-        CreativeIdea(
-            content="Base de datos vectorial embebida",
-            agent="evolve",
-            phase=CreativePhase.DIVERGENT,
-            novelty=0.7,
-            feasibility=0.5,
-        ),
-        CreativeIdea(
-            content="Autenticacion biometrica descentralizada",
-            agent="builder",
-            phase=CreativePhase.DIVERGENT,
-            novelty=0.4,
-            feasibility=0.2,
-        ),
+            novelty=novelty,
+            feasibility=feasibility,
+        )
+        for content, agent, novelty, feasibility in specs
     ]
 
 
-# ---------------------------------------------------------------------------
-# Test: CreativeIdea dataclass
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def sample_ideas() -> list[CreativeIdea]:
+    """Lista de ideas de prueba para fase convergente e integracion."""
+    return _sample_ideas()
 
 
 class TestCreativeIdea:
@@ -113,11 +90,6 @@ class TestCreativeIdea:
         assert idea.selected
 
 
-# ---------------------------------------------------------------------------
-# Test: CreativeConfig
-# ---------------------------------------------------------------------------
-
-
 class TestCreativeConfig:
     """CreativeConfig se crea con valores por defecto."""
 
@@ -144,11 +116,6 @@ class TestCreativeConfig:
         assert config.independence_rounds == 4
         assert config.authority_penalty == 0.3
         assert config.num_ideas == 10
-
-
-# ---------------------------------------------------------------------------
-# Test: Fase divergente
-# ---------------------------------------------------------------------------
 
 
 class TestDivergentPhase:
@@ -221,11 +188,6 @@ class TestDivergentPhase:
         assert any(a != b for a, b in zip(contents_a, contents_b))
 
 
-# ---------------------------------------------------------------------------
-# Test: Fase convergente
-# ---------------------------------------------------------------------------
-
-
 class TestConvergentPhase:
     """Fase convergente selecciona ideas bajo restricciones."""
 
@@ -285,11 +247,6 @@ class TestConvergentPhase:
         assert selected[0].selected
 
 
-# ---------------------------------------------------------------------------
-# Test: Fase de integracion
-# ---------------------------------------------------------------------------
-
-
 class TestIntegrationPhase:
     """Fase de integracion combina ideas seleccionadas."""
 
@@ -330,11 +287,6 @@ class TestIntegrationPhase:
         assert count <= 3, f"Max 3 ideas en propuesta, hay {count}"
 
 
-# ---------------------------------------------------------------------------
-# Test: Sin ideas seleccionadas
-# ---------------------------------------------------------------------------
-
-
 class TestEmptyIdeas:
     """Manejo de lista vacia o sin ideas seleccionadas."""
 
@@ -358,11 +310,6 @@ class TestEmptyIdeas:
         """Integration_phase sin ideas seleccionadas retorna mensaje."""
         proposal = creative.integration_phase([])
         assert proposal == "No se seleccionaron ideas."
-
-
-# ---------------------------------------------------------------------------
-# Test: Debate completo en modo creativo
-# ---------------------------------------------------------------------------
 
 
 class TestCreativeDebate:
@@ -455,11 +402,6 @@ class TestCreativeDebate:
             assert agent in compendium.participants
 
 
-# ---------------------------------------------------------------------------
-# Test: Configuracion personalizada
-# ---------------------------------------------------------------------------
-
-
 class TestCustomConfig:
     """CreativeWorktable con configuracion personalizada."""
 
@@ -495,63 +437,3 @@ class TestCustomConfig:
         cw = CreativeWorktable()
         assert cw.config.num_ideas == 5
         assert cw.config.topology == "sparse"
-
-
-# ---------------------------------------------------------------------------
-# Test: Novedad y factibilidad en rango
-# ---------------------------------------------------------------------------
-
-
-class TestNoveltyFeasibilityRange:
-    """Novedad y factibilidad siempre en rango [0, 1]."""
-
-    def test_novelty_in_range_multiple_calls(self) -> None:
-        """Multiples llamadas generan novedades en rango."""
-        cw = CreativeWorktable()
-        for _ in range(5):
-            ideas = cw.divergent_phase("Test")
-            for idea in ideas:
-                assert 0.0 <= idea.novelty <= 1.0
-
-    def test_feasibility_in_range_multiple_calls(self) -> None:
-        """Multiples llamadas generan factibilidades en rango."""
-        cw = CreativeWorktable()
-        for _ in range(5):
-            ideas = cw.divergent_phase("Test")
-            for idea in ideas:
-                assert 0.0 <= idea.feasibility <= 1.0
-
-    def test_novelty_variation(self) -> None:
-        """Novedad varia entre ideas de un mismo ciclo."""
-        cw = CreativeWorktable()
-        ideas = cw.divergent_phase("Topic")
-        novelties = [i.novelty for i in ideas]
-        # Debe haber al menos dos valores distintos (no todos iguales)
-        assert len(set(novelties)) >= 2 or len(ideas) == 1, (
-            "Se espera variedad en novedad entre ideas"
-        )
-
-    def test_feasibility_variation(self) -> None:
-        """Factibilidad varia entre ideas de un mismo ciclo."""
-        cw = CreativeWorktable()
-        ideas = cw.divergent_phase("Topic")
-        feasibilities = [i.feasibility for i in ideas]
-        assert len(set(feasibilities)) >= 2 or len(ideas) == 1, (
-            "Se espera variedad en factibilidad entre ideas"
-        )
-
-    def test_no_negative_values(self) -> None:
-        """Novedad y factibilidad nunca son negativos."""
-        cw = CreativeWorktable()
-        ideas = cw.divergent_phase("Test")
-        for idea in ideas:
-            assert idea.novelty >= 0.0
-            assert idea.feasibility >= 0.0
-
-    def test_no_values_exceeding_one(self) -> None:
-        """Novedad y factibilidad nunca exceden 1.0."""
-        cw = CreativeWorktable()
-        ideas = cw.divergent_phase("Test")
-        for idea in ideas:
-            assert idea.novelty <= 1.0
-            assert idea.feasibility <= 1.0

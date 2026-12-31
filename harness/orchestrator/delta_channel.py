@@ -185,16 +185,37 @@ class DeltaChannel:
             TypeError: Si delta no es un dict.
             OSError: Si la persistencia del delta falla.
         """
+        self._validate_apply_step(step_id, delta)
+        if self._is_applied(step_id):
+            logger.debug("DeltaChannel.apply_step | skip idempotente: %s", step_id)
+            return
+        self._record_delta(step_id, delta)
+
+    def _validate_apply_step(self, step_id: str, delta: Any) -> None:
+        """Valida step_id y tipo dict del delta de un paso.
+
+        Args:
+            step_id: Identificador del paso.
+            delta: Cambio incremental a validar.
+
+        Raises:
+            ValueError: Si step_id es invalido.
+            TypeError: Si delta no es dict.
+        """
         self._validate_step_id(step_id)
         if not isinstance(delta, dict):
             raise TypeError(
                 "DeltaChannel.apply_step | WHAT=delta_no_dict "
                 "| WHY=delta_debe_ser_dict | WHERE=apply_step"
             )
-        if self._is_applied(step_id):
-            logger.debug("DeltaChannel.apply_step | skip idempotente: %s", step_id)
-            return
 
+    def _record_delta(self, step_id: str, delta: dict[str, Any]) -> None:
+        """Persiste el delta, actualiza estado y snapshotea si toca.
+
+        Args:
+            step_id: Identificador del paso.
+            delta: Cambio incremental validado.
+        """
         self._write_delta(step_id, delta)
         self._state.update(copy.deepcopy(delta))
         self._applied_steps.append(step_id)
@@ -234,19 +255,42 @@ class DeltaChannel:
         deltas = _delta_files(self._state_dir)
         if not snapshots and not deltas:
             return None
+        self._reset_state()
+        included = self._load_latest_snapshot(snapshots)
+        self._replay_deltas(deltas, included)
+        self._log_resume()
+        return copy.deepcopy(self._state)
 
+    def _reset_state(self) -> None:
+        """Limpia el estado en memoria y contadores para rehidratar."""
         self._state = {}
         self._applied_steps = []
         self._pending_deltas = 0
-        included: set[str] = set()
 
-        if snapshots:
-            latest = max(snapshots, key=_snapshot_seq)
-            data = json.loads(latest.read_text(encoding="utf-8"))
-            self._state = copy.deepcopy(data["state"])
-            included = set(data["included_step_ids"])
-            self._applied_steps = list(data["included_step_ids"])
+    def _load_latest_snapshot(self, snapshots: list[Path]) -> set[str]:
+        """Carga el snapshot mas reciente y devuelve sus step_ids incluidos.
 
+        Args:
+            snapshots: Rutas de snapshots disponibles.
+
+        Returns:
+            Set de step_ids ya incluidos en el snapshot.
+        """
+        if not snapshots:
+            return set()
+        latest = max(snapshots, key=_snapshot_seq)
+        data = json.loads(latest.read_text(encoding="utf-8"))
+        self._state = copy.deepcopy(data["state"])
+        self._applied_steps = list(data["included_step_ids"])
+        return set(data["included_step_ids"])
+
+    def _replay_deltas(self, deltas: list[Path], included: set[str]) -> None:
+        """Reaplica deltas no incluidos en el snapshot sobre el estado.
+
+        Args:
+            deltas: Rutas de deltas en orden.
+            included: step_ids ya presentes en el snapshot.
+        """
         for delta_path in deltas:
             step_id = _step_id_from_delta_path(delta_path)
             if step_id in included:
@@ -256,11 +300,12 @@ class DeltaChannel:
             self._applied_steps.append(step_id)
             self._pending_deltas += 1
 
+    def _log_resume(self) -> None:
+        """Registra en el log el resumen del resume completado."""
         logger.info(
             "DeltaChannel resume: %d pasos, %d pendientes",
             len(self._applied_steps), self._pending_deltas,
         )
-        return copy.deepcopy(self._state)
 
     def reset(self) -> None:
         """Limpiar el checkpoint actual (deltas + snapshots) y el estado."""

@@ -54,19 +54,27 @@ def audit_urls(
             "WHY: sin URLs no hay canon que auditar. "
             "WHERE: audit_urls"
         )
-    dead: list[str] = []
-    for url in urls:
-        if not url.lower().startswith("https://"):
-            dead.append(url)
-            continue
-        try:
-            code = status_fn(url)
-        except Exception as exc:  # noqa: BLE001 - red caida = muerta
-            logger.warning("canon_audit: %s sin respuesta (%s)", url, exc)
-            dead.append(url)
-            continue
-        if code != 200:
-            dead.append(url)
+    dead = [url for url in urls if _url_is_dead(url, status_fn)]
     if dead:
         logger.warning("canon_audit: %d URLs muertas: %s", len(dead), dead)
     return CanonReport(passed=not dead, dead=tuple(dead))
+
+
+def _url_is_dead(url: str, status_fn: Callable[[str], int]) -> bool:
+    """Indica si una URL no es https, falla la consulta o no responde 200.
+
+    Args:
+        url: URL a auditar.
+        status_fn: Callable que devuelve el codigo HTTP.
+
+    Returns:
+        True si la URL debe contarse como muerta.
+    """
+    if not url.lower().startswith("https://"):
+        return True
+    try:
+        code = status_fn(url)
+    except Exception as exc:  # noqa: BLE001 - red caida = muerta
+        logger.warning("canon_audit: %s sin respuesta (%s)", url, exc)
+        return True
+    return code != 200

@@ -56,6 +56,92 @@ def _classify_changes() -> dict[str, list[str]]:
     return categories
 
 
+def _commit_type(categories: dict[str, list[str]]) -> str:
+    """Determina el tipo conventional commit segun las categorias."""
+    feat_count = len(categories.get("feat", []))
+    fix_count = len(categories.get("fix", []))
+    if feat_count > 0 and fix_count > 0:
+        return "feat"
+    if fix_count > 0:
+        return "fix"
+    if categories.get("docs"):
+        return "docs"
+    if categories.get("security"):
+        return "security"
+    if categories.get("refactor"):
+        return "refactor"
+    return "chore"
+
+
+def _short_desc_parts(categories: dict[str, list[str]]) -> list[str]:
+    """Construye las partes descriptivas del asunto del commit."""
+    feat_count = len(categories.get("feat", []))
+    fix_count = len(categories.get("fix", []))
+    parts: list[str] = []
+    if feat_count:
+        parts.append(f"implementar {feat_count} cambio(s)")
+    if fix_count:
+        parts.append(f"corregir {fix_count} issue(s)")
+    if categories.get("docs"):
+        parts.append("actualizar documentacion")
+    if categories.get("security"):
+        parts.append("corregir vulnerabilidades")
+    if not parts:
+        parts.append("varios cambios")
+    return parts
+
+
+def _append_change_summary(
+    lines: list[str], categories: dict[str, list[str]]
+) -> None:
+    """Agrega el resumen de cambios agrupados por categoria."""
+    lines.append("# Resumen de cambios:")
+    for cat, files in categories.items():
+        if files:
+            lines.append(f"#   {cat}: {', '.join(files[:5])}")
+            if len(files) > 5:
+                lines.append(f"#     ... y {len(files) - 5} archivo(s) mas")
+
+
+def _append_bug_summary(lines: list[str], bugs: list[BugFinding]) -> None:
+    """Agrega el resumen de bugs y sus criticos/majores al mensaje."""
+    critical_bugs = [b for b in bugs if b.severity == "critical"]
+    major_bugs = [b for b in bugs if b.severity == "major"]
+    fixed_bugs = [b for b in bugs if b.status == "fixed"]
+    review_bugs = [b for b in bugs if b.status == "needs_review"]
+    lines.append("")
+    lines.append(f"# Bug Hunting: {len(bugs)} encontrados, {len(fixed_bugs)} fixed, {len(review_bugs)} needs review")
+    if critical_bugs:
+        for b in critical_bugs[:3]:
+            lines.append(f"#   CRITICAL: {b.category} en {b.file}:{b.line}")
+    if major_bugs:
+        for b in major_bugs[:3]:
+            lines.append(f"#   MAJOR: {b.category} en {b.file}:{b.line}")
+
+
+def _append_security_summary(
+    lines: list[str], security: list[SecurityFinding]
+) -> None:
+    """Agrega el resumen de hallazgos de seguridad al mensaje."""
+    critical_sec = [s for s in security if s.severity == "critical"]
+    lines.append("")
+    lines.append(f"# Security: {len(security)} issues ({len(critical_sec)} critical)")
+    if critical_sec:
+        for s in critical_sec[:3]:
+            lines.append(f"#   SECRET: {s.message} en {s.file}:{s.line}")
+
+
+def _append_token_summary(lines: list[str], token_report: TokenReport) -> None:
+    """Agrega el resumen de tokens y eficiencia al mensaje."""
+    lines.append("")
+    lines.append("# Token Report:")
+    lines.append(f"#   Input: {token_report.tokens_input_total:,} tokens")
+    lines.append(f"#   Output: {token_report.tokens_output_total:,} tokens")
+    if token_report.eficiencia:
+        for k, v in token_report.eficiencia.items():
+            lines.append(f"#   {k}: {v}")
+
+
 def prepare_commit(
     bugs: list[BugFinding],
     security: list[SecurityFinding],
@@ -71,84 +157,20 @@ def prepare_commit(
     lines.append("#  End of Iteration - Suggested Commit Message")
     lines.append(f"# {sep * 67}")
     lines.append("")
-
-    feat_count = len(categories.get("feat", []))
-    fix_count = len(categories.get("fix", []))
-    if feat_count > 0 and fix_count > 0:
-        commit_type = "feat"
-    elif fix_count > 0:
-        commit_type = "fix"
-    elif categories.get("docs"):
-        commit_type = "docs"
-    elif categories.get("security"):
-        commit_type = "security"
-    elif categories.get("refactor"):
-        commit_type = "refactor"
-    else:
-        commit_type = "chore"
-
-    short_desc_parts = []
-    if feat_count:
-        short_desc_parts.append(f"implementar {feat_count} cambio(s)")
-    if fix_count:
-        short_desc_parts.append(f"corregir {fix_count} issue(s)")
-    if categories.get("docs"):
-        short_desc_parts.append("actualizar documentacion")
-    if categories.get("security"):
-        short_desc_parts.append("corregir vulnerabilidades")
-    if not short_desc_parts:
-        short_desc_parts.append("varios cambios")
-
-    commit_short = f"{commit_type}: {', '.join(short_desc_parts)}"
-    lines.append(f"{commit_short}")
+    commit_short = f"{_commit_type(categories)}: {', '.join(_short_desc_parts(categories))}"
+    lines.append(commit_short)
     lines.append("")
-
-    lines.append("# Resumen de cambios:")
-    for cat, files in categories.items():
-        if files:
-            lines.append(f"#   {cat}: {', '.join(files[:5])}")
-            if len(files) > 5:
-                lines.append(f"#     ... y {len(files) - 5} archivo(s) mas")
-
-    critical_bugs = [b for b in bugs if b.severity == "critical"]
-    major_bugs = [b for b in bugs if b.severity == "major"]
-    fixed_bugs = [b for b in bugs if b.status == "fixed"]
-    review_bugs = [b for b in bugs if b.status == "needs_review"]
-
-    lines.append("")
-    lines.append(f"# Bug Hunting: {len(bugs)} encontrados, {len(fixed_bugs)} fixed, {len(review_bugs)} needs review")
-    if critical_bugs:
-        for b in critical_bugs[:3]:
-            lines.append(f"#   CRITICAL: {b.category} en {b.file}:{b.line}")
-    if major_bugs:
-        for b in major_bugs[:3]:
-            lines.append(f"#   MAJOR: {b.category} en {b.file}:{b.line}")
-
-    critical_sec = [s for s in security if s.severity == "critical"]
-    lines.append("")
-    lines.append(f"# Security: {len(security)} issues ({len(critical_sec)} critical)")
-    if critical_sec:
-        for s in critical_sec[:3]:
-            lines.append(f"#   SECRET: {s.message} en {s.file}:{s.line}")
-
-    lines.append("")
-    lines.append(f"# Docs: {len(docs_staleness)} archivos desactualizados")
-    lines.append("")
-    lines.append("# Token Report:")
-    lines.append(f"#   Input: {token_report.tokens_input_total:,} tokens")
-    lines.append(f"#   Output: {token_report.tokens_output_total:,} tokens")
-    if token_report.eficiencia:
-        for k, v in token_report.eficiencia.items():
-            lines.append(f"#   {k}: {v}")
-
-    sep = "\u2500" if _supports_unicode() else "-"
-    lines.append("")
-    lines.append(f"# {sep * 67}")
-    lines.append("#  LINES STARTING WITH '#' WILL BE STRIPPED.")
-    lines.append("#  Edit this message or accept as-is.")
-    lines.append(f"# {sep * 67}")
-    lines.append("")
-
+    _append_change_summary(lines, categories)
+    _append_bug_summary(lines, bugs)
+    _append_security_summary(lines, security)
+    lines.extend(["", f"# Docs: {len(docs_staleness)} archivos desactualizados"])
+    _append_token_summary(lines, token_report)
+    lines.extend([
+        "", f"# {sep * 67}",
+        "#  LINES STARTING WITH '#' WILL BE STRIPPED.",
+        "#  Edit this message or accept as-is.",
+        f"# {sep * 67}", "",
+    ])
     return "\n".join(lines)
 
 
@@ -234,53 +256,53 @@ def _do_git_commit(commit_msg: str) -> bool:
         return False
 
 
+def _edit_commit_message(commit_msg: str) -> None:
+    """Abre el editor para editar el mensaje de commit y lo aplica."""
+    _safe_print(f"  {_cyan('[EDIT]')} Abriendo editor para modificar el mensaje...")
+    msg_path = Path(HARNESS_ROOT) / ".commit_msg_edit.tmp"
+    try:
+        Path(msg_path).write_text(commit_msg, encoding="utf-8")
+        editor = os.environ.get("EDITOR", "")
+        if not editor:
+            editor = "notepad" if sys.platform == "win32" else "vim"
+        subprocess.run([editor, str(msg_path)], cwd=str(PROJECT_ROOT), check=False)
+        edited_msg = Path(msg_path).read_text(encoding="utf-8")
+        if edited_msg.strip():
+            _do_git_commit(edited_msg)
+        else:
+            _safe_print(f"  {_warn('[SKIP]')} Mensaje vacio, commit cancelado.")
+    except Exception as exc:  # noqa: BLE001
+        _safe_print(f"  {_err('[ERROR]')} Error al editar: {exc}")
+    finally:
+        if msg_path.exists():
+            msg_path.unlink()
+
+
 def interactive_commit(commit_msg: str) -> None:
     """Phase 5: Commit Seguro — interactive commit flow."""
     _print_banner("FASE 5: Commit Seguro", "\U0001F4DD")
-
     if not _check_env_not_staged():
         _safe_print(f"\n    {_err('[ABORT]')} .env en staging. Corrige y vuelve a intentar.")
         return
     if not _check_secrets_in_diff():
         _safe_print(f"\n    {_err('[ABORT]')} Secretos en el diff. Corrige y vuelve a intentar.")
         return
-
     _safe_print(commit_msg)
     _safe_print()
-
     while True:
         try:
             response = input(f"  {_bold('?')} {_cyan('¿Commit?')} [Y/n/--edit] ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             _safe_print(f"\n  {_warn('[SKIP]')} Commit cancelado.")
             return
-
         if response in ("", "y", "yes"):
             _safe_print(f"  {_cyan('[COMMIT]')} Ejecutando commit y push...")
             _do_git_commit(commit_msg)
             break
-        elif response in ("n", "no"):
+        if response in ("n", "no"):
             _safe_print(f"  {_warn('[SKIP]')} Commit cancelado por el usuario.")
             break
-        elif response == "--edit":
-            _safe_print(f"  {_cyan('[EDIT]')} Abriendo editor para modificar el mensaje...")
-            msg_path = Path(HARNESS_ROOT) / ".commit_msg_edit.tmp"
-            try:
-                Path(msg_path).write_text(commit_msg, encoding="utf-8")
-                editor = os.environ.get("EDITOR", "")
-                if not editor:
-                    editor = "notepad" if sys.platform == "win32" else "vim"
-                subprocess.run([editor, str(msg_path)], cwd=str(PROJECT_ROOT), check=False)
-                edited_msg = Path(msg_path).read_text(encoding="utf-8")
-                if edited_msg.strip():
-                    _do_git_commit(edited_msg)
-                else:
-                    _safe_print(f"  {_warn('[SKIP]')} Mensaje vacio, commit cancelado.")
-            except Exception as exc:  # noqa: BLE001
-                _safe_print(f"  {_err('[ERROR]')} Error al editar: {exc}")
-            finally:
-                if msg_path.exists():
-                    msg_path.unlink()
+        if response == "--edit":
+            _edit_commit_message(commit_msg)
             break
-        else:
-            _safe_print("  Opcion invalida. Responde Y, n, o --edit.")
+        _safe_print("  Opcion invalida. Responde Y, n, o --edit.")

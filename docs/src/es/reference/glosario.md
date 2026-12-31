@@ -53,7 +53,7 @@
 | Plan | DAG de subtasks generado por TaskPlanner a partir de una tarea compleja |
 | Debate | Discusion multi-agente estructurada (consenso, critica, deliberacion) para mejorar calidad de respuestas |
 | Self-Healing | Recuperacion automatica ante fallos mediante reintentos, circuit breakers y failover |
-| Federated Memory | Memoria compartida entre proyectos/agentes mediante LanceDB con incrustaciones semanticas |
+| Federated Memory | Memoria compartida entre proyectos/agentes mediante RuscaDB con incrustaciones semanticas |
 | Token Economics | Gestion de presupuesto de tokens LLM con caching, compresion y priorizacion |
 | Dynamic Scaling | Ajuste automatico del numero de agentes segun complejidad de la tarea y carga del sistema |
 | Context Window | Ventana de contexto que gestiona el historial de mensajes con limites de tokens y antiguedad |
@@ -66,7 +66,7 @@
 | Lazy Loading | Carga diferida de modulos (PEP 562) que reduce cold start de 2800ms a 39ms (72x mas rapido) |
 | Circuit Breaker | Mecanismo de tolerancia a fallos que abre el circuito tras N fallos consecutivos |
 | Confidence Score | Puntuacion de confianza (0.0-1.0) que cada agente asigna a sus respuestas |
-| KPI Tracker | Sistema de metricas que registra rendimiento de agentes, sesiones y skills en LanceDB |
+| KPI Tracker | Sistema de metricas que registra rendimiento de agentes, sesiones y skills en RuscaDB |
 | Federated Learning | Aprendizaje federado opcional para mejorar modelos sin centralizar datos |
 | MCP Client | Cliente del Model Context Protocol para interaccion estandarizada con LLMs externos |
 | Semantic Cache | Cache semantica que permite recuperar entradas similares aunque no identicas |

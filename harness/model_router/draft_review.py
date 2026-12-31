@@ -107,22 +107,55 @@ class DraftReviewer:
                 "WHY: sin tarea no hay draft que generar. "
                 "WHERE: DraftReviewer.run"
             )
+        return self._run_pipeline(task)
+
+    def _run_pipeline(self, task: str) -> DraftOutcome:
+        """Clasifica, genera el draft local y decide el path cloud.
+
+        Args:
+            task: Descripción de la tarea (no vacía).
+
+        Returns:
+            DraftOutcome con output, path y tokens cloud.
+        """
         complexity = self._complexity_fn(task)
         draft, confidence = self._draft_fn(task)
         if complexity == "trivial" and confidence >= self._margin:
             logger.info("draft_review: SKIPPED (trivial confiado, 0 cloud)")
             return DraftOutcome(output=draft, path=ReviewPath.SKIPPED, cloud_tokens=0)
-        if complexity == "medium" and confidence >= self._margin:
-            final, accepted = self._review_fn(task, draft)
-            if accepted:
-                logger.info("draft_review: VERIFY aceptado (%d cloud)", VERIFY_ACCEPT_TOKENS)
-                return DraftOutcome(
-                    output=draft, path=ReviewPath.VERIFY,
-                    cloud_tokens=VERIFY_ACCEPT_TOKENS,
-                )
+        verified = self._try_verify(task, draft, complexity, confidence)
+        if verified is not None:
+            return verified
         final, _accepted = self._review_fn(task, draft)
         logger.info("draft_review: ENHANCE (cloud parchea)")
         return DraftOutcome(
-            output=final, path=ReviewPath.ENHANCE,
+            output=final,
+            path=ReviewPath.ENHANCE,
             cloud_tokens=len(final) // 4 + VERIFY_ACCEPT_TOKENS,
+        )
+
+    def _try_verify(
+        self, task: str, draft: str, complexity: str, confidence: float
+    ) -> DraftOutcome | None:
+        """Intenta el path VERIFY cuando la complejidad es media y confiada.
+
+        Args:
+            task: Descripción de la tarea.
+            draft: Borrador generado en local.
+            complexity: Clasificación de complejidad de la tarea.
+            confidence: Confianza del borrador local.
+
+        Returns:
+            DraftOutcome VERIFY si el revisor acepta; None en otro caso.
+        """
+        if complexity != "medium" or confidence < self._margin:
+            return None
+        _final, accepted = self._review_fn(task, draft)
+        if not accepted:
+            return None
+        logger.info("draft_review: VERIFY aceptado (%d cloud)", VERIFY_ACCEPT_TOKENS)
+        return DraftOutcome(
+            output=draft,
+            path=ReviewPath.VERIFY,
+            cloud_tokens=VERIFY_ACCEPT_TOKENS,
         )

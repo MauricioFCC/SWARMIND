@@ -87,39 +87,44 @@ def _supports_unicode() -> bool:
         return False
 
 
-def _safe_print(*args, **kwargs) -> None:
+def _ascii_fallback(text: str) -> str:
+    """Reemplaza caracteres no ASCII por equivalentes seguros."""
+    return (
+        text.replace("\u2014", "--")
+        .replace("\u2013", "-")
+        .replace("\u2500", "-")
+        .replace("\u2502", "|")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2026", "...")
+        .replace("\u00a0", " ")
+        .replace("\u00e9", "e")
+        .replace("\u00ed", "i")
+        .replace("\u00f3", "o")
+        .replace("\u00fa", "u")
+        .replace("\u00f1", "n")
+        .replace("\u26a1", "!")
+        .replace("\U0001f50d", "[SEARCH]")
+        .replace("\U0001f4b0", "[MONEY]")
+        .replace("\u2705", "[OK]")
+        .replace("\u274c", "[X]")
+        .replace("\U0001f4cb", "[LIST]")
+        .replace("\U0001f4dd", "[NOTE]")
+        .replace("\U0001f916", "[AI]")
+    )
+
+
+def _safe_print(*args: Any, **kwargs: Any) -> None:
     """Print with Unicode fallback: replaces non-encodable chars."""
     if _supports_unicode():
         print(*args, **kwargs)
-    else:
-        safe_args = []
-        for arg in args:
-            if isinstance(arg, str):
-                arg = (arg.replace("\u2014", "--")
-                       .replace("\u2013", "-")
-                       .replace("\u2500", "-")
-                       .replace("\u2502", "|")
-                       .replace("\u2018", "'")
-                       .replace("\u2019", "'")
-                       .replace("\u201c", '"')
-                       .replace("\u201d", '"')
-                       .replace("\u2026", "...")
-                       .replace("\u00a0", " ")
-                       .replace("\u00e9", "e")
-                       .replace("\u00ed", "i")
-                       .replace("\u00f3", "o")
-                       .replace("\u00fa", "u")
-                        .replace("\u00f1", "n")
-                        .replace("\u26a1", "!")         # ⚡ -> !
-                        .replace("\U0001f50d", "[SEARCH]")  # ðŸ” -> [SEARCH]
-                        .replace("\U0001f4b0", "[MONEY]")   # ðŸ’° -> [MONEY]
-                        .replace("\u2705", "[OK]")           # ✅ -> [OK]
-                        .replace("\u274c", "[X]")            # ❌ -> [X]
-                        .replace("\U0001f4cb", "[LIST]")     # ðŸ“‹ -> [LIST]
-                        .replace("\U0001f4dd", "[NOTE]")     # ðŸ“ -> [NOTE]
-                        .replace("\U0001f916", "[AI]"))      # ðŸ¤– -> [AI]
-            safe_args.append(arg)
-        print(*safe_args, **kwargs)
+        return
+    safe_args = [
+        _ascii_fallback(arg) if isinstance(arg, str) else arg for arg in args
+    ]
+    print(*safe_args, **kwargs)
 
 
 def _print_banner(title: str, icon: str) -> None:
@@ -218,6 +223,49 @@ def _load_config() -> dict[str, Any]:
     return _default_config()
 
 
+def _default_bug_hunting_config() -> dict[str, Any]:
+    """Configuracion por defecto de bug hunting."""
+    return {
+        "exclude_patterns": [
+            "*/migrations/*", "*/__pycache__/*", "*/node_modules/*", "*.pyc",
+        ],
+        "max_file_lines": 500,
+        "critical_patterns": [
+            "except:\\s*pass", "api_key\\s*=", "password\\s*=",
+            "TODO", "FIXME", "HACK", "XXX",
+        ],
+    }
+
+
+def _default_security_config() -> dict[str, Any]:
+    """Configuracion por defecto del escaner de secretos."""
+    return {
+        "secret_patterns": [
+            "sk-[a-zA-Z0-9]{20,}", "ghp_[a-zA-Z0-9]{36}",
+            "api_key\\s*=\\s*['\"][a-zA-Z0-9]{16,}",
+            "token\\s*=\\s*['\"][a-zA-Z0-9]{16,}",
+            "password\\s*=\\s*['\"][a-zA-Z0-9]{8,}",
+        ]
+    }
+
+
+def _default_docs_config() -> dict[str, Any]:
+    """Configuracion por defecto de regeneracion y mapeo de docs."""
+    return {
+        "auto_regenerate": [
+            "harness/scripts/generate_llms_txt.py",
+            "harness/docs/llms.txt",
+            "harness/docs/llms-full.txt",
+        ],
+        "modules_to_docs_map": {
+            "harness/memory_rag/lance_vector_store.py": "harness/docs/",
+            "harness/model_router/router.py": "harness/README.md",
+            "harness/orchestrator/hitl_guard.py": "harness/README.md",
+            "harness/tools_sandbox/mcp_client.py": "harness/README.md",
+        },
+    }
+
+
 def _default_config() -> dict[str, Any]:
     """Return hardcoded defaults if config file is missing."""
     return {
@@ -227,37 +275,9 @@ def _default_config() -> dict[str, Any]:
                 "docs_update": True, "token_report": True, "commit_prep": True,
             }
         },
-        "bug_hunting": {
-            "exclude_patterns": [
-                "*/migrations/*", "*/__pycache__/*", "*/node_modules/*", "*.pyc",
-            ],
-            "max_file_lines": 500,
-            "critical_patterns": [
-                "except:\\s*pass", "api_key\\s*=", "password\\s*=",
-                "TODO", "FIXME", "HACK", "XXX",
-            ],
-        },
-        "security": {
-            "secret_patterns": [
-                "sk-[a-zA-Z0-9]{20,}", "ghp_[a-zA-Z0-9]{36}",
-                "api_key\\s*=\\s*['\"][a-zA-Z0-9]{16,}",
-                "token\\s*=\\s*['\"][a-zA-Z0-9]{16,}",
-                "password\\s*=\\s*['\"][a-zA-Z0-9]{8,}",
-            ]
-        },
-        "docs": {
-            "auto_regenerate": [
-                "harness/scripts/generate_llms_txt.py",
-                "harness/docs/llms.txt",
-                "harness/docs/llms-full.txt",
-            ],
-            "modules_to_docs_map": {
-                "harness/memory_rag/lance_vector_store.py": "harness/docs/",
-                "harness/model_router/router.py": "harness/README.md",
-                "harness/orchestrator/hitl_guard.py": "harness/README.md",
-                "harness/tools_sandbox/mcp_client.py": "harness/README.md",
-            },
-        },
+        "bug_hunting": _default_bug_hunting_config(),
+        "security": _default_security_config(),
+        "docs": _default_docs_config(),
         "tokens": {
             "warn_threshold_input": 100000,
             "warn_threshold_output": 50000,
@@ -337,7 +357,7 @@ def _get_git_uncommitted() -> list[str]:
             ["git", "diff", "--cached", "--name-only"],
             capture_output=True, text=True, timeout=30, cwd=str(PROJECT_ROOT), check=False,
         )
-        files = set()
+        files: set[str] = set()
         if result.returncode == 0:
             files.update(f.strip() for f in result.stdout.split("\n") if f.strip())
         if staged.returncode == 0:
