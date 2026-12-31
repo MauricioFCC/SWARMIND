@@ -27,6 +27,16 @@
 - `pyproject.toml` `11.137.0`, `.env.example` documenta opt-out de
   maintenance; research/spec/ADR del cierre.
 
+### Fixed
+- **CI multiplataforma**: `render_evidence` portable para rutas POSIX/Windows;
+  `TestPruneVolatile` marcado `_needs_lance`; Bandit B608 con `nosec` en la
+  línea correcta; `uv.lock` actualizado (`pydantic 2.14.4`, `certifi
+  2026.11.20`, `nltk 3.10.4`, `pyarrow 27.0.0`) para cerrar Safety/Trivy.
+- **Mutación CI**: `also_copy` de `mutation_scope` incluye `README.md` para que
+  `test_docs_consistency` pase dentro de `mutants/`.
+- **Cobertura T2**: `test_coverage_gap_killers.py` cubre ramas faltantes en
+  `quality`, `evals`, `parallel` y `complex_problems`; ratchet local OK.
+
 ## [11.136] - 2026-12-30
 
 ### Added
