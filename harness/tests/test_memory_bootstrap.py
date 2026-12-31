@@ -199,6 +199,7 @@ class TestMigrateLocalToCentral:
         ).count_rows() == 5
 
 
+@_needs_lance
 class TestPruneVolatile:
     """Topes duros: caches regenerables > cap se eliminan y regeneran."""
 

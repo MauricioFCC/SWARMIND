@@ -262,8 +262,8 @@ class _AdvancedMixin:
         try:
             rows = execute(
                 self._handle,
-                f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')",
-            )  # nosec B608: identificador validado y literal escapado
+                f"SELECT * FROM {_safe_ident(collection)} WHERE MATCH({self._text_column(collection)}, '{_escape_literal(q)}')",  # nosec B608
+            )  # identificador validado y literal escapado
         except RuscadbError as exc:
             logger.warning("fts_search_mode fallo: %s", exc)
             return []
