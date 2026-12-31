@@ -332,6 +332,7 @@ def render_config(sources: list[str], tests: list[str]) -> str:
         "also_copy =",
         "    scripts/",
         "    .opencode/",
+        "    README.md",
         "only_mutate =",
     ]
     lines.extend(f"    {source}" for source in sources)

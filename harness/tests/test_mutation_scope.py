@@ -174,6 +174,7 @@ class TestConfig:
         assert "also_copy =" in text
         assert "scripts/" in text
         assert ".opencode/" in text
+        assert "README.md" in text
 
     def test_render_config_excludes_protocol_sources(self, tmp_path):
         """Los ``Protocol`` van a ``do_not_mutate`` (rompen ``isinstance``).
