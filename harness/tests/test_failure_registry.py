@@ -10,6 +10,7 @@ Verifica:
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -182,7 +183,7 @@ class TestFailureRegistryCRUD:
             resolution="fix",
         )
         assert isinstance(record, FailureRecord)
-        assert record.id.startswith("2026")  # timestamp-based
+        assert re.fullmatch(r"\d{8}T\d{6}-\d{4}", record.id), record.id  # timestamp-based, no fija el año
         assert record.task == "test"
 
     def test_record_persists_to_disk(self, tmp_path: Path) -> None:

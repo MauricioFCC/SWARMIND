@@ -175,8 +175,9 @@ links are checked by `python scripts/check_docs_links.py`.
   [`SECURITY.md`](SECURITY.md).
 - **Human review required** for legal, medical or safety-critical output; those
   skills are explicitly drafts.
-- **CI:** some legacy checks are red and tracked; the local gates above are the
-  contract used for development.
+- **CI:** `main` is protected. `lint`, `test` and `security` are required to
+  merge; `coverage`, `mutation`, `architecture`, CodeQL, Semgrep and Trivy run on
+  every PR. The local gates above are the same contract, run before committing.
 - **Docs:** Spanish is primary; the English mdBook is a summary, not a mirror.
 
 ## Contributing

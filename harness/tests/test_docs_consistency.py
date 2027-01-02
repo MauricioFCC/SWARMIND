@@ -100,6 +100,15 @@ def test_legacy_claims_in_public_hubs_detected(tmp_path: Path) -> None:
         assert token in joined, (token, issues)
 
 
+def test_legacy_claims_in_agents_md_detected(tmp_path: Path) -> None:
+    """AGENTS.md es doctrina que leen los agentes: conteos viejos son drift."""
+    repo = _fake_repo(tmp_path)
+    (repo / "AGENTS.md").write_text("Skills: 49 skills; tests ~7.7k\n", encoding="utf-8")
+    joined = " ".join(_load().check(repo))
+    assert "AGENTS.md contiene claim legacy: 49 skills" in joined, joined
+    assert "AGENTS.md contiene claim legacy: 7.7k" in joined, joined
+
+
 def test_cli_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Exit 0 limpio, 1 con drift, 2 sin archivos."""
     module = _load()
