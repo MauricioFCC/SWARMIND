@@ -34,6 +34,7 @@ PUBLIC_DOCS = (
     "GUIA_SWARMIND.md",
     "SETUP.md",
     "docs/src/es/guide/agentes-y-skills.md",
+    "AGENTS.md",
 )
 
 #: Claims obsoletos que delatan drift en la fachada publica.

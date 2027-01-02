@@ -37,6 +37,15 @@
 - **Cobertura T2**: `test_coverage_gap_killers.py` cubre ramas faltantes en
   `quality`, `evals`, `parallel` y `complex_problems`; ratchet local OK.
 
+### Docs (post-release, sin cambio de código)
+- `AGENTS.md`: 50 skills, ~8.8k tests y backend vectorial alternativo (antes
+  decía 49 skills, ~7.7k y "LanceDB opcional").
+- `README.md`: la sección CI describe la política real de `main` (required
+  `lint`/`test`/`security`) en lugar de "checks legacy en rojo".
+- `scripts/check_docs_consistency.py`: `AGENTS.md` entra en `PUBLIC_DOCS`; el
+  test `test_legacy_claims_in_agents_md_detected` fija la regresión.
+- Research: `docs/research/frontier-2027-01-01-auditoria-docs.md`.
+
 ## [11.136] - 2026-12-30
 
 ### Added

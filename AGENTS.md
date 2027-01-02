@@ -8,7 +8,7 @@
 Harness Python de orquestación multi-agente (opencode, Claude Code, Codex)
 con: orchestrator con fan-out paralelo + votación gobernada, model routing
 small/frontier con fallback, memoria central portable (RuscaDB por defecto;
-LanceDB opcional), token economics, validación PBT/mutation real, y
+backend vectorial alternativo opcional), token economics, validación PBT/mutation real, y
 aceleración GPU CUDA.
 
 ## Reglas universales (siempre activas)
@@ -185,7 +185,7 @@ práctica pero -17% examen al delegar), Anthropic 2026 (delegación <40% vs
 
 1. **Investigar antes de ejecutar** (RSF/FRS): lee el código existente, revisa
    `git log`, verifica que no esté implementado (IDP).
-2. **Skills**: los skills viven en `.opencode/skills/` (49 skills, formato spec
+2. **Skills**: los skills viven en `.opencode/skills/` (50 skills, formato spec
    Agent Skills de la Linux Foundation). Cada skill tiene `SKILL.md` +
    `SKILL.min.md` + frontmatter (name/domain/description/version/
    project_agnostic). Valida con `python scripts/validate_skills.py --strict`.
@@ -196,7 +196,7 @@ práctica pero -17% examen al delegar), Anthropic 2026 (delegación <40% vs
 4. **Docs oficiales**: README.md (inglés, público), docs/src/es/ (español,
    primario), CHANGELOG.md, docs/.MEJORAS_SWARMIND.md. Los ADR NO se mencionan
    en la documentación pública.
-5. **Tests**: pytest en `harness/tests/` (~7.7k passing, 0 failed; Windows local 7686 passed). TDD siempre-on.
+5. **Tests**: pytest en `harness/tests/` (~8.8k passing, 0 failed; suite local 8896 passed en 11.137). TDD siempre-on.
    Ruff 0 errores, vulture 0 dead code, deuda AGR 0.
 6. **Commits**: conventional commit en español (`feat(scope): mensaje`).
 7. **Push**: los ADR (docs/src/es/adr/) se versionan localmente pero NO se
